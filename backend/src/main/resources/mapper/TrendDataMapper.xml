@@ -9,11 +9,14 @@
     -->
     <insert id="insertIgnoreBatch">
         INSERT IGNORE INTO trend_data
-            (project_id, keyword, source, metric_type, value, data_date, created_at)
+            (project_id, source_id, keyword, source, metric_type, value, raw_data, confidence, data_date, created_at)
         VALUES
         <foreach collection="list" item="item" separator=",">
-            (#{item.projectId}, #{item.keyword}, #{item.source}, #{item.metricType},
-             #{item.value}, #{item.dataDate}, #{item.createdAt})
+            (#{item.projectId}, #{item.sourceId}, #{item.keyword}, #{item.source}, #{item.metricType},
+             #{item.value},
+             #{item.rawData, typeHandler=com.marketai.backend.handler.JsonMapTypeHandler},
+             #{item.confidence},
+             #{item.dataDate}, #{item.createdAt})
         </foreach>
     </insert>
 

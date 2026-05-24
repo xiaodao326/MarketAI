@@ -36,6 +36,15 @@ public class BaiduIndexConnector implements DataSourceConnector {
     }
 
     @Override
+    public String getDisplayName() { return "百度指数"; }
+
+    @Override
+    public String getCategory() { return "search"; }
+
+    @Override
+    public double getDefaultConfidence() { return 0.6; }
+
+    @Override
     public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate) {
         log.debug("[百度指数] 生成 Mock 数据: keyword={}, {} -> {}", keyword, startDate, endDate);
 

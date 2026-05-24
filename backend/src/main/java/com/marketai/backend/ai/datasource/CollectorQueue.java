@@ -61,10 +61,13 @@ public class CollectorQueue {
                         TrendDataPoint p = objectMapper.readValue(json, TrendDataPoint.class);
                         return TrendData.builder()
                                 .projectId(p.getProjectId())
+                                .sourceId(p.getSourceId())
                                 .keyword(p.getKeyword())
                                 .source(p.getSource())
                                 .metricType(p.getMetricType())
                                 .value(p.getValue())
+                                .rawData(p.getRawData())
+                                .confidence(p.getConfidence())
                                 .dataDate(p.getDataDate())
                                 .createdAt(LocalDateTime.now())
                                 .build();

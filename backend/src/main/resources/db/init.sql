@@ -58,13 +58,17 @@ CREATE TABLE IF NOT EXISTS `trend_data` (
     `project_id`    BIGINT          NOT NULL                 COMMENT '所属项目 ID',
     `keyword`       VARCHAR(100)    NOT NULL                 COMMENT '监控关键词',
     `source`        VARCHAR(20)     NOT NULL                 COMMENT '数据源: google_trends/baidu_index/weibo',
+    `source_id`     BIGINT          DEFAULT NULL             COMMENT '数据源 ID (外键到 data_sources, 便于按源聚合)',
     `metric_type`   VARCHAR(20)     NOT NULL                 COMMENT '指标类型: search_volume/social_mentions/sentiment_score',
     `value`         DECIMAL(15,2)   NOT NULL                 COMMENT '指标数值',
+    `raw_data`      JSON            DEFAULT NULL             COMMENT '原始数据备份, 用于排查质量问题',
+    `confidence`    DECIMAL(3,2)    DEFAULT 1.00             COMMENT '数据可信度 0-1, 用于洞察加权',
     `data_date`     DATE            NOT NULL                 COMMENT '数据日期',
     `created_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入库时间',
     PRIMARY KEY (`id`),
     KEY `idx_project_keyword_date` (`project_id`, `keyword`, `data_date`),
     KEY `idx_source_date` (`source`, `data_date`),
+    KEY `idx_source_id` (`source_id`),
     KEY `idx_metric_type` (`metric_type`),
     CONSTRAINT `fk_trend_data_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='市场趋势时序数据表';
@@ -208,3 +212,77 @@ CREATE TABLE IF NOT EXISTS `analysis_tasks` (
     CONSTRAINT `fk_analysis_tasks_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_analysis_tasks_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='异步分析任务表';
+
+-- ============================================================
+-- 8. 数据源配置表 (平台级)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_sources` (
+    `id`                   BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `code`                 VARCHAR(50)  NOT NULL                COMMENT '唯一编码: google_trends/baidu_index/weibo/twitter/g2/app_store/reddit/zhihu/custom_upload',
+    `name`                 VARCHAR(100) NOT NULL                COMMENT '展示名称',
+    `category`             VARCHAR(30)  NOT NULL                COMMENT '类别: search/social/review/custom',
+    `enabled`              TINYINT(1)   NOT NULL DEFAULT 1      COMMENT '是否启用',
+    `sync_interval_hours`  INT          NOT NULL DEFAULT 6      COMMENT '同步间隔(小时)',
+    `config`               JSON                                  COMMENT '默认配置 (敏感字段 AES 加密)',
+    `status`               VARCHAR(20)  NOT NULL DEFAULT 'healthy' COMMENT 'healthy/warning/error/disabled',
+    `consecutive_failures` INT          NOT NULL DEFAULT 0      COMMENT '连续失败次数',
+    `last_health_check_at` DATETIME     DEFAULT NULL            COMMENT '上次健康检查时间',
+    `last_sync_at`         DATETIME     DEFAULT NULL            COMMENT '上次同步时间',
+    `created_at`           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`           DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_code` (`code`),
+    KEY `idx_category` (`category`),
+    KEY `idx_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据源配置表';
+
+-- ============================================================
+-- 9. 用户级数据源配置 (覆盖平台默认)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_source_user_config` (
+    `id`            BIGINT     NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `user_id`       BIGINT     NOT NULL                COMMENT '用户 ID',
+    `source_id`     BIGINT     NOT NULL                COMMENT '数据源 ID',
+    `enabled`       TINYINT(1) NOT NULL DEFAULT 1      COMMENT '该用户是否启用此源',
+    `custom_config` JSON                                COMMENT '用户自有配置 (敏感字段 AES 加密)',
+    `created_at`    DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`    DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_source` (`user_id`, `source_id`),
+    KEY `idx_source_id` (`source_id`),
+    CONSTRAINT `fk_dsuc_user_id`   FOREIGN KEY (`user_id`)   REFERENCES `users`(`id`)         ON DELETE CASCADE,
+    CONSTRAINT `fk_dsuc_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户级数据源配置表';
+
+-- ============================================================
+-- 10. 数据同步日志
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_sync_logs` (
+    `id`             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    `source_id`      BIGINT      NOT NULL                COMMENT '数据源 ID',
+    `project_id`     BIGINT      DEFAULT NULL            COMMENT '项目 ID (项目级同步时填充)',
+    `sync_type`      VARCHAR(20) NOT NULL                COMMENT 'scheduled/manual/triggered',
+    `status`         VARCHAR(20) NOT NULL                COMMENT 'success/failed/partial',
+    `records_count`  INT         NOT NULL DEFAULT 0      COMMENT '本次写入条数',
+    `error_message`  TEXT        DEFAULT NULL            COMMENT '失败原因',
+    `duration_ms`    INT         NOT NULL DEFAULT 0      COMMENT '总耗时 (毫秒)',
+    `started_at`    DATETIME    NOT NULL                COMMENT '开始时间',
+    `completed_at`  DATETIME    DEFAULT NULL            COMMENT '结束时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_source_started` (`source_id`, `started_at`),
+    KEY `idx_project_id` (`project_id`),
+    KEY `idx_status` (`status`),
+    CONSTRAINT `fk_dsl_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据同步日志';
+
+-- 内置数据源 seed (首次启动写入, 后续 INSERT IGNORE)
+INSERT IGNORE INTO `data_sources` (`code`, `name`, `category`, `enabled`, `sync_interval_hours`, `config`, `status`) VALUES
+    ('google_trends', 'Google 趋势', 'search', 1,  6,  JSON_OBJECT(), 'healthy'),
+    ('baidu_index',   '百度指数',   'search', 1,  6,  JSON_OBJECT(), 'healthy'),
+    ('weibo',         '微博热搜',   'social', 1,  6,  JSON_OBJECT(), 'healthy'),
+    ('twitter',       'Twitter/X',  'social', 0, 12,  JSON_OBJECT(), 'disabled'),
+    ('reddit',        'Reddit',     'social', 0, 12,  JSON_OBJECT(), 'disabled'),
+    ('zhihu',         '知乎',       'social', 1, 12,  JSON_OBJECT(), 'healthy'),
+    ('g2',            'G2 评测',    'review', 0, 24,  JSON_OBJECT(), 'disabled'),
+    ('app_store',     'App Store',  'review', 0, 24,  JSON_OBJECT(), 'disabled'),
+    ('custom_upload', '自定义上传', 'custom', 1,  0,  JSON_OBJECT(), 'healthy');

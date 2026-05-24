@@ -36,6 +36,8 @@ public class SecurityConfig {
                     "/swagger-ui.html",
                     "/actuator/**"
                 ).permitAll()
+                // WebSocket 进度推送 (Phase 1 暂不鉴权, Phase 2 引入 token 校验)
+                .requestMatchers("/ws/**").permitAll()
                 // 其余需要认证
                 .anyRequest().authenticated()
             )

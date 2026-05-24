@@ -42,6 +42,12 @@ public class WeiboHotConnector implements DataSourceConnector {
     }
 
     @Override
+    public String getDisplayName() { return "微博热搜"; }
+
+    @Override
+    public String getCategory() { return "social"; }
+
+    @Override
     public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate) {
         log.info("[微博热搜] 开始采集: keyword={}, {} -> {}", keyword, startDate, endDate);
         List<TrendDataPoint> result = new ArrayList<>();
