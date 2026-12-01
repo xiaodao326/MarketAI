@@ -97,14 +97,17 @@ CREATE TABLE IF NOT EXISTS `trend_data` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='市场趋势时序数据表';
 
 -- 防止重复采集: (项目, 关键词, 数据源, 指标类型, 日期) 五元组唯一
--- 配合 INSERT IGNORE 实现幂等写入 (continue-on-error: true 保证已存在索引时不报错)
-CREATE UNIQUE INDEX IF NOT EXISTS `uk_trend_data`
-    ON `trend_data` (`project_id`, `keyword`(50), `source`, `metric_type`, `data_date`);
+-- 配合 INSERT IGNORE 实现幂等写入
+-- 注意: MySQL 8 不支持 CREATE INDEX IF NOT EXISTS, 改用 ALTER TABLE ADD KEY。
+-- 已存在同名索引时重复执行会报 "Duplicate key name", 由
+-- spring.sql.init.continue-on-error: true 容忍, 不影响启动。
+ALTER TABLE `trend_data` ADD UNIQUE KEY `uk_trend_data`
+    (`project_id`, `keyword`(50), `source`, `metric_type`, `data_date`);
 
 -- 仪表盘聚合查询优化索引: sumValue / selectKeywordRanking 走 project_id+source+metric_type+data_date 前缀
 -- EXPLAIN 验证: type=range, key=idx_trend_project_source_metric_date, 无全表扫描
-CREATE INDEX IF NOT EXISTS `idx_trend_project_source_metric_date`
-    ON `trend_data` (`project_id`, `source`, `metric_type`, `data_date`);
+ALTER TABLE `trend_data` ADD KEY `idx_trend_project_source_metric_date`
+    (`project_id`, `source`, `metric_type`, `data_date`);
 
 -- ============================================================
 -- 3.1 用户级数据源配置表

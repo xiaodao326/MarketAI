@@ -1,12 +1,12 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 | 最后更新: 2026-05-14
+> 状态: Phase 1 骨架 + Phase 2 多数据源 | 最后更新: 2026-12-01
 
 ## 基础约定
 
 | 项目 | 约定 |
 |------|------|
-| 路径前缀 | `/api/v1/*` |
+| 路径前缀 | `/api/v1/*`（Phase 1）/ `/api/v2/datasources`（Phase 2 多数据源） |
 | 请求格式 | `Content-Type: application/json` |
 | 认证方式 | `Authorization: Bearer <jwt_token>` |
 | 日期格式 | `yyyy-MM-dd HH:mm:ss`, 时区 `Asia/Shanghai` |
@@ -14,12 +14,12 @@
 
 ## 统一响应格式
 
-```java
+```json
 // com.marketai.backend.common.Result<T>
 {
-  "code": 200,        // 业务状态码 (int)
+  "code": 0,           // 业务状态码 (int)，成功固定为 0
   "message": "success", // 状态描述 (String)
-  "data": { }         // 业务数据 (T, 可能为 null)
+  "data": { }          // 业务数据 (T, 可能为 null)
 }
 ```
 
@@ -27,36 +27,49 @@
 
 ### 标准 HTTP 状态码映射
 
+> 业务异常统一返回 HTTP 200 + 非 0 `code`；只有 Spring Security 的未认证 / 无权限走真正的 HTTP 401 / 403。
+
 | HTTP | code | message | 说明 |
 |------|------|---------|------|
-| 200 | 200 | success | 请求成功 |
-| 400 | 400 | 参数错误 | 请求参数校验失败 |
-| 401 | 401 | 未登录 | 缺少或无效 token |
-| 403 | 403 | 无权限 | token 有效但权限不足 |
-| 404 | 404 | 资源不存在 | 请求的资源未找到 |
-| 409 | 409 | 资源冲突 | 邮箱已注册等 |
-| 429 | 429 | 请求过于频繁 | AI 调用限流 |
-| 500 | 500 | 服务器内部错误 | 未知异常 |
+| 200 | 0 | success | 请求成功 |
+| 200 | 400 | 参数错误 | 请求参数校验失败 |
+| 200 | 401 | 未登录或Token已过期 | 缺少或无效 token |
+| 200 | 403 | 无权限 | token 有效但权限不足 |
+| 200 | 404 | 资源不存在 | 请求的资源未找到 |
+| 200 | 429 | 请求过于频繁 | AI 调用限流 / 并发任务上限 |
+| 200 | 500 | 服务器内部错误 | 未知异常 |
 
 ### 业务错误码 (ResultCode)
 
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源。
+
 ```java
 // com.marketai.backend.common.ResultCode
-SUCCESS(200, "success"),
+SUCCESS(0, "success"),
+
+// 通用错误
 PARAM_ERROR(400, "参数错误"),
-UNAUTHORIZED(401, "未登录"),
+UNAUTHORIZED(401, "未登录或Token已过期"),
 FORBIDDEN(403, "无权限"),
 NOT_FOUND(404, "资源不存在"),
-CONFLICT(409, "资源冲突"),
-TOO_MANY_REQUESTS(429, "请求过于频繁"),
-SERVER_ERROR(500, "服务器内部错误"),
+INTERNAL_ERROR(500, "服务器内部错误"),
 
-// 项目模块
-PROJECT_NOT_FOUND(40401, "项目不存在"),
-PROJECT_FORBIDDEN(40301, "无权操作此项目"),
+// 认证模块 1xxx
+EMAIL_EXISTS(1001, "邮箱已被注册"),
+INVALID_EMAIL(1002, "邮箱格式不正确"),
+INVALID_PASSWORD(1003, "密码长度至少8位"),
+INVALID_NICKNAME(1004, "昵称长度2-20个字符"),
+AUTH_FAILED(1005, "账号或密码错误"),
+TOKEN_INVALID(1006, "Token无效或已过期"),
+
+// 项目模块 2xxx
+PROJECT_NOT_FOUND(2001, "项目不存在"),
+PROJECT_FORBIDDEN(2002, "无权操作该项目"),
+KEYWORD_LIMIT(2003, "项目关键词总数不能超过20个"),
+
+// 洞察分析模块 3xxx / 用户画像模块 4xxx / 竞品分析模块 5xxx 见 ResultCode
+// 数据源模块 6xxx 见「多数据源管理 (/api/v2/datasources)」小节
 ```
-
-错误码编码规则: `HTTP状态码 + 2位模块编号 + 2位具体错误`, 如 `40401` = 404(找不到) + 01(项目模块) + 01(不存在)。
 
 ## 接口列表 (Phase 1)
 
@@ -131,6 +144,197 @@ PROJECT_FORBIDDEN(40301, "无权操作此项目"),
 | POST | `/collect/{projectId}` | 是 | 手动触发采集 |
 | GET | `/status` | 是 | 数据源健康状态 |
 
+### 多数据源管理 (`/api/v2/datasources`) — Phase 2
+
+基础路径 `/api/v2/datasources`，统一返回 `Result<T>`。管理员判定沿用 `marketai.admin.emails`（逗号分隔邮箱，区分大小写）；非管理员访问管理接口返回 `403`（HTTP 200 + `code=403`）。
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| GET | `/` | 登录用户 | 所有数据源及状态，`config` 已脱敏 |
+| GET | `/my` | 登录用户 | 当前用户视角的数据源配置与有效启用状态 |
+| PUT | `/{code}/config` | 管理员 | 更新全局配置与同步间隔（1–168 小时） |
+| PUT | `/{code}/my` | 登录用户 | 新增/更新当前用户配置 |
+| POST | `/{code}/test` | 管理员 | 用全局配置测试连通性，返回健康状态与耗时 |
+| POST | `/{code}/enable` | 管理员 | 启用/禁用；无连接器时禁止启用 |
+| POST | `/{code}/sync?projectId=` | 登录用户 / 管理员 | 带 `projectId` 校验项目归属；不带时仅管理员可全量同步 |
+| GET | `/sync-logs` | 登录用户 / 管理员 | 分页日志；管理员看全部，普通用户只看自己项目的 |
+| GET | `/stats?days=7` | 登录用户 | 统计今日同步、近 N 天成功率与平均可信度、异常源 |
+
+#### 请求 / 响应示例
+
+更新全局配置：
+
+```http
+PUT /api/v2/datasources/weibo/config
+Content-Type: application/json
+
+{
+  "config": { "base_url": "https://...", "api_key": "sk-..." },
+  "syncIntervalHours": 6
+}
+```
+
+`config` 中的敏感字段（`api_key` / `access_key` / `secret` / `token` / `password`）加密存储，响应一律脱敏（保留前 4 位 + `****`）。
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": 2,
+    "code": "weibo",
+    "name": "微博热搜",
+    "category": "social",
+    "enabled": true,
+    "syncIntervalHours": 6,
+    "status": "healthy",
+    "lastHealthCheckAt": "2026-12-01 10:00:00",
+    "lastSyncAt": "2026-12-01 09:30:00",
+    "config": { "base_url": "https://...", "api_key": "sk-a****" },
+    "connectorAvailable": true
+  }
+}
+```
+
+更新当前用户配置：
+
+```http
+PUT /api/v2/datasources/weibo/my
+{
+  "enabled": true,
+  "customConfig": { "api_key": "sk-用户自己的 Key" }
+}
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "code": "weibo",
+    "name": "微博热搜",
+    "category": "social",
+    "enabled": true,
+    "userEnabled": true,
+    "hasCustomConfig": true,
+    "customConfig": { "api_key": "sk-****" },
+    "effectiveEnabled": true
+  }
+}
+```
+
+启用 / 禁用（无连接器启用时返回 `6002`）：
+
+```http
+POST /api/v2/datasources/weibo/enable
+{ "enabled": true }
+```
+
+连通性测试：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { "healthy": true, "latencyMs": 132, "message": "数据源连接正常" }
+}
+```
+
+手动同步（返回 `data` 为提示文本；异步执行）：
+
+```http
+POST /api/v2/datasources/weibo/sync?projectId=123
+```
+
+```json
+{ "code": 0, "message": "success", "data": "同步任务已触发" }
+```
+
+同步日志分页（`sourceId` / `projectId` / `status` 均可选，`status` 取值 `success` / `failed` / `partial`）：
+
+```http
+GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "records": [
+      {
+        "id": 1,
+        "sourceId": 1,
+        "sourceCode": "weibo",
+        "projectId": 123,
+        "syncType": "manual",
+        "status": "success",
+        "recordsCount": 12,
+        "errorMessage": null,
+        "durationMs": 850,
+        "startedAt": "2026-12-01 09:30:00",
+        "completedAt": "2026-12-01 09:30:01"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "size": 20,
+    "pages": 1
+  }
+}
+```
+
+统计（`days` 合法范围 1–365，越界返回 `400`）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "enabledSourceCount": 2,
+    "errorSourceCount": 0,
+    "today": { "syncs": 12, "success": 10, "failed": 2 },
+    "last7Days": { "successRate": 0.83, "records": 1234, "avgConfidence": 0.91 },
+    "sources": [
+      { "code": "baidu_index", "status": "healthy", "lastSyncAt": "2026-12-01 09:00:00", "todaySyncs": 6, "avgConfidence": 0.60 }
+    ]
+  }
+}
+```
+
+#### 数据源错误码 (6xxx)
+
+| 码 | 含义 |
+|---|---|
+| 6001 | 数据源不存在 |
+| 6002 | 该数据源连接器尚未实现 |
+| 6003 | 数据源配置不合法 |
+| 6004 | 该数据源正在同步中 |
+| 6005 | 数据源配置加解密失败 |
+| 6006 | 数据源已禁用 |
+
+同步接口还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
+
+#### WebSocket 同步进度
+
+端点：`/ws/datasource-sync?token=<JWT>`。握手校验 JWT 签名、Redis 中的 token 一致性及用户状态，向已认证连接广播同步进度：
+
+```json
+{
+  "type": "sync_progress",
+  "sourceCode": "weibo",
+  "projectId": 123,
+  "keyword": "AI客服",
+  "processed": 3,
+  "total": 12,
+  "status": "running",
+  "message": null,
+  "timestamp": "2026-12-01T10:00:00"
+}
+```
+
+事件类型：`sync_started` / `sync_progress` / `sync_completed` / `sync_failed`。受浏览器 WebSocket API 限制，token 通过查询串传递，可能进入访问日志。
+
 ### LLM (`/api/v1/llm`)
 
 | 方法 | 路径 | 认证 | 说明 |
@@ -148,7 +352,7 @@ PROJECT_FORBIDDEN(40301, "无权操作此项目"),
 
 // 响应格式
 {
-  "code": 200,
+  "code": 0,
   "data": {
     "records": [...],
     "total": 100,

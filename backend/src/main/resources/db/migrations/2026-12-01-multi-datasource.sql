@@ -124,3 +124,39 @@ CALL add_fk_if_not_exists('trend_data', 'fk_trend_data_source_id',
     'FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE SET NULL');
 
 DROP PROCEDURE IF EXISTS `add_fk_if_not_exists`;
+
+-- ---- 6. trend_data 幂等新增索引 ---------------------------------
+-- 修复旧版 init.sql 使用 CREATE INDEX IF NOT EXISTS (MySQL 8 不支持) 导致
+-- 新库缺失 uk_trend_data / idx_trend_project_source_metric_date 的问题。
+-- 通过 INFORMATION_SCHEMA.STATISTICS 检测同名索引, 重复执行不会报错。
+DELIMITER //
+
+DROP PROCEDURE IF EXISTS `add_index_if_not_exists` //
+CREATE PROCEDURE `add_index_if_not_exists`(
+    IN tbl VARCHAR(64),
+    IN idx_name VARCHAR(64),
+    IN idx_def TEXT
+)
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = tbl
+           AND INDEX_NAME = idx_name
+    ) THEN
+        SET @sql = CONCAT('ALTER TABLE `', tbl, '` ADD ', idx_def);
+        PREPARE stmt FROM @sql;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+    END IF;
+END //
+
+DELIMITER ;
+
+CALL add_index_if_not_exists('trend_data', 'uk_trend_data',
+    'UNIQUE KEY `uk_trend_data` (`project_id`, `keyword`(50), `source`, `metric_type`, `data_date`)');
+
+CALL add_index_if_not_exists('trend_data', 'idx_trend_project_source_metric_date',
+    'KEY `idx_trend_project_source_metric_date` (`project_id`, `source`, `metric_type`, `data_date`)');
+
+DROP PROCEDURE IF EXISTS `add_index_if_not_exists`;
