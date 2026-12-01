@@ -25,8 +25,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Semaphore;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -86,11 +88,11 @@ class CollectorServiceTest {
 
         source = DataSourceInfo.builder().id(1L).code(CODE).enabled(true).build();
         ctx = new SyncLogger.SyncContext(1L, null, "manual", LocalDateTime.now());
-        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
     }
 
     @Test
     void shouldPassResolvedConfigToConnector() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 1L, "AI客服");
         stubCommon(project);
         Map<String, Object> config = new LinkedHashMap<>();
@@ -115,6 +117,7 @@ class CollectorServiceTest {
 
     @Test
     void shouldSkipWhenUserDisabledSource() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 1L, "AI客服");
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
@@ -128,6 +131,7 @@ class CollectorServiceTest {
 
     @Test
     void shouldRecordPartialWhenSomeKeywordsFail() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 1L, "AI客服", "价格监控");
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
@@ -149,6 +153,7 @@ class CollectorServiceTest {
 
     @Test
     void shouldMarkFailedWhenAllKeywordsFail() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 1L, "AI客服");
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
@@ -166,6 +171,7 @@ class CollectorServiceTest {
 
     @Test
     void shouldMarkFailedWhenConnectorMissing() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         when(managementService.requireSource(CODE)).thenReturn(source);
         when(registry.getConnector(CODE)).thenReturn(Optional.empty());
 
@@ -174,6 +180,35 @@ class CollectorServiceTest {
         verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("连接器"));
         verify(healthChecker).recordFailure(1L);
         verify(projectMapper, never()).selectList(any());
+    }
+
+    @Test
+    void shouldNotLeakSemaphoreWhenSyncLoggerStartFails() {
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(List.of(point("AI客服")));
+        // 第一次 start 抛异常，第二次恢复正常
+        when(syncLogger.start(any(), any(), any()))
+                .thenThrow(new RuntimeException("数据库不可用"))
+                .thenReturn(ctx);
+
+        assertThatThrownBy(() -> service.collectSourceForAllProjects(CODE, "manual"))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessage("数据库不可用");
+
+        // 第一次失败未获取许可，5 个许可应全部可用
+        Semaphore semaphore = (Semaphore) ReflectionTestUtils.getField(service, "syncSemaphore");
+        assertThat(semaphore).isNotNull();
+        assertThat(semaphore.availablePermits()).isEqualTo(5);
+
+        // 第二次调用仍能正常采集并入队
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(collectorQueue).enqueue(any(TrendDataPoint.class));
+        verify(syncLogger).finish(ctx, 1, "success", null);
     }
 
     private Project project(Long id, Long userId, String... keywords) {

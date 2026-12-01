@@ -154,13 +154,14 @@ public class CollectorService {
             return;
         }
 
-        syncSemaphore.acquireUninterruptibly();
+        // 先创建同步上下文再获取许可：start 抛异常时不会泄漏许可
         SyncLogger.SyncContext ctx = syncLogger.start(source.getId(), null, syncType);
         int processed = 0;
         int successCount = 0;
         int failureCount = 0;
         int records = 0;
         List<String> errors = new ArrayList<>();
+        syncSemaphore.acquireUninterruptibly();
         try {
             updateLastSync(source.getId());
             List<Project> projects = selectActiveProjects();
@@ -268,7 +269,7 @@ public class CollectorService {
         }
         Long sourceId = resolvedSource.getSource() == null ? null : resolvedSource.getSource().getId();
 
-        syncSemaphore.acquireUninterruptibly();
+        // 先创建同步上下文再获取许可：start 抛异常时不会泄漏许可
         SyncLogger.SyncContext ctx = syncLogger.start(sourceId, projectId, syncType);
         List<String> safeKeywords = keywords == null ? List.of()
                 : keywords.stream().filter(keyword -> keyword != null && !keyword.isBlank()).toList();
@@ -278,6 +279,7 @@ public class CollectorService {
         int failureCount = 0;
         int records = 0;
         List<String> errors = new ArrayList<>();
+        syncSemaphore.acquireUninterruptibly();
         try {
             updateLastSync(sourceId);
             broadcast("sync_started", code, projectId, null, 0, total, STATUS_RUNNING, null);
