@@ -1,6 +1,10 @@
 package com.marketai.backend.ai.datasource;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
@@ -325,13 +329,35 @@ class DataSourceManagementServiceTest {
     }
 
     @Test
-    @DisplayName("按项目查询日志前校验项目归属")
+    @DisplayName("普通用户按项目查询日志前校验项目归属")
     void shouldVerifyProjectOwnershipBeforeListingLogs() {
         when(projectMapper.selectById(100L)).thenReturn(Project.builder().id(100L).userId(2L).build());
 
-        assertThatThrownBy(() -> service.listLogs(1L, true, 1, 10, null, 100L, null))
+        assertThatThrownBy(() -> service.listLogs(1L, false, 1, 10, null, 100L, null))
                 .extracting("code").isEqualTo(2002);
         verifyNoInteractions(syncLogger);
+    }
+
+    @Test
+    @DisplayName("管理员按任意项目过滤日志时不做归属校验，查询包含该 projectId")
+    void shouldAllowAdminToFilterLogsByAnyProject() {
+        // 纯单元测试没有 MyBatis 上下文，手动初始化实体表信息以解析 Lambda 列名
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), DataSyncLog.class);
+        DataSyncLogMapper logMapper = mock(DataSyncLogMapper.class);
+        SyncLogger realLogger = new SyncLogger(logMapper, mock(TrendDataMapper.class));
+        DataSourceManagementService adminService = new DataSourceManagementService(
+                dataSourceMapper, userConfigMapper, dataSyncLogMapper, projectMapper,
+                registry, crypto, realLogger, trendDataMapper, new ObjectMapper());
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source(1L, "weibo", true, "{}")));
+        when(logMapper.selectPage(any(), any())).thenReturn(new Page<>(1, 10, 0));
+
+        adminService.listLogs(1L, true, 1, 10, null, 100L, null);
+
+        ArgumentCaptor<Wrapper<DataSyncLog>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(logMapper).selectPage(any(), captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("project_id");
+        verify(projectMapper, never()).selectById(any());
     }
 
     @Test

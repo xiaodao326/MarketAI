@@ -297,10 +297,11 @@ public class DataSourceManagementService {
 
     /**
      * 分页查询同步日志。管理员查看全部；普通用户只查看自己项目的日志。
+     * 仅普通用户传入 projectId 时校验项目归属，管理员可按任意项目过滤。
      */
     public Page<SyncLogVO> listLogs(Long userId, boolean admin, int page, int size,
                                     Long sourceId, Long projectId, String status) {
-        if (projectId != null) {
+        if (!admin && projectId != null) {
             assertProjectOwner(userId, projectId);
         }
 
