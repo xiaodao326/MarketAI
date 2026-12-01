@@ -248,6 +248,118 @@ class DataSourceManagementServiceTest {
     }
 
     @Test
+    @DisplayName("用户自定义配置只允许敏感凭据键，base_url 等键返回 6003")
+    void shouldRejectNonSensitiveUserConfigKey() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+
+        UpdateUserDataSourceRequest req = new UpdateUserDataSourceRequest();
+        req.setCustomConfig(Map.of("base_url", "http://169.254.169.254/latest/meta-data/"));
+
+        assertThatThrownBy(() -> service.updateMyConfig(1L, "weibo", req))
+                .extracting("code").isEqualTo(6003);
+        verify(userConfigMapper, never()).insert(any());
+        verify(userConfigMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("resolve 忽略用户配置中的非敏感键，保留全局 base_url")
+    void shouldIgnoreNonSensitiveUserKeysOnResolve() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\",\"api_key\":\"g\"}");
+        DataSourceUserConfig userCfg = userConfig(1L, 1L, true,
+                "{\"base_url\":\"http://169.254.169.254/\",\"api_key\":\"u\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(userCfg);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ResolvedSource resolved = service.resolve("weibo", 1L).orElseThrow();
+
+        assertThat(resolved.getConfig())
+                .containsEntry("base_url", "global")
+                .containsEntry("api_key", "u");
+    }
+
+    @Test
+    @DisplayName("只更新 enabled 时保留已有 custom_config")
+    void shouldPreserveCustomConfigWhenOnlyEnabledUpdated() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        DataSourceUserConfig existing = userConfig(5L, 1L, true, "{\"api_key\":\"enc:v1:abc\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(existing);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.encryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.maskSensitive(any())).thenReturn(Map.of("api_key", "****"));
+
+        UpdateUserDataSourceRequest req = new UpdateUserDataSourceRequest();
+        req.setEnabled(false);
+
+        UserDataSourceVO vo = service.updateMyConfig(1L, "weibo", req);
+
+        ArgumentCaptor<DataSourceUserConfig> captor = ArgumentCaptor.forClass(DataSourceUserConfig.class);
+        verify(userConfigMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getEnabled()).isFalse();
+        assertThat(captor.getValue().getCustomConfig()).contains("enc:v1:abc");
+        assertThat(vo.isUserEnabled()).isFalse();
+        assertThat(vo.isHasCustomConfig()).isTrue();
+    }
+
+    @Test
+    @DisplayName("脱敏回显值不覆盖已存真实密钥")
+    void shouldNotOverwriteSecretWithMaskedEcho() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        DataSourceUserConfig existing = userConfig(5L, 1L, true, "{\"api_key\":\"enc:v1:real\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(existing);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.encryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.maskSensitive(any())).thenReturn(Map.of("api_key", "sk-a****"));
+
+        UpdateUserDataSourceRequest req = new UpdateUserDataSourceRequest();
+        req.setCustomConfig(Map.of("api_key", "sk-a****"));
+
+        service.updateMyConfig(1L, "weibo", req);
+
+        ArgumentCaptor<DataSourceUserConfig> captor = ArgumentCaptor.forClass(DataSourceUserConfig.class);
+        verify(userConfigMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getCustomConfig())
+                .contains("enc:v1:real")
+                .doesNotContain("sk-a****");
+    }
+
+    @Test
+    @DisplayName("全局配置更新同样忽略脱敏回显值")
+    void shouldNotOverwriteGlobalSecretWithMaskedEcho() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"api_key\":\"enc:v1:real\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.encryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(crypto.maskSensitive(any())).thenReturn(Map.of("api_key", "sk-a****"));
+        when(registry.hasConnector("weibo")).thenReturn(true);
+
+        UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
+        req.setConfig(Map.of("api_key", "sk-a****"));
+
+        service.updateGlobalConfig("weibo", req);
+
+        ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getConfig())
+                .contains("enc:v1:real")
+                .doesNotContain("sk-a****");
+    }
+
+    @Test
+    @DisplayName("配置解密失败时 resolve 返回 6005")
+    void shouldReturnCryptoErrorWhenDecryptFails() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"api_key\":\"enc:v1:broken\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.decryptSensitive(any())).thenThrow(new IllegalArgumentException("配置解密失败"));
+
+        assertThatThrownBy(() -> service.resolve("weibo", null))
+                .extracting("code").isEqualTo(6005);
+    }
+
+    @Test
     @DisplayName("连通性测试遇到连接器异常时返回不健康")
     void shouldReportUnhealthyWhenHealthCheckThrows() {
         DataSourceInfo source = source(1L, "weibo", true, "{}");
@@ -411,6 +523,11 @@ class DataSourceManagementServiceTest {
         assertThat(stats.getSources().get(0).getTodaySyncs()).isEqualTo(2L);
         assertThat(stats.getSources().get(1).getTodaySyncs()).isEqualTo(1L);
         assertThat(stats.getSources().get(0).getAvgConfidence()).isEqualByComparingTo("0.90");
+
+        // 7 天窗口包含今天：起点应为 6 天前
+        ArgumentCaptor<LocalDate> dateCaptor = ArgumentCaptor.forClass(LocalDate.class);
+        verify(trendDataMapper).selectAvgConfidence(any(), dateCaptor.capture());
+        assertThat(dateCaptor.getValue()).isEqualTo(LocalDate.now().minusDays(6));
     }
 
     private static DataSourceInfo source(Long id, String code, boolean enabled, String config) {

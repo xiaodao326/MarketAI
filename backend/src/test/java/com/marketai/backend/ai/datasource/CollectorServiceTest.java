@@ -1,6 +1,7 @@
 package com.marketai.backend.ai.datasource;
 
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.health.HealthChecker;
 import com.marketai.backend.ai.datasource.registry.DataSourceConfig;
@@ -180,6 +181,77 @@ class CollectorServiceTest {
         verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("连接器"));
         verify(healthChecker).recordFailure(1L);
         verify(projectMapper, never()).selectList(any());
+    }
+
+    @Test
+    void shouldUpdateLastSyncWhenConnectorMissingToAvoidRetrigger() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.empty());
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 无连接器也要推进 last_sync_at，否则 60 秒调度会反复触发同一失败
+        ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getId()).isEqualTo(1L);
+        assertThat(captor.getValue().getLastSyncAt()).isNotNull();
+    }
+
+    @Test
+    void shouldSendKeywordProgressToProjectOwnerOnly() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 7L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 7L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(List.of(point("AI客服")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        ArgumentCaptor<SyncProgressMessage> captor = ArgumentCaptor.forClass(SyncProgressMessage.class);
+        verify(progressHandler).broadcastToUser(eq(7L), captor.capture());
+        assertThat(captor.getValue().getKeyword()).isEqualTo("AI客服");
+        // 源级开始/完成事件走聚合广播，不含 keyword/projectId
+        verify(progressHandler, times(2)).broadcast(any(SyncProgressMessage.class));
+    }
+
+    @Test
+    void shouldSendProjectLevelEventsToOwnerAndSkipGlobalHealth() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 7L, "AI客服");
+        when(projectMapper.selectById(100L)).thenReturn(project);
+        when(managementService.resolve(CODE, 7L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(List.of(point("AI客服")));
+
+        service.collectFromSource(CODE, 100L, List.of("AI客服"), "manual");
+
+        // 开始、关键词进度、完成三条项目级事件都只发给项目所有者
+        verify(progressHandler, times(3)).broadcastToUser(eq(7L), any(SyncProgressMessage.class));
+        verify(progressHandler, never()).broadcast(any(SyncProgressMessage.class));
+        // 项目级采集不改全局健康状态，只有源级采集才更新
+        verify(healthChecker, never()).recordSuccess(anyLong());
+        verify(healthChecker, never()).recordFailure(anyLong());
+    }
+
+    @Test
+    void shouldNotUpdateGlobalHealthOnProjectLevelFailure() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 7L, "AI客服");
+        when(projectMapper.selectById(100L)).thenReturn(project);
+        when(managementService.resolve(CODE, 7L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenThrow(new RuntimeException("数据源不可用"));
+
+        service.collectFromSource(CODE, 100L, List.of("AI客服"), "manual");
+
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("AI客服"));
+        verify(healthChecker, never()).recordFailure(anyLong());
+        verify(healthChecker, never()).recordSuccess(anyLong());
     }
 
     @Test

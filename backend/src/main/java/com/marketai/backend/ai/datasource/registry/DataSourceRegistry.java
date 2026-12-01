@@ -3,6 +3,7 @@ package com.marketai.backend.ai.datasource.registry;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.DataSourceConnector;
+import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.mapper.DataSourceMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -37,11 +38,13 @@ public class DataSourceRegistry implements ApplicationRunner {
     private final DataSourceMapper dataSourceMapper;
     private final DataSourceConfig dataSourceConfig;
     private final ObjectMapper objectMapper;
+    private final ConfigCryptoService crypto;
 
     public DataSourceRegistry(List<DataSourceConnector> connectors,
                               DataSourceMapper dataSourceMapper,
                               DataSourceConfig dataSourceConfig,
-                              ObjectMapper objectMapper) {
+                              ObjectMapper objectMapper,
+                              ConfigCryptoService crypto) {
         this.connectors = Collections.unmodifiableMap(connectors.stream()
                 .collect(Collectors.toMap(
                         DataSourceConnector::getSourceName,
@@ -57,6 +60,7 @@ public class DataSourceRegistry implements ApplicationRunner {
         this.dataSourceMapper = dataSourceMapper;
         this.dataSourceConfig = dataSourceConfig;
         this.objectMapper = objectMapper;
+        this.crypto = crypto;
     }
 
     /**
@@ -99,8 +103,13 @@ public class DataSourceRegistry implements ApplicationRunner {
                 if (code == null || existingCodes.contains(code)) {
                     continue;
                 }
-                dataSourceMapper.insert(buildDefaultRow(sourceDefault));
-                log.info("已初始化数据源默认记录：{}", code);
+                try {
+                    dataSourceMapper.insert(buildDefaultRow(sourceDefault));
+                    log.info("已初始化数据源默认记录：{}", code);
+                } catch (Exception e) {
+                    // 单条失败不能中断其余缺失记录的补齐
+                    log.error("初始化数据源默认记录失败：{}", code, e);
+                }
             }
         } catch (Exception e) {
             log.error("初始化数据源默认记录失败，跳过本次补齐", e);
@@ -109,6 +118,9 @@ public class DataSourceRegistry implements ApplicationRunner {
 
     /**
      * 根据默认配置构造 data_sources 行；时间戳留空以使用数据库默认值。
+     *
+     * <p>默认配置中的敏感字段在入库前加密；没有连接器的源即使默认启用也只落库为
+     * disabled，避免 60 秒调度反复触发永远失败的源。</p>
      */
     private DataSourceInfo buildDefaultRow(DataSourceConfig.SourceDefault sourceDefault) {
         Map<String, Object> config = sourceDefault.getConfig() == null
@@ -116,22 +128,26 @@ public class DataSourceRegistry implements ApplicationRunner {
                 : sourceDefault.getConfig();
         String configJson;
         try {
-            configJson = objectMapper.writeValueAsString(config);
+            configJson = objectMapper.writeValueAsString(crypto.encryptSensitive(config));
         } catch (JsonProcessingException e) {
             log.warn("数据源 {} 默认配置序列化失败，使用空配置", sourceDefault.getCode(), e);
             configJson = "{}";
         }
 
+        boolean supported = hasConnector(sourceDefault.getCode());
+        if (sourceDefault.isEnabled() && !supported) {
+            log.warn("数据源 {} 默认启用但缺少连接器，按禁用初始化", sourceDefault.getCode());
+        }
+        boolean enabled = sourceDefault.isEnabled() && supported;
+
         return DataSourceInfo.builder()
                 .code(sourceDefault.getCode())
                 .name(sourceDefault.getName())
                 .category(sourceDefault.getCategory())
-                .enabled(sourceDefault.isEnabled())
+                .enabled(enabled)
                 .syncIntervalHours(sourceDefault.getSyncIntervalHours())
                 .config(configJson)
-                .status(sourceDefault.isEnabled()
-                        ? DataSourceInfo.STATUS_HEALTHY
-                        : DataSourceInfo.STATUS_DISABLED)
+                .status(enabled ? DataSourceInfo.STATUS_HEALTHY : DataSourceInfo.STATUS_DISABLED)
                 .build();
     }
 }

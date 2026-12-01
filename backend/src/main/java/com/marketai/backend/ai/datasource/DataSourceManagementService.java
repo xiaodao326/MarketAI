@@ -125,11 +125,14 @@ public class DataSourceManagementService {
         Map<String, Object> maskedConfig;
         Map<String, Object> requestConfig = req == null ? null : req.getConfig();
         if (requestConfig != null) {
-            // 只对请求中的明文配置加密
-            String encryptedJson = serializeConfig(crypto.encryptSensitive(requestConfig));
+            // 在已解密配置上合并请求值：未提交的键保持原值，回显的 "****" 不覆盖真实密钥
+            Map<String, Object> merged = new LinkedHashMap<>(decrypt(parseConfig(source.getConfig())));
+            merged.putAll(dropMaskedEchoes(requestConfig));
+            // 合并后的值均为明文，统一加密后保存
+            String encryptedJson = serializeConfig(crypto.encryptSensitive(merged));
             update.setConfig(encryptedJson);
             source.setConfig(encryptedJson);
-            maskedConfig = crypto.maskSensitive(requestConfig);
+            maskedConfig = crypto.maskSensitive(merged);
         } else {
             maskedConfig = crypto.maskSensitive(parseConfig(source.getConfig()));
         }
@@ -145,36 +148,65 @@ public class DataSourceManagementService {
     }
 
     /**
-     * 新增或更新当前用户的数据源配置；用户行不存在时创建。
+     * 新增或部分更新当前用户的数据源配置；用户行不存在时创建。
+     *
+     * <p>部分更新语义：{@code customConfig} 为 null 时保留已存配置（新行为空对象），
+     * {@code enabled} 为 null 时保留已存值（新行默认启用）；提交的敏感值以 {@code ****}
+     * 结尾视为脱敏回显，保留已存真实值。用户只允许覆盖敏感凭据键，防止通过
+     * {@code base_url} 等键触发 SSRF。</p>
      */
     public UserDataSourceVO updateMyConfig(Long userId, String code, UpdateUserDataSourceRequest req) {
         DataSourceInfo source = requireSource(code);
-        boolean enabled = req == null || req.getEnabled() == null || req.getEnabled();
-        Map<String, Object> plainCustomConfig = req == null || req.getCustomConfig() == null
-                ? new LinkedHashMap<>()
-                : req.getCustomConfig();
+        Map<String, Object> submitted = req == null ? null : req.getCustomConfig();
+        if (submitted != null) {
+            assertOnlySensitiveKeys(submitted);
+        }
 
-        String encryptedJson = serializeConfig(crypto.encryptSensitive(plainCustomConfig));
-        DataSourceUserConfig userConfig = userConfigMapper.selectOne(
+        DataSourceUserConfig existing = userConfigMapper.selectOne(
                 new LambdaQueryWrapper<DataSourceUserConfig>()
                         .eq(DataSourceUserConfig::getUserId, userId)
                         .eq(DataSourceUserConfig::getSourceId, source.getId()));
-        if (userConfig == null) {
-            userConfig = DataSourceUserConfig.builder()
+
+        boolean enabled;
+        if (req != null && req.getEnabled() != null) {
+            enabled = req.getEnabled();
+        } else if (existing != null && existing.getEnabled() != null) {
+            enabled = existing.getEnabled();
+        } else {
+            enabled = true;
+        }
+
+        // 已存配置解密后作为合并基底；回显值不覆盖真实密钥
+        Map<String, Object> merged = existing == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(decrypt(parseConfig(existing.getCustomConfig())));
+        if (submitted != null) {
+            merged.putAll(dropMaskedEchoes(submitted));
+        }
+
+        String encryptedJson = serializeConfig(crypto.encryptSensitive(merged));
+        DataSourceUserConfig result;
+        if (existing == null) {
+            result = DataSourceUserConfig.builder()
                     .userId(userId)
                     .sourceId(source.getId())
                     .enabled(enabled)
                     .customConfig(encryptedJson)
                     .build();
-            userConfigMapper.insert(userConfig);
+            userConfigMapper.insert(result);
         } else {
-            userConfig.setEnabled(enabled);
-            userConfig.setCustomConfig(encryptedJson);
-            userConfigMapper.updateById(userConfig);
+            result = DataSourceUserConfig.builder()
+                    .id(existing.getId())
+                    .userId(userId)
+                    .sourceId(source.getId())
+                    .enabled(enabled)
+                    .customConfig(encryptedJson)
+                    .build();
+            userConfigMapper.updateById(result);
         }
 
-        return toUserDataSourceVO(source, userConfig,
-                crypto.maskSensitive(plainCustomConfig), !plainCustomConfig.isEmpty());
+        return toUserDataSourceVO(source, result,
+                crypto.maskSensitive(merged), !merged.isEmpty());
     }
 
     /**
@@ -259,7 +291,8 @@ public class DataSourceManagementService {
         Map<String, Object> config = new LinkedHashMap<>(decrypt(parseConfig(source.getConfig())));
         if (userConfig != null && userConfig.getCustomConfig() != null
                 && !userConfig.getCustomConfig().isBlank()) {
-            config.putAll(decrypt(parseConfig(userConfig.getCustomConfig())));
+            // 纵深防御：只允许用户覆盖敏感凭据键，历史脏数据中的 base_url 等键会被忽略
+            config.putAll(filterSensitiveKeys(decrypt(parseConfig(userConfig.getCustomConfig()))));
         }
 
         DataSourceConnector connector = registry.getConnector(code).orElse(null);
@@ -335,9 +368,11 @@ public class DataSourceManagementService {
      */
     public DataSourceStatsVO stats(int days) {
         LocalDate today = LocalDate.now();
+        // 近 days 天包含今天：起点为 days-1 天前的 0 点
+        LocalDate windowStart = today.minusDays(days - 1);
         List<DataSyncLog> logs = dataSyncLogMapper.selectList(
                 new LambdaQueryWrapper<DataSyncLog>()
-                        .ge(DataSyncLog::getStartedAt, today.minusDays(days).atStartOfDay()));
+                        .ge(DataSyncLog::getStartedAt, windowStart.atStartOfDay()));
         if (logs == null) {
             logs = List.of();
         }
@@ -357,7 +392,7 @@ public class DataSourceManagementService {
                 .filter(log -> log.getSourceId() != null)
                 .collect(Collectors.groupingBy(DataSyncLog::getSourceId, Collectors.counting()));
 
-        BigDecimal avgConfidence = trendDataMapper.selectAvgConfidence(null, today.minusDays(days));
+        BigDecimal avgConfidence = trendDataMapper.selectAvgConfidence(null, windowStart);
         if (avgConfidence == null) {
             avgConfidence = BigDecimal.ZERO;
         }
@@ -432,11 +467,61 @@ public class DataSourceManagementService {
     }
 
     /**
-     * 解密配置中的敏感字段；null 视为空配置。
+     * 解密配置中的敏感字段；null 视为空配置，密文损坏抛 6005。
      */
     private Map<String, Object> decrypt(Map<String, Object> config) {
-        Map<String, Object> decrypted = crypto.decryptSensitive(config);
-        return decrypted == null ? new LinkedHashMap<>() : decrypted;
+        try {
+            Map<String, Object> decrypted = crypto.decryptSensitive(config);
+            return decrypted == null ? new LinkedHashMap<>() : decrypted;
+        } catch (IllegalArgumentException e) {
+            log.warn("数据源配置解密失败: {}", e.getMessage());
+            throw new BusinessException(ResultCode.DATASOURCE_CRYPTO_ERROR);
+        }
+    }
+
+    /**
+     * 校验用户提交的配置只包含敏感凭据键；出现其他键抛 6003。
+     *
+     * <p>用户不可覆盖 {@code base_url} 等连接目标，否则可构造 SSRF。</p>
+     */
+    private void assertOnlySensitiveKeys(Map<String, Object> config) {
+        for (Map.Entry<String, Object> entry : config.entrySet()) {
+            if (!ConfigCryptoService.isSensitiveKey(entry.getKey())) {
+                log.warn("用户配置包含非敏感键, 拒绝保存: {}", entry.getKey());
+                throw new BusinessException(ResultCode.DATASOURCE_CONFIG_INVALID);
+            }
+        }
+    }
+
+    /**
+     * 去掉以 {@code ****} 结尾的脱敏回显值，保留提交的其它键。
+     */
+    private Map<String, Object> dropMaskedEchoes(Map<String, Object> submitted) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : submitted.entrySet()) {
+            Object value = entry.getValue();
+            if (ConfigCryptoService.isSensitiveKey(entry.getKey())
+                    && value instanceof String text && text.endsWith("****")) {
+                continue;
+            }
+            result.put(entry.getKey(), value);
+        }
+        return result;
+    }
+
+    /**
+     * 只保留敏感凭据键；被忽略的键记 WARN（纵深防御，兼容历史脏数据）。
+     */
+    private Map<String, Object> filterSensitiveKeys(Map<String, Object> config) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : config.entrySet()) {
+            if (ConfigCryptoService.isSensitiveKey(entry.getKey())) {
+                result.put(entry.getKey(), entry.getValue());
+            } else {
+                log.warn("忽略用户配置中的非敏感键: {}", entry.getKey());
+            }
+        }
+        return result;
     }
 
     /**

@@ -54,18 +54,32 @@ public class WeiboHotConnector implements DataSourceConnector {
         log.info("[微博热搜] 开始采集: keyword={}, {} -> {}", keyword, startDate, endDate);
         List<TrendDataPoint> result = new ArrayList<>();
 
+        int totalDays = 0;
+        int successDays = 0;
+        Exception lastError = null;
         LocalDate current = startDate;
         while (!current.isAfter(endDate)) {
+            totalDays++;
             try {
                 result.add(fetchSingleDay(keyword, current, baseUrl));
+                successDays++;
             } catch (Exception e) {
+                lastError = e;
                 log.warn("[微博热搜] 单日采集失败, 跳过: date={}, keyword={}, error={}",
                         current, keyword, e.getMessage());
             }
             current = current.plusDays(1);
         }
 
-        log.info("[微博热搜] 采集完成: keyword={}, {} 条数据", keyword, result.size());
+        // 所有日期都失败说明数据源不可用, 上抛异常让重试/日志/健康检查生效;
+        // 全部成功但没有关键词命中属于正常空结果, 返回空列表。
+        if (totalDays > 0 && successDays == 0) {
+            throw new IllegalStateException(
+                    "微博热搜采集失败: " + totalDays + " 天全部请求失败: " + lastError.getMessage(), lastError);
+        }
+
+        log.info("[微博热搜] 采集完成: keyword={}, {} 条数据, 成功 {}/{} 天",
+                keyword, result.size(), successDays, totalDays);
         return result;
     }
 
@@ -115,14 +129,16 @@ public class WeiboHotConnector implements DataSourceConnector {
     }
 
     /**
-     * 从有效配置读取 base_url, 未配置时回退到默认快照地址
+     * 从有效配置读取 base_url, 未配置时回退到默认快照地址。
+     * 统一补齐结尾的 "/", 避免拼接出 "host2026-12-01.json" 这类畸形 URL。
      */
     private static String resolveBaseUrl(Map<String, Object> config) {
         Object value = config == null ? null : config.get("base_url");
         if (value == null || value.toString().isBlank()) {
             return DEFAULT_BASE_URL;
         }
-        return value.toString();
+        String baseUrl = value.toString().trim();
+        return baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
     }
 
     /**
@@ -130,7 +146,7 @@ public class WeiboHotConnector implements DataSourceConnector {
      * 退避时间: 1s -> 2s -> 4s
      * 404 表示该日期快照尚未生成, 直接抛出 (不计入重试次数)
      */
-    private String fetchWithRetry(String url) throws Exception {
+    String fetchWithRetry(String url) throws Exception {
         Exception last = null;
         for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
             try {

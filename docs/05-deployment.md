@@ -39,6 +39,7 @@ cd MarketAI
 # 生成随机密钥
 echo "JWT_SECRET=$(openssl rand -base64 48)" >> docker/.env
 echo "MYSQL_ROOT_PASSWORD=$(openssl rand -base64 24)" >> docker/.env
+echo "DATASOURCE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> docker/.env
 
 # 编辑 docker/.env 填写 AI API Key
 vim docker/.env
@@ -48,6 +49,13 @@ vim docker/.env
 - `MYSQL_ROOT_PASSWORD` — MySQL root 密码
 - `JWT_SECRET` — JWT 签名密钥 (\(\ge\) 32 字符)
 - `DEEPSEEK_API_KEY` — AI API Key
+- `DATASOURCE_ENCRYPTION_KEY` — 数据源敏感配置（API Key 等）的 AES-256 加密密钥，必须是 Base64 编码的 32 字节。生产环境（`prod` profile）未配置时后端会拒绝启动。生成方法：
+
+  ```bash
+  openssl rand -base64 32
+  ```
+
+  **该密钥一旦用于生产就不能随意更换**：更换后旧密文无法解密，需要重新录入数据源配置。
 
 ### 3. 启动服务
 
@@ -120,6 +128,34 @@ docker run --rm -v marketai_redis_data:/data -v $(pwd):/backup alpine cp -r /dat
 ```
 
 ## 升级步骤
+
+### 从 Phase 1 升级到 Phase 2（多数据源）
+
+生产环境 `application-prod.yml` 关闭了 `spring.sql.init`（`mode: never`），**新版后端启动前必须手动执行迁移脚本**，否则新接口会因缺少表而报错：
+
+```bash
+# 1. 备份数据库（强烈建议）
+docker exec marketai-mysql mysqldump -u root -p marketai > backup_before_phase2.sql
+
+# 2. 手动执行增量迁移（脚本幂等，可重复执行）
+docker exec -i marketai-mysql mysql -u root -p marketai \
+  < backend/src/main/resources/db/migrations/2026-12-01-multi-datasource.sql
+
+# 3. 在 docker/.env 中配置 DATASOURCE_ENCRYPTION_KEY（见上文）
+# 4. 再启动新版后端
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+迁移脚本的内容：
+
+- 新增 `data_sources`（全局数据源配置）、`data_source_user_config`（用户级配置）、`data_sync_logs`（同步日志）三张表。
+- `trend_data` 新增 `source_id`、`raw_data`、`confidence` 列，以及 `source_id` 外键。
+- 创建 `uk_trend_data` 唯一索引前会先删除重复行（保留每组 id 最小的一条），因此在有历史重复数据的旧库上也能成功建索引。
+- 为 `data_sync_logs` 补 `idx_dsl_started` 索引。
+
+兼容性说明：`config` / `custom_config` 中的旧明文值无需迁移，解密逻辑会原样返回不带 `enc:v1:` 前缀的值；只有通过管理接口新写入的敏感字段才会加密。
+
+### 常规升级
 
 ```bash
 git pull

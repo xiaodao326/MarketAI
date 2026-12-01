@@ -143,8 +143,11 @@ public class DataSourceV2Controller {
                                                 @RequestParam(required = false) Long projectId,
                                                 @RequestParam(required = false) String status) {
         checkAuth(user);
+        // 收敛分页参数，避免负数页码或超大 size 拖垮数据库
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(100, Math.max(1, size));
         Page<SyncLogVO> result = managementService.listLogs(
-                user.getId(), isAdmin(user), page, size, sourceId, projectId, status);
+                user.getId(), isAdmin(user), safePage, safeSize, sourceId, projectId, status);
         return Result.success(Map.of(
                 "records", result.getRecords(),
                 "total", result.getTotal(),

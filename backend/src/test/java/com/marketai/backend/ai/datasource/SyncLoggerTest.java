@@ -82,6 +82,11 @@ class SyncLoggerTest {
         assertThat(stats.getSuccessRate()).isCloseTo(1.0 / 3.0, within(1e-9));
         assertThat(stats.getAvgDurationMs()).isEqualTo(200L);
         assertThat(stats.getAvgConfidence()).isEqualByComparingTo("0.80");
+
+        // 7 天窗口包含今天：起点应为 6 天前
+        ArgumentCaptor<LocalDate> dateCaptor = ArgumentCaptor.forClass(LocalDate.class);
+        verify(trendDataMapper).selectAvgConfidence(eq(7L), dateCaptor.capture());
+        assertThat(dateCaptor.getValue()).isEqualTo(LocalDate.now().minusDays(6));
     }
 
     @Test

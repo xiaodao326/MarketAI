@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS `data_sync_logs` (
     `completed_at`  DATETIME     NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_dsl_source_started` (`source_id`, `started_at`),
+    KEY `idx_dsl_started` (`started_at`),
     KEY `idx_dsl_project_id` (`project_id`),
     CONSTRAINT `fk_dsl_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_dsl_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
@@ -153,10 +154,28 @@ END //
 
 DELIMITER ;
 
+-- 建唯一索引前先清理重复行: 旧版 MySQL 8 库从未成功创建过 uk_trend_data,
+-- 可能已积累重复的 (project_id, keyword, source, metric_type, data_date) 记录,
+-- 直接 ADD UNIQUE KEY 会报 1062 并导致迁移中断。
+-- 唯一索引使用 keyword(50) 前缀, 所以按 LEFT(keyword, 50) 判重;
+-- 每组重复保留 id 最小的一行, 与 INSERT IGNORE 保留首条的行为一致。
+DELETE t1 FROM `trend_data` t1
+JOIN `trend_data` t2
+  ON t1.id > t2.id
+ AND t1.project_id = t2.project_id
+ AND LEFT(t1.keyword, 50) = LEFT(t2.keyword, 50)
+ AND t1.source = t2.source
+ AND t1.metric_type = t2.metric_type
+ AND t1.data_date = t2.data_date;
+
 CALL add_index_if_not_exists('trend_data', 'uk_trend_data',
     'UNIQUE KEY `uk_trend_data` (`project_id`, `keyword`(50), `source`, `metric_type`, `data_date`)');
 
 CALL add_index_if_not_exists('trend_data', 'idx_trend_project_source_metric_date',
     'KEY `idx_trend_project_source_metric_date` (`project_id`, `source`, `metric_type`, `data_date`)');
+
+-- 统计查询按 started_at 过滤, 为已存在的 data_sync_logs 补齐索引
+CALL add_index_if_not_exists('data_sync_logs', 'idx_dsl_started',
+    'KEY `idx_dsl_started` (`started_at`)');
 
 DROP PROCEDURE IF EXISTS `add_index_if_not_exists`;

@@ -84,9 +84,11 @@ public class SyncLogger {
      * 统计近 days 天某个数据源的同步情况; sourceId 为 null 时统计全部数据源。
      */
     public SourceStats getSourceStats(Long sourceId, int days) {
+        // 近 days 天包含今天：起点为 days-1 天前的 0 点
+        LocalDateTime windowStart = LocalDate.now().minusDays(days - 1).atStartOfDay();
         LambdaQueryWrapper<DataSyncLog> wrapper = new LambdaQueryWrapper<DataSyncLog>()
                 .eq(sourceId != null, DataSyncLog::getSourceId, sourceId)
-                .ge(DataSyncLog::getStartedAt, LocalDateTime.now().minusDays(days));
+                .ge(DataSyncLog::getStartedAt, windowStart);
         List<DataSyncLog> logs = logMapper.selectList(wrapper);
 
         int total = logs.size();
@@ -109,7 +111,7 @@ public class SyncLogger {
         }
 
         BigDecimal avgConfidence = trendDataMapper.selectAvgConfidence(
-                sourceId, LocalDate.now().minusDays(days));
+                sourceId, LocalDate.now().minusDays(days - 1));
         if (avgConfidence == null) {
             avgConfidence = BigDecimal.ZERO;
         }
