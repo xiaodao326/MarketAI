@@ -318,24 +318,6 @@ public class CollectorService {
     }
 
     /**
-     * 兼容旧 CollectorScheduler 的全量采集入口；Task 11 重写调度器为按源 tick 后移除。
-     */
-    public void collectAll() {
-        List<DataSourceInfo> sources = dataSourceMapper.selectList(
-                new LambdaQueryWrapper<DataSourceInfo>().eq(DataSourceInfo::getEnabled, true));
-        if (sources == null || sources.isEmpty()) {
-            return;
-        }
-        for (DataSourceInfo source : sources) {
-            try {
-                collectSourceForAllProjects(source.getCode(), "scheduled");
-            } catch (Exception e) {
-                log.error("[采集] 数据源全量采集异常: code={}", source.getCode(), e);
-            }
-        }
-    }
-
-    /**
      * 采集单个关键词并全部入队，返回入队的数据点数量。
      */
     private int collectKeyword(ResolvedSource resolvedSource, Long sourceId, Long projectId, String keyword) {
