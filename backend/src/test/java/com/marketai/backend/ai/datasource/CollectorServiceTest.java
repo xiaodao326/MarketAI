@@ -218,6 +218,32 @@ class CollectorServiceTest {
     }
 
     @Test
+    void shouldNotLeakKeywordOrProjectIdInAggregateBroadcast() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 7L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 7L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        // 异常文本刻意嵌入关键词与项目ID, 聚合广播不得原样带出
+        when(connector.fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenThrow(new RuntimeException("接口超时: keyword=AI客服, projectId=100"));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        ArgumentCaptor<SyncProgressMessage> captor = ArgumentCaptor.forClass(SyncProgressMessage.class);
+        verify(progressHandler, times(2)).broadcast(captor.capture());
+        for (SyncProgressMessage message : captor.getAllValues()) {
+            assertThat(message.getKeyword()).isNull();
+            assertThat(message.getProjectId()).isNull();
+            if (message.getMessage() != null) {
+                assertThat(message.getMessage()).doesNotContain("AI客服", "100");
+            }
+        }
+        // 同步日志仍保留明细供管理员排查
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("AI客服"));
+    }
+
+    @Test
     void shouldSendProjectLevelEventsToOwnerAndSkipGlobalHealth() {
         when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 7L, "AI客服");

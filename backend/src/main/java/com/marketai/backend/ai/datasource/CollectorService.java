@@ -212,15 +212,19 @@ public class CollectorService {
             } else {
                 healthChecker.recordSuccess(source.getId());
             }
+            // 聚合广播只包含通用计数与状态, 不携带关键词/项目ID等租户数据;
+            // 同步日志的 errorMessage 仍保留明细供管理员排查
             broadcast(STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
-                    code, null, null, processed, total, status, errorMessage);
+                    code, null, null, processed, total, status,
+                    aggregateMessage(status, processed, failureCount));
         } catch (Exception e) {
             // 采集流程自身异常：保证日志与健康反馈落地，再释放许可
             log.error("[采集] 数据源采集流程异常: code={}", code, e);
             String message = "采集流程异常: " + e.getMessage();
             syncLogger.finish(ctx, records, STATUS_FAILED, message);
             healthChecker.recordFailure(source.getId());
-            broadcast("sync_failed", code, null, null, processed, 0, STATUS_FAILED, message);
+            // 聚合广播不携带异常文本, 避免其可能嵌入的关键词/项目信息泄露
+            broadcast("sync_failed", code, null, null, processed, 0, STATUS_FAILED, "采集流程异常");
         } finally {
             syncSemaphore.release();
         }
@@ -377,6 +381,19 @@ public class CollectorService {
             Thread.currentThread().interrupt();
             throw new RuntimeException("采集重试等待被中断", e);
         }
+    }
+
+    /**
+     * 生成源级聚合广播的通用摘要, 只包含计数与状态, 不含关键词/项目等租户数据。
+     */
+    private String aggregateMessage(String status, int processed, int failureCount) {
+        if (STATUS_SUCCESS.equals(status)) {
+            return "采集完成，共 " + processed + " 个关键词";
+        }
+        if (STATUS_PARTIAL.equals(status)) {
+            return "采集完成，共 " + processed + " 个关键词，" + failureCount + " 个失败";
+        }
+        return failureCount + " 个关键词采集失败";
     }
 
     /**
