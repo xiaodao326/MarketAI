@@ -36,6 +36,8 @@ public class SecurityConfig {
                     "/swagger-ui.html",
                     "/actuator/**"
                 ).permitAll()
+                // WebSocket 握手由 WebSocketAuthInterceptor 负责认证
+                .requestMatchers("/ws/**").permitAll()
                 // 其余需要认证
                 .anyRequest().authenticated()
             )
