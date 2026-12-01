@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 
 /**
@@ -28,7 +29,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WeiboHotConnector implements DataSourceConnector {
 
-    private static final String BASE_URL =
+    private static final String DEFAULT_BASE_URL =
             "https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/master/raw/";
     private static final int TIMEOUT_MS = 10_000;
     private static final int MAX_RETRIES = 3;
@@ -43,13 +44,20 @@ public class WeiboHotConnector implements DataSourceConnector {
 
     @Override
     public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate) {
+        return fetch(keyword, startDate, endDate, Map.of());
+    }
+
+    @Override
+    public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate,
+                                      Map<String, Object> config) {
+        String baseUrl = resolveBaseUrl(config);
         log.info("[微博热搜] 开始采集: keyword={}, {} -> {}", keyword, startDate, endDate);
         List<TrendDataPoint> result = new ArrayList<>();
 
         LocalDate current = startDate;
         while (!current.isAfter(endDate)) {
             try {
-                result.add(fetchSingleDay(keyword, current));
+                result.add(fetchSingleDay(keyword, current, baseUrl));
             } catch (Exception e) {
                 log.warn("[微博热搜] 单日采集失败, 跳过: date={}, keyword={}, error={}",
                         current, keyword, e.getMessage());
@@ -61,13 +69,14 @@ public class WeiboHotConnector implements DataSourceConnector {
         return result;
     }
 
-    private TrendDataPoint fetchSingleDay(String keyword, LocalDate date) throws Exception {
-        String url = BASE_URL + date.format(DATE_FMT) + ".json";
+    private TrendDataPoint fetchSingleDay(String keyword, LocalDate date, String baseUrl) throws Exception {
+        String url = baseUrl + date.format(DATE_FMT) + ".json";
         String body = fetchWithRetry(url);
 
         JsonNode root = objectMapper.readTree(body);
 
         long maxHot = 0;
+        JsonNode matchedItem = null;
         for (JsonNode item : root) {
             // 新格式: {"title":"...","hot":N,...}  旧格式: [rank, title, hot, ...]
             String title;
@@ -84,10 +93,14 @@ public class WeiboHotConnector implements DataSourceConnector {
             } else {
                 continue;
             }
-            if (title.contains(keyword) && hot > maxHot) {
+            if (title.contains(keyword) && (matchedItem == null || hot > maxHot)) {
                 maxHot = hot;
+                matchedItem = item;
             }
         }
+
+        // 命中的微博条目序列化为合法 JSON 备份; 未命中时为 null
+        String rawData = matchedItem == null ? null : objectMapper.writeValueAsString(matchedItem);
 
         // maxHot=0 表示当日该关键词未上榜, 仍记录为 0 便于分析趋势缺口
         return TrendDataPoint.builder()
@@ -96,7 +109,20 @@ public class WeiboHotConnector implements DataSourceConnector {
                 .metricType("social_mentions")
                 .value(BigDecimal.valueOf(maxHot))
                 .dataDate(date)
+                .rawData(rawData)
+                .confidence(BigDecimal.ONE)
                 .build();
+    }
+
+    /**
+     * 从有效配置读取 base_url, 未配置时回退到默认快照地址
+     */
+    private static String resolveBaseUrl(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("base_url");
+        if (value == null || value.toString().isBlank()) {
+            return DEFAULT_BASE_URL;
+        }
+        return value.toString();
     }
 
     /**
@@ -134,8 +160,14 @@ public class WeiboHotConnector implements DataSourceConnector {
 
     @Override
     public boolean healthCheck() {
+        return healthCheck(Map.of());
+    }
+
+    @Override
+    public boolean healthCheck(Map<String, Object> config) {
+        String baseUrl = resolveBaseUrl(config);
         try {
-            String url = BASE_URL + LocalDate.now().minusDays(2).format(DATE_FMT) + ".json";
+            String url = baseUrl + LocalDate.now().minusDays(2).format(DATE_FMT) + ".json";
             String body = HttpRequest.get(url).timeout(5000).execute().body();
             return body != null && !body.isBlank() && objectMapper.readTree(body).isArray();
         } catch (Exception e) {

@@ -194,7 +194,8 @@ public class DataSourceManagementService {
         boolean healthy;
         String message;
         try {
-            healthy = connector.healthCheck();
+            // 用解析后的有效配置调用健康检查, 配置变更即时生效
+            healthy = connector.healthCheck(resolved.get().getConfig());
             message = healthy ? "数据源连接正常" : "数据源健康检查未通过";
         } catch (Exception e) {
             log.warn("数据源 {} 连通性测试异常", code, e);

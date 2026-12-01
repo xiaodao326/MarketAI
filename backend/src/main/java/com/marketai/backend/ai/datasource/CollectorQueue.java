@@ -63,9 +63,12 @@ public class CollectorQueue {
                                 .projectId(p.getProjectId())
                                 .keyword(p.getKeyword())
                                 .source(p.getSource())
+                                .sourceId(p.getSourceId())
                                 .metricType(p.getMetricType())
                                 .value(p.getValue())
                                 .dataDate(p.getDataDate())
+                                .rawData(p.getRawData())
+                                .confidence(p.getConfidence())
                                 .createdAt(LocalDateTime.now())
                                 .build();
                     } catch (Exception e) {

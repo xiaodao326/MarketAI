@@ -4,6 +4,7 @@ import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 数据源连接器接口
@@ -23,6 +24,22 @@ public interface DataSourceConnector {
      */
     List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate);
 
+    /**
+     * 带有效配置的采集入口。连接器保持无状态单例, 配置每次调用传入, 避免并发串配置。
+     * 默认忽略配置, 由需要读取配置的连接器覆盖。
+     */
+    default List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate,
+                                       Map<String, Object> config) {
+        return fetch(keyword, startDate, endDate);
+    }
+
     /** 健康检查: 验证数据源是否可正常访问 */
     boolean healthCheck();
+
+    /**
+     * 带有效配置的健康检查。默认忽略配置, 由需要读取配置的连接器覆盖。
+     */
+    default boolean healthCheck(Map<String, Object> config) {
+        return healthCheck();
+    }
 }

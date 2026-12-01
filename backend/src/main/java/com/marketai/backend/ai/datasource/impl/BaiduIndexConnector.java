@@ -62,6 +62,8 @@ public class BaiduIndexConnector implements DataSourceConnector {
                     .metricType("search_volume")
                     .value(BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP))
                     .dataDate(current)
+                    // Mock 数据可信度固定为 0.60
+                    .confidence(new BigDecimal("0.60"))
                     .build());
 
             current = current.plusDays(1);

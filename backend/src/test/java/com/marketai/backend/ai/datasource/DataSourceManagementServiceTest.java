@@ -255,13 +255,29 @@ class DataSourceManagementServiceTest {
         when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
         DataSourceConnector connector = mock(DataSourceConnector.class);
         when(registry.getConnector("weibo")).thenReturn(Optional.of(connector));
-        when(connector.healthCheck()).thenThrow(new RuntimeException("boom"));
+        when(connector.healthCheck(any())).thenThrow(new RuntimeException("boom"));
 
         DataSourceTestResultVO result = service.test("weibo");
 
         assertThat(result.isHealthy()).isFalse();
         assertThat(result.getLatencyMs()).isGreaterThanOrEqualTo(0);
         assertThat(result.getMessage()).contains("boom");
+    }
+
+    @Test
+    @DisplayName("连通性测试把解析后的有效配置传给连接器")
+    void shouldPassResolvedConfigToHealthCheck() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        DataSourceConnector connector = mock(DataSourceConnector.class);
+        when(registry.getConnector("weibo")).thenReturn(Optional.of(connector));
+        when(connector.healthCheck(any())).thenReturn(true);
+
+        DataSourceTestResultVO result = service.test("weibo");
+
+        assertThat(result.isHealthy()).isTrue();
+        verify(connector).healthCheck(Map.of("base_url", "global"));
     }
 
     @Test

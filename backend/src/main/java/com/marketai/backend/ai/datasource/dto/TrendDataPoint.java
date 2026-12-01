@@ -21,8 +21,14 @@ public class TrendDataPoint {
     private String keyword;
     /** 数据源: baidu_index / weibo */
     private String source;
+    /** 数据源 ID, 关联 data_sources.id */
+    private Long sourceId;
     /** 指标类型: search_volume / social_mentions */
     private String metricType;
     private BigDecimal value;
     private LocalDate dataDate;
+    /** 原始数据备份, 必须为合法 JSON 字符串或 null */
+    private String rawData;
+    /** 数据可信度 0-1, 为空时由采集流程补默认值 */
+    private BigDecimal confidence;
 }
