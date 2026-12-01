@@ -73,16 +73,21 @@ public class HealthChecker {
 
     /**
      * 检查单个数据源并落库；连接器缺失、健康检查返回 false 或抛异常均视为失败。
+     *
+     * <p>连接器缺失属于永久配置错误，本次检查直接标记 error；连接器存在但健康检查
+     * 失败/异常则按连续失败次数渐进升级（1-2 次 warning，≥3 次 error）。</p>
      */
     private void checkOne(DataSourceInfo source) {
         Long sourceId = source.getId();
         String code = source.getCode();
 
         boolean healthy;
+        boolean connectorMissing = false;
         try {
             Optional<DataSourceConnector> connector = registry.getConnector(code);
             if (connector.isEmpty()) {
                 log.warn("数据源 {} 未找到连接器，判定为不可用", code);
+                connectorMissing = true;
                 healthy = false;
             } else {
                 healthy = connector.get().healthCheck();
@@ -98,7 +103,7 @@ public class HealthChecker {
             status = DataSourceInfo.STATUS_HEALTHY;
         } else {
             recordFailure(sourceId);
-            status = getFailureCount(sourceId) >= ERROR_FAILURE_THRESHOLD
+            status = connectorMissing || getFailureCount(sourceId) >= ERROR_FAILURE_THRESHOLD
                     ? DataSourceInfo.STATUS_ERROR
                     : DataSourceInfo.STATUS_WARNING;
         }

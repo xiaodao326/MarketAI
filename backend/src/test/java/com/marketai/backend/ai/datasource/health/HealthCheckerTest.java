@@ -106,7 +106,7 @@ class HealthCheckerTest {
     }
 
     @Test
-    @DisplayName("连接器缺失按失败累计，连续三次后状态为 error")
+    @DisplayName("连接器缺失属于永久配置错误，一次检查即标记 error")
     void shouldMarkErrorWhenConnectorMissing() {
         DataSourceInfo source = enabledSource(3L, "google_trends");
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
@@ -114,14 +114,14 @@ class HealthCheckerTest {
 
         HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
         checker.checkAll();
-        checker.checkAll();
-        checker.checkAll(); // 连续失败达到 3 次阈值
 
         ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
-        verify(dataSourceMapper, times(3)).updateById(captor.capture());
-        assertThat(captor.getAllValues().get(2).getStatus()).isEqualTo("error");
-        assertThat(checker.getFailureCount(3L)).isEqualTo(3);
-        assertThat(checker.getBackoffTier(3L)).isEqualTo(1);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("error");
+        assertThat(captor.getValue().getLastHealthCheckAt()).isNotNull();
+        // 计数仍照常累加
+        assertThat(checker.getFailureCount(3L)).isEqualTo(1);
+        assertThat(checker.getBackoffTier(3L)).isZero();
     }
 
     @Test
