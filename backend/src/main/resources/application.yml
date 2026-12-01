@@ -72,7 +72,75 @@ springdoc:
 # MarketAI 业务配置
 marketai:
   datasource:
-    collect-interval-hours: 6  # 定时采集间隔, 对应 cron "0 0 */6 * * *"
+    health-check-interval-ms: 300000
+    sync-semaphore-permits: 5
+    encryption-key: ${DATASOURCE_ENCRYPTION_KEY:}
+    sources:
+      - code: google_trends
+        name: Google Trends
+        category: search
+        enabled: false
+        sync-interval-hours: 6
+        config:
+          base_url: https://trends.google.com
+          api_key: ${GOOGLE_TRENDS_API_KEY:}
+      - code: baidu_index
+        name: 百度指数
+        category: search
+        enabled: true
+        sync-interval-hours: 6
+        config:
+          base_url: https://index.baidu.com
+      - code: weibo
+        name: 微博热搜
+        category: social
+        enabled: true
+        sync-interval-hours: 6
+        config:
+          base_url: https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/master/raw/
+      - code: twitter
+        name: Twitter / X
+        category: social
+        enabled: false
+        sync-interval-hours: 6
+        config:
+          base_url: https://api.twitter.com/2
+          api_key: ${TWITTER_API_KEY:}
+      - code: reddit
+        name: Reddit
+        category: social
+        enabled: false
+        sync-interval-hours: 6
+        config:
+          base_url: https://www.reddit.com
+      - code: zhihu
+        name: 知乎
+        category: social
+        enabled: false
+        sync-interval-hours: 6
+        config:
+          base_url: https://www.zhihu.com
+      - code: g2
+        name: G2
+        category: review
+        enabled: false
+        sync-interval-hours: 12
+        config:
+          base_url: https://data.g2.com/api/v1
+          api_key: ${G2_API_KEY:}
+      - code: app_store
+        name: App Store
+        category: review
+        enabled: false
+        sync-interval-hours: 12
+        config:
+          base_url: https://itunes.apple.com
+      - code: custom_upload
+        name: 自定义上传
+        category: custom
+        enabled: false
+        sync-interval-hours: 24
+        config: {}
   ai:
     provider: deepseek          # 当前激活的 LLM: deepseek / qwen / glm
     deepseek:
