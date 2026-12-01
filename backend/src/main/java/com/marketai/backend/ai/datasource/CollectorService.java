@@ -1,37 +1,230 @@
 package com.marketai.backend.ai.datasource;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
+import com.marketai.backend.ai.datasource.health.HealthChecker;
+import com.marketai.backend.ai.datasource.registry.DataSourceConfig;
+import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.ws.SyncProgressWebSocketHandler;
+import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.ProjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 
 /**
- * 数据采集服务
- * - 注入所有 DataSourceConnector 实现 (Spring 自动收集)
- * - 同一项目的多关键词并发采集 (CompletableFuture)
- * - 单数据源失败不影响其他数据源
+ * 数据采集主流程服务。
+ *
+ * <p>按「数据源 + 项目所有者」解析有效配置后采集：每个项目使用其 owner 的启用状态与
+ * 合并配置；同一数据源的并发采集受信号量限制；同步过程写入日志、反馈健康状态并通过
+ * WebSocket 广播进度。源、项目、关键词级别的失败彼此隔离，单点失败不影响其余采集。</p>
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class CollectorService {
 
-    private final List<DataSourceConnector> connectors;
+    /** 单关键词最多尝试次数（首次 + 2 次重试）。 */
+    private static final int MAX_ATTEMPTS = 3;
+
+    /** 采集最近 7 天数据。 */
+    private static final int RECENT_DAYS = 7;
+
+    private static final String STATUS_SUCCESS = "success";
+    private static final String STATUS_PARTIAL = "partial";
+    private static final String STATUS_FAILED = "failed";
+    private static final String STATUS_RUNNING = "running";
+
+    /** 连接器未提供可信度时的默认值。 */
+    private static final BigDecimal DEFAULT_CONFIDENCE = new BigDecimal("1.00");
+
+    private final DataSourceManagementService managementService;
+    private final DataSourceRegistry registry;
+    private final DataSourceMapper dataSourceMapper;
     private final ProjectMapper projectMapper;
     private final CollectorQueue collectorQueue;
+    private final SyncLogger syncLogger;
+    private final HealthChecker healthChecker;
+    private final SyncProgressWebSocketHandler progressHandler;
+
+    /** 限制同一时刻的并发采集数量。 */
+    private final Semaphore syncSemaphore;
+
+    /** 正在运行的任务标识：源级为 code，项目级为 code + ":" + projectId。 */
+    private final Set<String> running = ConcurrentHashMap.newKeySet();
+
+    /** 重试退避基数（毫秒），测试通过反射置 0 关闭等待。 */
+    private long retryBackoffMs = 1000L;
+
+    public CollectorService(DataSourceManagementService managementService,
+                            DataSourceRegistry registry,
+                            DataSourceMapper dataSourceMapper,
+                            ProjectMapper projectMapper,
+                            CollectorQueue collectorQueue,
+                            SyncLogger syncLogger,
+                            HealthChecker healthChecker,
+                            SyncProgressWebSocketHandler progressHandler,
+                            DataSourceConfig dataSourceConfig) {
+        this.managementService = managementService;
+        this.registry = registry;
+        this.dataSourceMapper = dataSourceMapper;
+        this.projectMapper = projectMapper;
+        this.collectorQueue = collectorQueue;
+        this.syncLogger = syncLogger;
+        this.healthChecker = healthChecker;
+        this.progressHandler = progressHandler;
+        this.syncSemaphore = new Semaphore(Math.max(1, dataSourceConfig.getSyncSemaphorePermits()));
+    }
 
     /**
-     * 为指定项目的所有关键词采集最近 7 天的趋势数据
-     * 各关键词并发执行, 汇总后统一入队
+     * 异步触发单个数据源的全量采集；已有同源任务在运行时返回 false。
+     */
+    public boolean triggerSourceAsync(String code, String syncType) {
+        if (!running.add(code)) {
+            log.info("[采集] 数据源已在运行, 跳过: code={}", code);
+            return false;
+        }
+        Thread.ofVirtual().name("collector-source-" + code).start(() -> {
+            try {
+                collectSourceForAllProjects(code, syncType);
+            } catch (Exception e) {
+                log.error("[采集] 数据源异步采集异常: code={}", code, e);
+            } finally {
+                running.remove(code);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * 异步触发指定项目下单个数据源的采集；项目不存在或已在运行时返回 false。
+     */
+    public boolean triggerProjectSourceAsync(Long projectId, String code, String syncType) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) {
+            log.warn("[采集] 项目不存在, 跳过: projectId={}", projectId);
+            return false;
+        }
+        String key = code + ":" + projectId;
+        if (!running.add(key)) {
+            log.info("[采集] 项目数据源已在运行, 跳过: key={}", key);
+            return false;
+        }
+        Thread.ofVirtual().name("collector-project-" + projectId).start(() -> {
+            try {
+                collectFromSource(code, projectId, project.getKeywords(), syncType);
+            } catch (Exception e) {
+                log.error("[采集] 项目异步采集异常: projectId={}, code={}", projectId, code, e);
+            } finally {
+                running.remove(key);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * 为指定数据源的所有活跃项目采集数据，逐个项目使用其 owner 的有效配置。
+     *
+     * <p>数据源不存在时抛出 6001；连接器缺失时写一条失败日志并返回。其余异常都在
+     * 项目或关键词级别捕获，不向调用方抛出。</p>
+     */
+    public void collectSourceForAllProjects(String code, String syncType) {
+        // 数据源不存在属于参数错误，允许 6001 向上传播
+        DataSourceInfo source = managementService.requireSource(code);
+        if (registry.getConnector(code).isEmpty()) {
+            String message = "未找到数据源连接器: " + code;
+            log.warn("[采集] {}", message);
+            SyncLogger.SyncContext ctx = syncLogger.start(source.getId(), null, syncType);
+            syncLogger.finish(ctx, 0, STATUS_FAILED, message);
+            healthChecker.recordFailure(source.getId());
+            broadcast("sync_failed", code, null, null, 0, 0, STATUS_FAILED, message);
+            return;
+        }
+
+        syncSemaphore.acquireUninterruptibly();
+        SyncLogger.SyncContext ctx = syncLogger.start(source.getId(), null, syncType);
+        int processed = 0;
+        int successCount = 0;
+        int failureCount = 0;
+        int records = 0;
+        List<String> errors = new ArrayList<>();
+        try {
+            updateLastSync(source.getId());
+            List<Project> projects = selectActiveProjects();
+            int total = countKeywords(projects);
+            broadcast("sync_started", code, null, null, 0, total, STATUS_RUNNING, null);
+
+            for (Project project : projects) {
+                Long projectId = project.getId();
+                try {
+                    Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
+                    if (resolved.isEmpty() || !resolved.get().isEnabled()
+                            || resolved.get().getConnector() == null) {
+                        // 用户禁用该源或连接器不可用, 跳过该项目
+                        continue;
+                    }
+                    ResolvedSource resolvedSource = resolved.get();
+                    Long sourceId = resolveSourceId(resolvedSource, source);
+                    for (String keyword : keywordsOf(project)) {
+                        processed++;
+                        try {
+                            records += collectKeyword(resolvedSource, sourceId, projectId, keyword);
+                            successCount++;
+                            broadcastProgress(code, projectId, keyword, processed, total, null);
+                        } catch (Exception e) {
+                            failureCount++;
+                            String message = "关键词 " + keyword + " 采集失败: " + e.getMessage();
+                            errors.add(message);
+                            log.warn("[采集] source={}, projectId={}, keyword={}, error={}",
+                                    code, projectId, keyword, e.getMessage());
+                            broadcastProgress(code, projectId, keyword, processed, total, message);
+                        }
+                    }
+                } catch (Exception e) {
+                    // 单项目异常不影响后续项目
+                    failureCount++;
+                    errors.add("项目 " + projectId + " 采集失败: " + e.getMessage());
+                    log.error("[采集] 项目异常: code={}, projectId={}", code, projectId, e);
+                }
+            }
+
+            String status = resolveStatus(successCount, failureCount);
+            String errorMessage = errors.isEmpty() ? null : String.join("; ", errors);
+            syncLogger.finish(ctx, records, status, errorMessage);
+            if (STATUS_FAILED.equals(status)) {
+                healthChecker.recordFailure(source.getId());
+            } else {
+                healthChecker.recordSuccess(source.getId());
+            }
+            broadcast(STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
+                    code, null, null, processed, total, status, errorMessage);
+        } catch (Exception e) {
+            // 采集流程自身异常：保证日志与健康反馈落地，再释放许可
+            log.error("[采集] 数据源采集流程异常: code={}", code, e);
+            String message = "采集流程异常: " + e.getMessage();
+            syncLogger.finish(ctx, records, STATUS_FAILED, message);
+            healthChecker.recordFailure(source.getId());
+            broadcast("sync_failed", code, null, null, processed, 0, STATUS_FAILED, message);
+        } finally {
+            syncSemaphore.release();
+        }
+    }
+
+    /**
+     * 项目级采集：遍历所有启用的数据源，逐个调用单源采集。保留 v1 手动触发行为。
      */
     public void collectForProject(Long projectId) {
         Project project = projectMapper.selectById(projectId);
@@ -39,61 +232,263 @@ public class CollectorService {
             log.warn("[采集] 项目不存在: projectId={}", projectId);
             return;
         }
-        List<String> keywords = project.getKeywords();
-        if (keywords == null || keywords.isEmpty()) {
-            log.info("[采集] 项目无关键词, 跳过: projectId={}", projectId);
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(
+                new LambdaQueryWrapper<DataSourceInfo>().eq(DataSourceInfo::getEnabled, true));
+        if (sources == null || sources.isEmpty()) {
             return;
         }
-
-        LocalDate endDate = LocalDate.now();
-        LocalDate startDate = endDate.minusDays(6); // 最近 7 天
-        LocalDateTime t0 = LocalDateTime.now();
-        log.info("[采集] 开始: projectId={}, keywords={}, {} -> {}", projectId, keywords, startDate, endDate);
-
-        List<CompletableFuture<Void>> futures = keywords.stream()
-                .map(kw -> CompletableFuture.runAsync(
-                        () -> collectKeyword(projectId, kw, startDate, endDate)))
-                .toList();
-
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        log.info("[采集] 完成: projectId={}, 耗时 {}ms",
-                projectId, Duration.between(t0, LocalDateTime.now()).toMillis());
+        for (DataSourceInfo source : sources) {
+            try {
+                collectFromSource(source.getCode(), projectId, project.getKeywords(), "manual");
+            } catch (Exception e) {
+                // 单数据源异常不影响其他数据源
+                log.error("[采集] 数据源异常: source={}, projectId={}", source.getCode(), projectId, e);
+            }
+        }
     }
 
     /**
-     * 为所有活跃项目 (status=1) 采集数据, 逐项目顺序执行
-     * 单项目采集异常不影响后续项目
+     * 项目级单数据源采集：使用项目 owner 的有效配置，写带 projectId 的同步日志。
      */
-    public void collectAll() {
-        List<Project> active = projectMapper.selectList(
-                new LambdaQueryWrapper<Project>().eq(Project::getStatus, 1));
-        log.info("[采集] 全量采集开始: {} 个活跃项目", active.size());
-        for (Project p : active) {
-            try {
-                collectForProject(p.getId());
-            } catch (Exception e) {
-                log.error("[采集] 项目异常: projectId={}, error={}", p.getId(), e.getMessage(), e);
-            }
+    public void collectFromSource(String code, Long projectId, List<String> keywords, String syncType) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) {
+            log.warn("[采集] 项目不存在: projectId={}", projectId);
+            return;
         }
-        log.info("[采集] 全量采集完成");
+        Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
+        if (resolved.isEmpty()) {
+            log.warn("[采集] 数据源不存在: code={}", code);
+            return;
+        }
+        ResolvedSource resolvedSource = resolved.get();
+        if (!resolvedSource.isEnabled() || resolvedSource.getConnector() == null) {
+            log.info("[采集] 数据源不可用, 跳过: code={}, projectId={}", code, projectId);
+            return;
+        }
+        Long sourceId = resolvedSource.getSource() == null ? null : resolvedSource.getSource().getId();
+
+        syncSemaphore.acquireUninterruptibly();
+        SyncLogger.SyncContext ctx = syncLogger.start(sourceId, projectId, syncType);
+        List<String> safeKeywords = keywords == null ? List.of()
+                : keywords.stream().filter(keyword -> keyword != null && !keyword.isBlank()).toList();
+        int total = safeKeywords.size();
+        int processed = 0;
+        int successCount = 0;
+        int failureCount = 0;
+        int records = 0;
+        List<String> errors = new ArrayList<>();
+        try {
+            updateLastSync(sourceId);
+            broadcast("sync_started", code, projectId, null, 0, total, STATUS_RUNNING, null);
+            for (String keyword : safeKeywords) {
+                processed++;
+                try {
+                    records += collectKeyword(resolvedSource, sourceId, projectId, keyword);
+                    successCount++;
+                    broadcastProgress(code, projectId, keyword, processed, total, null);
+                } catch (Exception e) {
+                    failureCount++;
+                    String message = "关键词 " + keyword + " 采集失败: " + e.getMessage();
+                    errors.add(message);
+                    broadcastProgress(code, projectId, keyword, processed, total, message);
+                }
+            }
+
+            String status = resolveStatus(successCount, failureCount);
+            String errorMessage = errors.isEmpty() ? null : String.join("; ", errors);
+            syncLogger.finish(ctx, records, status, errorMessage);
+            if (STATUS_FAILED.equals(status)) {
+                healthChecker.recordFailure(sourceId);
+            } else {
+                healthChecker.recordSuccess(sourceId);
+            }
+            broadcast(STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
+                    code, projectId, null, processed, total, status, errorMessage);
+        } catch (Exception e) {
+            log.error("[采集] 项目数据源采集流程异常: code={}, projectId={}", code, projectId, e);
+            syncLogger.finish(ctx, records, STATUS_FAILED, e.getMessage());
+            healthChecker.recordFailure(sourceId);
+            broadcast("sync_failed", code, projectId, null, processed, total, STATUS_FAILED, e.getMessage());
+        } finally {
+            syncSemaphore.release();
+        }
     }
 
-    /** 单关键词采集所有已注册数据源, 结果入 Redis 队列 */
-    private void collectKeyword(Long projectId, String keyword, LocalDate startDate, LocalDate endDate) {
-        for (DataSourceConnector connector : connectors) {
+    /**
+     * 兼容旧 CollectorScheduler 的全量采集入口；Task 11 重写调度器为按源 tick 后移除。
+     */
+    public void collectAll() {
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(
+                new LambdaQueryWrapper<DataSourceInfo>().eq(DataSourceInfo::getEnabled, true));
+        if (sources == null || sources.isEmpty()) {
+            return;
+        }
+        for (DataSourceInfo source : sources) {
             try {
-                log.debug("[采集] source={}, keyword={}", connector.getSourceName(), keyword);
-                List<TrendDataPoint> points = connector.fetch(keyword, startDate, endDate);
-                points.forEach(p -> {
-                    p.setProjectId(projectId);
-                    collectorQueue.enqueue(p);
-                });
-                log.info("[采集] source={}, keyword={}, {} 条数据已入队",
-                        connector.getSourceName(), keyword, points.size());
+                collectSourceForAllProjects(source.getCode(), "scheduled");
             } catch (Exception e) {
-                log.error("[采集] 数据源失败: source={}, keyword={}, error={}",
-                        connector.getSourceName(), keyword, e.getMessage(), e);
+                log.error("[采集] 数据源全量采集异常: code={}", source.getCode(), e);
             }
         }
+    }
+
+    /**
+     * 采集单个关键词并全部入队，返回入队的数据点数量。
+     */
+    private int collectKeyword(ResolvedSource resolvedSource, Long sourceId, Long projectId, String keyword) {
+        LocalDate endDate = LocalDate.now();
+        LocalDate startDate = endDate.minusDays(RECENT_DAYS - 1);
+        List<TrendDataPoint> points = fetchWithRetry(resolvedSource.getConnector(), keyword,
+                startDate, endDate, resolvedSource.getConfig());
+        if (points == null || points.isEmpty()) {
+            return 0;
+        }
+        for (TrendDataPoint point : points) {
+            point.setProjectId(projectId);
+            point.setSourceId(sourceId);
+            if (point.getConfidence() == null) {
+                point.setConfidence(DEFAULT_CONFIDENCE);
+            }
+            collectorQueue.enqueue(point);
+        }
+        return points.size();
+    }
+
+    /**
+     * 带重试的采集：最多 3 次，前两次失败后分别等待 retryBackoffMs * attempt，最后抛出异常。
+     */
+    private List<TrendDataPoint> fetchWithRetry(DataSourceConnector connector, String keyword,
+                                                LocalDate startDate, LocalDate endDate,
+                                                Map<String, Object> config) {
+        Map<String, Object> effectiveConfig = config == null ? Map.of() : config;
+        Exception last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                return connector.fetch(keyword, startDate, endDate, effectiveConfig);
+            } catch (Exception e) {
+                last = e;
+                log.warn("[采集] 关键词 {} 第 {}/{} 次采集失败: {}",
+                        keyword, attempt, MAX_ATTEMPTS, e.getMessage());
+                if (attempt < MAX_ATTEMPTS) {
+                    backoff(attempt);
+                }
+            }
+        }
+        if (last instanceof RuntimeException runtimeException) {
+            throw runtimeException;
+        }
+        throw new RuntimeException("关键词 " + keyword + " 采集失败: " + last.getMessage(), last);
+    }
+
+    /**
+     * 重试退避等待；retryBackoffMs 为 0 时直接返回。
+     */
+    private void backoff(int attempt) {
+        if (retryBackoffMs <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(retryBackoffMs * attempt);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("采集重试等待被中断", e);
+        }
+    }
+
+    /**
+     * 汇总状态：无失败为 success；有成功有失败为 partial；全部失败为 failed。
+     */
+    private String resolveStatus(int successCount, int failureCount) {
+        if (failureCount == 0) {
+            return STATUS_SUCCESS;
+        }
+        return successCount > 0 ? STATUS_PARTIAL : STATUS_FAILED;
+    }
+
+    /**
+     * 更新数据源最后同步时间；失败只记日志，不中断采集。
+     */
+    private void updateLastSync(Long sourceId) {
+        if (sourceId == null) {
+            return;
+        }
+        try {
+            dataSourceMapper.updateById(DataSourceInfo.builder()
+                    .id(sourceId)
+                    .lastSyncAt(LocalDateTime.now())
+                    .build());
+        } catch (Exception e) {
+            log.warn("[采集] 更新 last_sync_at 失败: sourceId={}, error={}", sourceId, e.getMessage());
+        }
+    }
+
+    /**
+     * 查询所有活跃项目（status=1）。
+     */
+    private List<Project> selectActiveProjects() {
+        List<Project> projects = projectMapper.selectList(
+                new LambdaQueryWrapper<Project>().eq(Project::getStatus, 1));
+        return projects == null ? List.of() : projects;
+    }
+
+    /**
+     * 统计所有项目的关键词总数，作为进度总数。
+     */
+    private int countKeywords(List<Project> projects) {
+        int total = 0;
+        for (Project project : projects) {
+            total += keywordsOf(project).size();
+        }
+        return total;
+    }
+
+    /**
+     * 过滤空关键词，避免 null/空白关键词进入采集。
+     */
+    private List<String> keywordsOf(Project project) {
+        List<String> keywords = project.getKeywords();
+        if (keywords == null) {
+            return List.of();
+        }
+        return keywords.stream()
+                .filter(keyword -> keyword != null && !keyword.isBlank())
+                .toList();
+    }
+
+    /**
+     * 优先使用解析结果中的数据源 ID，缺失时回退到源级查询结果。
+     */
+    private Long resolveSourceId(ResolvedSource resolvedSource, DataSourceInfo fallback) {
+        if (resolvedSource.getSource() != null && resolvedSource.getSource().getId() != null) {
+            return resolvedSource.getSource().getId();
+        }
+        return fallback.getId();
+    }
+
+    /**
+     * 广播关键词级进度。
+     */
+    private void broadcastProgress(String code, Long projectId, String keyword,
+                                   int processed, int total, String message) {
+        broadcast("sync_progress", code, projectId, keyword, processed, total, STATUS_RUNNING, message);
+    }
+
+    /**
+     * 广播同步事件；WebSocket 处理器内部已隔离发送异常。
+     */
+    private void broadcast(String type, String code, Long projectId, String keyword,
+                           int processed, int total, String status, String message) {
+        progressHandler.broadcast(SyncProgressMessage.builder()
+                .type(type)
+                .sourceCode(code)
+                .projectId(projectId)
+                .keyword(keyword)
+                .processed(processed)
+                .total(total)
+                .status(status)
+                .message(message)
+                .timestamp(LocalDateTime.now())
+                .build());
     }
 }

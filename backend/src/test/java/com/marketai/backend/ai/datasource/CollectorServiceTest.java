@@ -1,0 +1,207 @@
+package com.marketai.backend.ai.datasource;
+
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
+import com.marketai.backend.ai.datasource.health.HealthChecker;
+import com.marketai.backend.ai.datasource.registry.DataSourceConfig;
+import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.ws.SyncProgressWebSocketHandler;
+import com.marketai.backend.entity.DataSourceInfo;
+import com.marketai.backend.entity.Project;
+import com.marketai.backend.mapper.DataSourceMapper;
+import com.marketai.backend.mapper.ProjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@DisplayName("采集主流程单元测试")
+@ExtendWith(MockitoExtension.class)
+class CollectorServiceTest {
+
+    private static final String CODE = "weibo";
+
+    @Mock
+    private DataSourceManagementService managementService;
+
+    @Mock
+    private DataSourceRegistry registry;
+
+    @Mock
+    private DataSourceMapper dataSourceMapper;
+
+    @Mock
+    private ProjectMapper projectMapper;
+
+    @Mock
+    private CollectorQueue collectorQueue;
+
+    @Mock
+    private SyncLogger syncLogger;
+
+    @Mock
+    private HealthChecker healthChecker;
+
+    @Mock
+    private SyncProgressWebSocketHandler progressHandler;
+
+    private DataSourceConnector connector;
+    private CollectorService service;
+    private SyncLogger.SyncContext ctx;
+    private DataSourceInfo source;
+
+    @BeforeEach
+    void setUp() {
+        DataSourceConfig config = new DataSourceConfig();
+        config.setSyncSemaphorePermits(5);
+        connector = mock(DataSourceConnector.class);
+        service = new CollectorService(managementService, registry, dataSourceMapper, projectMapper,
+                collectorQueue, syncLogger, healthChecker, progressHandler, config);
+        // 测试中关闭重试退避等待，避免真实睡眠
+        ReflectionTestUtils.setField(service, "retryBackoffMs", 0L);
+
+        source = DataSourceInfo.builder().id(1L).code(CODE).enabled(true).build();
+        ctx = new SyncLogger.SyncContext(1L, null, "manual", LocalDateTime.now());
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+    }
+
+    @Test
+    void shouldPassResolvedConfigToConnector() {
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("base_url", "custom");
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, config)));
+        TrendDataPoint point = point("AI客服");
+        when(connector.fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), eq(config)))
+                .thenReturn(List.of(point));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        ArgumentCaptor<TrendDataPoint> captor = ArgumentCaptor.forClass(TrendDataPoint.class);
+        verify(collectorQueue).enqueue(captor.capture());
+        TrendDataPoint queued = captor.getValue();
+        assertThat(queued.getProjectId()).isEqualTo(100L);
+        assertThat(queued.getSourceId()).isEqualTo(1L);
+        assertThat(queued.getConfidence()).isEqualByComparingTo("1.00");
+        verify(syncLogger).finish(ctx, 1, "success", null);
+        verify(healthChecker).recordSuccess(1L);
+    }
+
+    @Test
+    void shouldSkipWhenUserDisabledSource() {
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, false, Map.of())));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(connector, never()).fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap());
+        verify(syncLogger).finish(ctx, 0, "success", null);
+    }
+
+    @Test
+    void shouldRecordPartialWhenSomeKeywordsFail() {
+        Project project = project(100L, 1L, "AI客服", "价格监控");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenThrow(new RuntimeException("接口超时"));
+        when(connector.fetch(eq("价格监控"), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(List.of(point("价格监控")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 第一个关键词重试 3 次，第二个关键词成功 1 次
+        verify(connector, times(3)).fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap());
+        verify(connector, times(1)).fetch(eq("价格监控"), any(LocalDate.class), any(LocalDate.class), anyMap());
+        verify(syncLogger).finish(eq(ctx), eq(1), eq("partial"), contains("AI客服"));
+        verify(healthChecker).recordSuccess(1L);
+        verify(healthChecker, never()).recordFailure(anyLong());
+    }
+
+    @Test
+    void shouldMarkFailedWhenAllKeywordsFail() {
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenThrow(new RuntimeException("数据源不可用"));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(connector, times(3)).fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap());
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("AI客服"));
+        verify(healthChecker).recordFailure(1L);
+        verify(healthChecker, never()).recordSuccess(anyLong());
+    }
+
+    @Test
+    void shouldMarkFailedWhenConnectorMissing() {
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.empty());
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("连接器"));
+        verify(healthChecker).recordFailure(1L);
+        verify(projectMapper, never()).selectList(any());
+    }
+
+    private Project project(Long id, Long userId, String... keywords) {
+        return Project.builder()
+                .id(id)
+                .userId(userId)
+                .keywords(List.of(keywords))
+                .status(1)
+                .build();
+    }
+
+    private ResolvedSource resolved(DataSourceConnector resolvedConnector, boolean enabled,
+                                    Map<String, Object> config) {
+        return ResolvedSource.builder()
+                .source(source)
+                .connector(resolvedConnector)
+                .config(config)
+                .enabled(enabled)
+                .build();
+    }
+
+    private TrendDataPoint point(String keyword) {
+        return TrendDataPoint.builder().keyword(keyword).build();
+    }
+
+    private void stubCommon(Project project) {
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.of(connector));
+        when(projectMapper.selectList(any())).thenReturn(List.of(project));
+    }
+}
