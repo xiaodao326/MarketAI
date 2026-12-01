@@ -9,12 +9,20 @@
     -->
     <insert id="insertIgnoreBatch">
         INSERT IGNORE INTO trend_data
-            (project_id, keyword, source, metric_type, value, data_date, created_at)
+            (project_id, keyword, source, source_id, metric_type, value, data_date, raw_data, confidence, created_at)
         VALUES
         <foreach collection="list" item="item" separator=",">
-            (#{item.projectId}, #{item.keyword}, #{item.source}, #{item.metricType},
-             #{item.value}, #{item.dataDate}, #{item.createdAt})
+            (#{item.projectId}, #{item.keyword}, #{item.source}, #{item.sourceId}, #{item.metricType},
+             #{item.value}, #{item.dataDate}, #{item.rawData}, #{item.confidence}, #{item.createdAt})
         </foreach>
     </insert>
+
+    <!-- 统计指定日期起的平均可信度, 空值不计入; sourceId 为空时统计全部数据源 -->
+    <select id="selectAvgConfidence" resultType="java.math.BigDecimal">
+        SELECT AVG(confidence) FROM trend_data
+        WHERE confidence IS NOT NULL
+          AND data_date &gt;= #{startDate}
+        <if test="sourceId != null">AND source_id = #{sourceId}</if>
+    </select>
 
 </mapper>

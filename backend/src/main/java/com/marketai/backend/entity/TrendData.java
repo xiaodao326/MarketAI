@@ -29,12 +29,21 @@ public class TrendData {
     /** 数据源: baidu_index / weibo */
     private String source;
 
+    /** 数据源 ID, 关联 data_sources.id; 历史数据可能为 null */
+    private Long sourceId;
+
     /** 指标类型: search_volume / social_mentions */
     private String metricType;
 
     private BigDecimal value;
 
     private LocalDate dataDate;
+
+    /** 原始数据备份, JSON 字符串 */
+    private String rawData;
+
+    /** 数据可信度 0-1 */
+    private BigDecimal confidence;
 
     private LocalDateTime createdAt;
 }
