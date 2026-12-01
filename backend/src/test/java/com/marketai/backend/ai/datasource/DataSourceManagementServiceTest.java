@@ -1,0 +1,396 @@
+package com.marketai.backend.ai.datasource;
+
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.dto.datasource.UpdateDataSourceConfigRequest;
+import com.marketai.backend.dto.datasource.UpdateUserDataSourceRequest;
+import com.marketai.backend.entity.DataSourceInfo;
+import com.marketai.backend.entity.DataSourceUserConfig;
+import com.marketai.backend.entity.DataSyncLog;
+import com.marketai.backend.entity.Project;
+import com.marketai.backend.mapper.DataSourceMapper;
+import com.marketai.backend.mapper.DataSourceUserConfigMapper;
+import com.marketai.backend.mapper.DataSyncLogMapper;
+import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.vo.datasource.DataSourceStatsVO;
+import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
+import com.marketai.backend.vo.datasource.DataSourceVO;
+import com.marketai.backend.vo.datasource.SyncLogVO;
+import com.marketai.backend.vo.datasource.UserDataSourceVO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@DisplayName("数据源管理服务单元测试")
+@ExtendWith(MockitoExtension.class)
+class DataSourceManagementServiceTest {
+
+    @Mock
+    private DataSourceMapper dataSourceMapper;
+
+    @Mock
+    private DataSourceUserConfigMapper userConfigMapper;
+
+    @Mock
+    private DataSyncLogMapper dataSyncLogMapper;
+
+    @Mock
+    private ProjectMapper projectMapper;
+
+    @Mock
+    private DataSourceRegistry registry;
+
+    @Mock
+    private ConfigCryptoService crypto;
+
+    @Mock
+    private SyncLogger syncLogger;
+
+    @Mock
+    private TrendDataMapper trendDataMapper;
+
+    private DataSourceManagementService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new DataSourceManagementService(
+                dataSourceMapper, userConfigMapper, dataSyncLogMapper, projectMapper,
+                registry, crypto, syncLogger, trendDataMapper, new ObjectMapper());
+    }
+
+    @Test
+    @DisplayName("用户 custom_config 覆盖全局 config")
+    void shouldMergeUserConfigOverGlobal() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\",\"api_key\":\"g\"}");
+        DataSourceUserConfig userCfg = userConfig(1L, 1L, true, "{\"api_key\":\"u\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(userCfg);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(registry.getConnector("weibo")).thenReturn(Optional.of(mock(DataSourceConnector.class)));
+
+        ResolvedSource resolved = service.resolve("weibo", 1L).orElseThrow();
+
+        assertThat(resolved.isEnabled()).isTrue();
+        assertThat(resolved.getConfig()).containsEntry("base_url", "global")
+                .containsEntry("api_key", "u");
+        assertThat(resolved.getConnector()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("用户关闭数据源时有效配置为禁用")
+    void shouldDisableWhenUserDisabled() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\"}");
+        DataSourceUserConfig userCfg = userConfig(1L, 1L, false, "{\"api_key\":\"u\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(userCfg);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(registry.getConnector("weibo")).thenReturn(Optional.empty());
+
+        ResolvedSource resolved = service.resolve("weibo", 1L).orElseThrow();
+
+        assertThat(resolved.isEnabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("没有用户配置行时回退到全局配置")
+    void shouldFallbackToGlobalWithoutUserRow() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\",\"api_key\":\"g\"}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(null);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ResolvedSource resolved = service.resolve("weibo", 1L).orElseThrow();
+
+        assertThat(resolved.isEnabled()).isTrue();
+        assertThat(resolved.getConfig()).containsEntry("base_url", "global")
+                .containsEntry("api_key", "g");
+        assertThat(resolved.getConnector()).isNull();
+    }
+
+    @Test
+    @DisplayName("数据源不存在时 resolve 返回空")
+    void shouldReturnEmptyWhenSourceMissing() {
+        when(dataSourceMapper.selectOne(any())).thenReturn(null);
+
+        assertThat(service.resolve("missing", 1L)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("无连接器时禁止启用数据源")
+    void shouldRejectEnablingUnsupportedSource() {
+        DataSourceInfo source = source(9L, "google_trends", false, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(registry.hasConnector("google_trends")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.toggle("google_trends", true))
+                .extracting("code").isEqualTo(6002);
+    }
+
+    @Test
+    @DisplayName("列表接口返回的配置已脱敏，不含明文 Key")
+    void shouldMaskConfigInListAll() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\",\"api_key\":\"sk-abc123\"}");
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
+        when(crypto.maskSensitive(any())).thenReturn(Map.of("base_url", "global", "api_key", "sk-a****"));
+        when(registry.hasConnector("weibo")).thenReturn(true);
+
+        List<DataSourceVO> list = service.listAll();
+
+        assertThat(list).hasSize(1);
+        DataSourceVO vo = list.get(0);
+        assertThat(vo.getConfig()).containsEntry("api_key", "sk-a****")
+                .doesNotContainValue("sk-abc123");
+        assertThat(vo.isConnectorAvailable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("没有用户配置行时 listMy 返回默认用户状态")
+    void shouldReturnDefaultUserStateWhenNoUserRow() {
+        DataSourceInfo source = source(1L, "weibo", true, "{\"base_url\":\"global\"}");
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
+        when(userConfigMapper.selectList(any())).thenReturn(List.of());
+
+        List<UserDataSourceVO> mine = service.listMy(1L);
+
+        assertThat(mine).hasSize(1);
+        UserDataSourceVO vo = mine.get(0);
+        assertThat(vo.isUserEnabled()).isTrue();
+        assertThat(vo.isHasCustomConfig()).isFalse();
+        assertThat(vo.isEffectiveEnabled()).isTrue();
+        assertThat(vo.getCustomConfig()).isNull();
+    }
+
+    @Test
+    @DisplayName("更新全局配置时加密敏感字段并保存同步间隔")
+    void shouldEncryptGlobalConfigOnUpdate() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.encryptSensitive(any())).thenReturn(Map.of("api_key", "enc:v1:abc"));
+        when(crypto.maskSensitive(any())).thenReturn(Map.of("api_key", "sk-a****"));
+        when(registry.hasConnector("weibo")).thenReturn(true);
+
+        UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
+        req.setConfig(Map.of("api_key", "sk-abc123"));
+        req.setSyncIntervalHours(12);
+
+        DataSourceVO vo = service.updateGlobalConfig("weibo", req);
+
+        ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getConfig()).contains("enc:v1:abc");
+        assertThat(captor.getValue().getSyncIntervalHours()).isEqualTo(12);
+        assertThat(vo.getConfig()).containsEntry("api_key", "sk-a****");
+        assertThat(vo.getSyncIntervalHours()).isEqualTo(12);
+    }
+
+    @Test
+    @DisplayName("同步间隔超出 1-168 时拒绝更新")
+    void shouldRejectInvalidSyncInterval() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+
+        UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
+        req.setSyncIntervalHours(0);
+
+        assertThatThrownBy(() -> service.updateGlobalConfig("weibo", req))
+                .extracting("code").isEqualTo(6003);
+        verify(dataSourceMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("用户配置不存在时新建，默认启用且自定义配置为空对象")
+    void shouldCreateUserConfigWithDefaults() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(null);
+        when(crypto.encryptSensitive(any())).thenReturn(Map.of());
+        when(crypto.maskSensitive(any())).thenReturn(Map.of());
+
+        UserDataSourceVO vo = service.updateMyConfig(1L, "weibo", new UpdateUserDataSourceRequest());
+
+        ArgumentCaptor<DataSourceUserConfig> captor = ArgumentCaptor.forClass(DataSourceUserConfig.class);
+        verify(userConfigMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUserId()).isEqualTo(1L);
+        assertThat(captor.getValue().getSourceId()).isEqualTo(1L);
+        assertThat(captor.getValue().getEnabled()).isTrue();
+        assertThat(captor.getValue().getCustomConfig()).isEqualTo("{}");
+        assertThat(vo.isUserEnabled()).isTrue();
+        assertThat(vo.isHasCustomConfig()).isFalse();
+    }
+
+    @Test
+    @DisplayName("连通性测试遇到连接器异常时返回不健康")
+    void shouldReportUnhealthyWhenHealthCheckThrows() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        DataSourceConnector connector = mock(DataSourceConnector.class);
+        when(registry.getConnector("weibo")).thenReturn(Optional.of(connector));
+        when(connector.healthCheck()).thenThrow(new RuntimeException("boom"));
+
+        DataSourceTestResultVO result = service.test("weibo");
+
+        assertThat(result.isHealthy()).isFalse();
+        assertThat(result.getLatencyMs()).isGreaterThanOrEqualTo(0);
+        assertThat(result.getMessage()).contains("boom");
+    }
+
+    @Test
+    @DisplayName("连通性测试缺少连接器时抛 6002")
+    void shouldRejectTestWithoutConnector() {
+        DataSourceInfo source = source(9L, "google_trends", false, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(registry.getConnector("google_trends")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.test("google_trends"))
+                .extracting("code").isEqualTo(6002);
+    }
+
+    @Test
+    @DisplayName("项目不存在时抛 2001")
+    void shouldRejectMissingProject() {
+        when(projectMapper.selectById(100L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.assertProjectOwner(1L, 100L))
+                .extracting("code").isEqualTo(2001);
+    }
+
+    @Test
+    @DisplayName("非项目所有者时抛 2002")
+    void shouldRejectForeignProject() {
+        when(projectMapper.selectById(100L)).thenReturn(Project.builder().id(100L).userId(2L).build());
+
+        assertThatThrownBy(() -> service.assertProjectOwner(1L, 100L))
+                .extracting("code").isEqualTo(2002);
+    }
+
+    @Test
+    @DisplayName("普通用户没有项目时日志返回空页，不查询日志")
+    void shouldReturnEmptyLogPageWhenUserHasNoProjects() {
+        when(projectMapper.selectList(any())).thenReturn(List.of());
+
+        Page<SyncLogVO> page = service.listLogs(1L, false, 1, 10, null, null, null);
+
+        assertThat(page.getRecords()).isEmpty();
+        assertThat(page.getTotal()).isZero();
+        verifyNoInteractions(syncLogger);
+    }
+
+    @Test
+    @DisplayName("管理员查看日志时不按项目过滤并补充源编码")
+    void shouldDelegateAdminLogsWithoutProjectFilter() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
+        DataSyncLog log = DataSyncLog.builder()
+                .id(1L).sourceId(1L).projectId(2L).syncType("manual").status("success")
+                .recordsCount(3).durationMs(10)
+                .startedAt(LocalDateTime.now()).completedAt(LocalDateTime.now())
+                .build();
+        Page<DataSyncLog> dbPage = new Page<>(1, 10, 1);
+        dbPage.setRecords(List.of(log));
+        when(syncLogger.getRecentLogs(1, 10, null, null, null, null)).thenReturn(dbPage);
+
+        Page<SyncLogVO> result = service.listLogs(9L, true, 1, 10, null, null, null);
+
+        assertThat(result.getTotal()).isEqualTo(1);
+        assertThat(result.getRecords()).hasSize(1);
+        assertThat(result.getRecords().get(0).getSourceCode()).isEqualTo("weibo");
+        verify(syncLogger).getRecentLogs(1, 10, null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("按项目查询日志前校验项目归属")
+    void shouldVerifyProjectOwnershipBeforeListingLogs() {
+        when(projectMapper.selectById(100L)).thenReturn(Project.builder().id(100L).userId(2L).build());
+
+        assertThatThrownBy(() -> service.listLogs(1L, true, 1, 10, null, 100L, null))
+                .extracting("code").isEqualTo(2002);
+        verifyNoInteractions(syncLogger);
+    }
+
+    @Test
+    @DisplayName("统计今日同步、近 N 天聚合与逐源明细")
+    void shouldAggregateStats() {
+        DataSourceInfo weibo = source(1L, "weibo", true, "{}");
+        DataSourceInfo google = source(2L, "google_trends", true, "{}");
+        google.setStatus(DataSourceInfo.STATUS_ERROR);
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(weibo, google));
+
+        LocalDateTime now = LocalDateTime.now();
+        when(dataSyncLogMapper.selectList(any())).thenReturn(List.of(
+                DataSyncLog.builder().sourceId(1L).status("success").recordsCount(10).startedAt(now).build(),
+                DataSyncLog.builder().sourceId(1L).status("failed").recordsCount(0).startedAt(now).build(),
+                DataSyncLog.builder().sourceId(2L).status("success").recordsCount(20).startedAt(now).build()));
+        when(trendDataMapper.selectAvgConfidence(any(), any(LocalDate.class)))
+                .thenReturn(new BigDecimal("0.85"));
+        when(syncLogger.getSourceStats(1L, 7)).thenReturn(SyncLogger.SourceStats.builder()
+                .avgConfidence(new BigDecimal("0.90")).build());
+        when(syncLogger.getSourceStats(2L, 7)).thenReturn(SyncLogger.SourceStats.builder()
+                .avgConfidence(new BigDecimal("0.50")).build());
+
+        DataSourceStatsVO stats = service.stats(7);
+
+        assertThat(stats.getEnabledSourceCount()).isEqualTo(2);
+        assertThat(stats.getErrorSourceCount()).isEqualTo(1);
+        assertThat(stats.getToday().getSyncs()).isEqualTo(3);
+        assertThat(stats.getToday().getSuccess()).isEqualTo(2);
+        assertThat(stats.getToday().getFailed()).isEqualTo(1);
+        assertThat(stats.getLast7Days().getSuccessRate()).isCloseTo(2.0 / 3.0, within(1e-9));
+        assertThat(stats.getLast7Days().getRecords()).isEqualTo(30L);
+        assertThat(stats.getLast7Days().getAvgConfidence()).isEqualByComparingTo("0.85");
+        assertThat(stats.getSources()).extracting(DataSourceStatsVO.SourceItem::getCode)
+                .containsExactly("weibo", "google_trends");
+        assertThat(stats.getSources().get(0).getTodaySyncs()).isEqualTo(2L);
+        assertThat(stats.getSources().get(1).getTodaySyncs()).isEqualTo(1L);
+        assertThat(stats.getSources().get(0).getAvgConfidence()).isEqualByComparingTo("0.90");
+    }
+
+    private static DataSourceInfo source(Long id, String code, boolean enabled, String config) {
+        return DataSourceInfo.builder()
+                .id(id)
+                .code(code)
+                .name(code)
+                .category("social")
+                .enabled(enabled)
+                .syncIntervalHours(6)
+                .config(config)
+                .status(enabled ? DataSourceInfo.STATUS_HEALTHY : DataSourceInfo.STATUS_DISABLED)
+                .build();
+    }
+
+    private static DataSourceUserConfig userConfig(Long id, Long sourceId, boolean enabled, String customConfig) {
+        return DataSourceUserConfig.builder()
+                .id(id)
+                .userId(1L)
+                .sourceId(sourceId)
+                .enabled(enabled)
+                .customConfig(customConfig)
+                .build();
+    }
+}

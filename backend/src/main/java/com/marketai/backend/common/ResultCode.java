@@ -42,7 +42,15 @@ public enum ResultCode {
     COMPETITOR_NOT_FOUND(5001, "竞品不存在"),
     COMPETITOR_TASK_NOT_FOUND(5002, "竞品分析任务不存在"),
     COMPETITOR_TASK_LIMIT(5003, "并发竞品分析任务已达上限(3个)，请稍后再试"),
-    COMPETITOR_LIST_EMPTY(5004, "项目尚未配置竞品名单，请先在项目设置中添加竞品");
+    COMPETITOR_LIST_EMPTY(5004, "项目尚未配置竞品名单，请先在项目设置中添加竞品"),
+
+    // 数据源模块 6xxx
+    DATASOURCE_NOT_FOUND(6001, "数据源不存在"),
+    DATASOURCE_CONNECTOR_MISSING(6002, "该数据源连接器尚未实现"),
+    DATASOURCE_CONFIG_INVALID(6003, "数据源配置不合法"),
+    DATASOURCE_SYNC_RUNNING(6004, "该数据源正在同步中"),
+    DATASOURCE_CRYPTO_ERROR(6005, "数据源配置加解密失败"),
+    DATASOURCE_DISABLED(6006, "数据源已禁用");
 
     private final int code;
     private final String message;

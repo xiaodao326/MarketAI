@@ -1,0 +1,526 @@
+package com.marketai.backend.ai.datasource;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.dto.datasource.UpdateDataSourceConfigRequest;
+import com.marketai.backend.dto.datasource.UpdateUserDataSourceRequest;
+import com.marketai.backend.entity.DataSourceInfo;
+import com.marketai.backend.entity.DataSourceUserConfig;
+import com.marketai.backend.entity.DataSyncLog;
+import com.marketai.backend.entity.Project;
+import com.marketai.backend.mapper.DataSourceMapper;
+import com.marketai.backend.mapper.DataSourceUserConfigMapper;
+import com.marketai.backend.mapper.DataSyncLogMapper;
+import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.vo.datasource.DataSourceStatsVO;
+import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
+import com.marketai.backend.vo.datasource.DataSourceVO;
+import com.marketai.backend.vo.datasource.SyncLogVO;
+import com.marketai.backend.vo.datasource.UserDataSourceVO;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+/**
+ * 数据源管理服务：全局/用户配置 CRUD、脱敏、有效配置解析、同步日志与统计。
+ *
+ * <p>接口返回的配置一律脱敏；写接口只对请求中的明文配置调用加密，绝不重复加密已解密的值。
+ * 配置 JSON 解析失败时，读接口按空配置处理并记录 WARN，写接口抛 {@code 6003}。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DataSourceManagementService {
+
+    /** 同步间隔合法范围（小时）。 */
+    private static final int MIN_SYNC_INTERVAL_HOURS = 1;
+    private static final int MAX_SYNC_INTERVAL_HOURS = 168;
+
+    private final DataSourceMapper dataSourceMapper;
+    private final DataSourceUserConfigMapper userConfigMapper;
+    private final DataSyncLogMapper dataSyncLogMapper;
+    private final ProjectMapper projectMapper;
+    private final DataSourceRegistry registry;
+    private final ConfigCryptoService crypto;
+    private final SyncLogger syncLogger;
+    private final TrendDataMapper trendDataMapper;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * 所有数据源及其状态，config 已脱敏。
+     */
+    public List<DataSourceVO> listAll() {
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(null);
+        if (sources == null) {
+            return List.of();
+        }
+        return sources.stream()
+                .map(source -> toDataSourceVO(source, crypto.maskSensitive(parseConfig(source.getConfig()))))
+                .toList();
+    }
+
+    /**
+     * 当前用户视角的数据源配置与有效启用状态，customConfig 已脱敏。
+     */
+    public List<UserDataSourceVO> listMy(Long userId) {
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(null);
+        if (sources == null) {
+            return List.of();
+        }
+        Map<Long, DataSourceUserConfig> configBySource = userConfigMapper.selectList(
+                        new LambdaQueryWrapper<DataSourceUserConfig>()
+                                .eq(DataSourceUserConfig::getUserId, userId))
+                .stream()
+                .filter(config -> config.getSourceId() != null)
+                .collect(Collectors.toMap(DataSourceUserConfig::getSourceId, config -> config, (first, second) -> first));
+
+        List<UserDataSourceVO> result = new ArrayList<>(sources.size());
+        for (DataSourceInfo source : sources) {
+            DataSourceUserConfig userConfig = configBySource.get(source.getId());
+            if (userConfig == null) {
+                // 没有用户配置行时视为用户启用，有效状态跟随全局开关
+                result.add(toUserDataSourceVO(source, null, null, false));
+            } else {
+                Map<String, Object> storedConfig = parseConfig(userConfig.getCustomConfig());
+                result.add(toUserDataSourceVO(source, userConfig,
+                        crypto.maskSensitive(storedConfig), !storedConfig.isEmpty()));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 更新全局配置与同步间隔；请求中的明文敏感字段加密后保存，响应配置脱敏。
+     */
+    public DataSourceVO updateGlobalConfig(String code, UpdateDataSourceConfigRequest req) {
+        DataSourceInfo source = requireSource(code);
+        Integer syncIntervalHours = req == null ? null : req.getSyncIntervalHours();
+        if (syncIntervalHours != null && (syncIntervalHours < MIN_SYNC_INTERVAL_HOURS
+                || syncIntervalHours > MAX_SYNC_INTERVAL_HOURS)) {
+            throw new BusinessException(ResultCode.DATASOURCE_CONFIG_INVALID);
+        }
+
+        DataSourceInfo update = DataSourceInfo.builder().id(source.getId()).build();
+        Map<String, Object> maskedConfig;
+        Map<String, Object> requestConfig = req == null ? null : req.getConfig();
+        if (requestConfig != null) {
+            // 只对请求中的明文配置加密
+            String encryptedJson = serializeConfig(crypto.encryptSensitive(requestConfig));
+            update.setConfig(encryptedJson);
+            source.setConfig(encryptedJson);
+            maskedConfig = crypto.maskSensitive(requestConfig);
+        } else {
+            maskedConfig = crypto.maskSensitive(parseConfig(source.getConfig()));
+        }
+        if (syncIntervalHours != null) {
+            update.setSyncIntervalHours(syncIntervalHours);
+            source.setSyncIntervalHours(syncIntervalHours);
+        }
+
+        if (requestConfig != null || syncIntervalHours != null) {
+            dataSourceMapper.updateById(update);
+        }
+        return toDataSourceVO(source, maskedConfig);
+    }
+
+    /**
+     * 新增或更新当前用户的数据源配置；用户行不存在时创建。
+     */
+    public UserDataSourceVO updateMyConfig(Long userId, String code, UpdateUserDataSourceRequest req) {
+        DataSourceInfo source = requireSource(code);
+        boolean enabled = req == null || req.getEnabled() == null || req.getEnabled();
+        Map<String, Object> plainCustomConfig = req == null || req.getCustomConfig() == null
+                ? new LinkedHashMap<>()
+                : req.getCustomConfig();
+
+        String encryptedJson = serializeConfig(crypto.encryptSensitive(plainCustomConfig));
+        DataSourceUserConfig userConfig = userConfigMapper.selectOne(
+                new LambdaQueryWrapper<DataSourceUserConfig>()
+                        .eq(DataSourceUserConfig::getUserId, userId)
+                        .eq(DataSourceUserConfig::getSourceId, source.getId()));
+        if (userConfig == null) {
+            userConfig = DataSourceUserConfig.builder()
+                    .userId(userId)
+                    .sourceId(source.getId())
+                    .enabled(enabled)
+                    .customConfig(encryptedJson)
+                    .build();
+            userConfigMapper.insert(userConfig);
+        } else {
+            userConfig.setEnabled(enabled);
+            userConfig.setCustomConfig(encryptedJson);
+            userConfigMapper.updateById(userConfig);
+        }
+
+        return toUserDataSourceVO(source, userConfig,
+                crypto.maskSensitive(plainCustomConfig), !plainCustomConfig.isEmpty());
+    }
+
+    /**
+     * 用全局配置测试数据源连通性，返回健康状态与耗时；连接器异常时返回不健康。
+     */
+    public DataSourceTestResultVO test(String code) {
+        Optional<ResolvedSource> resolved = resolve(code, null);
+        if (resolved.isEmpty()) {
+            throw new BusinessException(ResultCode.DATASOURCE_NOT_FOUND);
+        }
+        DataSourceConnector connector = resolved.get().getConnector();
+        if (connector == null) {
+            throw new BusinessException(ResultCode.DATASOURCE_CONNECTOR_MISSING);
+        }
+
+        long startNanos = System.nanoTime();
+        boolean healthy;
+        String message;
+        try {
+            healthy = connector.healthCheck();
+            message = healthy ? "数据源连接正常" : "数据源健康检查未通过";
+        } catch (Exception e) {
+            log.warn("数据源 {} 连通性测试异常", code, e);
+            healthy = false;
+            message = "健康检查异常: " + e.getMessage();
+        }
+        long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
+        return DataSourceTestResultVO.builder()
+                .healthy(healthy)
+                .latencyMs(latencyMs)
+                .message(message)
+                .build();
+    }
+
+    /**
+     * 启用 / 禁用数据源；无连接器时禁止启用，禁用始终允许。
+     */
+    public DataSourceVO toggle(String code, boolean enabled) {
+        DataSourceInfo source = requireSource(code);
+        if (enabled && !registry.hasConnector(code)) {
+            throw new BusinessException(ResultCode.DATASOURCE_CONNECTOR_MISSING);
+        }
+
+        String status = enabled ? DataSourceInfo.STATUS_HEALTHY : DataSourceInfo.STATUS_DISABLED;
+        DataSourceInfo update = DataSourceInfo.builder()
+                .id(source.getId())
+                .enabled(enabled)
+                .status(status)
+                .build();
+        dataSourceMapper.updateById(update);
+        source.setEnabled(enabled);
+        source.setStatus(status);
+        return toDataSourceVO(source, crypto.maskSensitive(parseConfig(source.getConfig())));
+    }
+
+    /**
+     * 解析指定数据源的有效配置。数据源不存在时返回 empty。
+     *
+     * <p>有效启用 = 全局启用且（无用户配置行或用户启用）；有效配置 = 解密后的全局配置
+     * 叠加解密后的用户配置（用户值覆盖同名键），合并过程不修改输入 Map。</p>
+     */
+    public Optional<ResolvedSource> resolve(String code, Long userId) {
+        DataSourceInfo source = dataSourceMapper.selectOne(
+                new LambdaQueryWrapper<DataSourceInfo>().eq(DataSourceInfo::getCode, code));
+        if (source == null) {
+            return Optional.empty();
+        }
+
+        DataSourceUserConfig userConfig = null;
+        if (userId != null) {
+            userConfig = userConfigMapper.selectOne(
+                    new LambdaQueryWrapper<DataSourceUserConfig>()
+                            .eq(DataSourceUserConfig::getUserId, userId)
+                            .eq(DataSourceUserConfig::getSourceId, source.getId()));
+        }
+
+        boolean globalEnabled = Boolean.TRUE.equals(source.getEnabled());
+        boolean userEnabled = userConfig == null || Boolean.TRUE.equals(userConfig.getEnabled());
+        boolean enabled = globalEnabled && userEnabled;
+
+        Map<String, Object> config = new LinkedHashMap<>(decrypt(parseConfig(source.getConfig())));
+        if (userConfig != null && userConfig.getCustomConfig() != null
+                && !userConfig.getCustomConfig().isBlank()) {
+            config.putAll(decrypt(parseConfig(userConfig.getCustomConfig())));
+        }
+
+        DataSourceConnector connector = registry.getConnector(code).orElse(null);
+        return Optional.of(ResolvedSource.builder()
+                .source(source)
+                .connector(connector)
+                .config(config)
+                .enabled(enabled)
+                .build());
+    }
+
+    /**
+     * 按编码获取数据源，不存在时抛 6001。
+     */
+    public DataSourceInfo requireSource(String code) {
+        DataSourceInfo source = dataSourceMapper.selectOne(
+                new LambdaQueryWrapper<DataSourceInfo>().eq(DataSourceInfo::getCode, code));
+        if (source == null) {
+            throw new BusinessException(ResultCode.DATASOURCE_NOT_FOUND);
+        }
+        return source;
+    }
+
+    /**
+     * 校验项目存在且属于当前用户：不存在抛 2001，非本人抛 2002。
+     */
+    public void assertProjectOwner(Long userId, Long projectId) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) {
+            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        }
+        if (!Objects.equals(project.getUserId(), userId)) {
+            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        }
+    }
+
+    /**
+     * 分页查询同步日志。管理员查看全部；普通用户只查看自己项目的日志。
+     */
+    public Page<SyncLogVO> listLogs(Long userId, boolean admin, int page, int size,
+                                    Long sourceId, Long projectId, String status) {
+        if (projectId != null) {
+            assertProjectOwner(userId, projectId);
+        }
+
+        Collection<Long> allowedProjectIds = null;
+        if (!admin) {
+            List<Project> projects = projectMapper.selectList(
+                    new LambdaQueryWrapper<Project>().eq(Project::getUserId, userId));
+            allowedProjectIds = projects == null ? List.of() : projects.stream()
+                    .map(Project::getId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (allowedProjectIds.isEmpty()) {
+                return emptyLogPage(page, size);
+            }
+        }
+
+        Page<DataSyncLog> dbPage = syncLogger.getRecentLogs(
+                page, size, sourceId, projectId, status, allowedProjectIds);
+        Map<Long, String> sourceCodes = sourceCodeMap();
+        List<SyncLogVO> records = dbPage.getRecords() == null ? List.of() : dbPage.getRecords().stream()
+                .map(log -> toSyncLogVO(log, sourceCodes.get(log.getSourceId())))
+                .toList();
+        Page<SyncLogVO> result = new Page<>(page, size, dbPage.getTotal());
+        result.setRecords(records);
+        return result;
+    }
+
+    /**
+     * 统计今日同步、近 N 天成功率与平均可信度、启停/异常源数量及逐源明细。
+     */
+    public DataSourceStatsVO stats(int days) {
+        LocalDate today = LocalDate.now();
+        List<DataSyncLog> logs = dataSyncLogMapper.selectList(
+                new LambdaQueryWrapper<DataSyncLog>()
+                        .ge(DataSyncLog::getStartedAt, today.minusDays(days).atStartOfDay()));
+        if (logs == null) {
+            logs = List.of();
+        }
+
+        long total = logs.size();
+        long success = countByStatus(logs, "success");
+        long failed = countByStatus(logs, "failed");
+        long records = logs.stream()
+                .mapToLong(log -> log.getRecordsCount() == null ? 0 : log.getRecordsCount())
+                .sum();
+
+        LocalDateTime todayStart = today.atStartOfDay();
+        List<DataSyncLog> todayLogs = logs.stream()
+                .filter(log -> log.getStartedAt() != null && !log.getStartedAt().isBefore(todayStart))
+                .toList();
+        Map<Long, Long> todayBySource = todayLogs.stream()
+                .filter(log -> log.getSourceId() != null)
+                .collect(Collectors.groupingBy(DataSyncLog::getSourceId, Collectors.counting()));
+
+        BigDecimal avgConfidence = trendDataMapper.selectAvgConfidence(null, today.minusDays(days));
+        if (avgConfidence == null) {
+            avgConfidence = BigDecimal.ZERO;
+        }
+
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(null);
+        if (sources == null) {
+            sources = List.of();
+        }
+        List<DataSourceStatsVO.SourceItem> sourceItems = new ArrayList<>(sources.size());
+        for (DataSourceInfo source : sources) {
+            SyncLogger.SourceStats sourceStats = syncLogger.getSourceStats(source.getId(), days);
+            BigDecimal sourceConfidence = sourceStats == null || sourceStats.getAvgConfidence() == null
+                    ? BigDecimal.ZERO
+                    : sourceStats.getAvgConfidence();
+            sourceItems.add(DataSourceStatsVO.SourceItem.builder()
+                    .code(source.getCode())
+                    .status(source.getStatus())
+                    .lastSyncAt(source.getLastSyncAt())
+                    .todaySyncs(todayBySource.getOrDefault(source.getId(), 0L))
+                    .avgConfidence(sourceConfidence)
+                    .build());
+        }
+
+        return DataSourceStatsVO.builder()
+                .enabledSourceCount((int) sources.stream()
+                        .filter(source -> Boolean.TRUE.equals(source.getEnabled()))
+                        .count())
+                .errorSourceCount((int) sources.stream()
+                        .filter(source -> DataSourceInfo.STATUS_ERROR.equals(source.getStatus()))
+                        .count())
+                .today(DataSourceStatsVO.Today.builder()
+                        .syncs(todayLogs.size())
+                        .success(countByStatus(todayLogs, "success"))
+                        .failed(countByStatus(todayLogs, "failed"))
+                        .build())
+                .last7Days(DataSourceStatsVO.Period.builder()
+                        .successRate(total == 0 ? 0.0 : (double) success / total)
+                        .records(records)
+                        .avgConfidence(avgConfidence)
+                        .build())
+                .sources(sourceItems)
+                .build();
+    }
+
+    /**
+     * 解析配置 JSON；空串或解析失败时返回空 Map（读路径只记 WARN）。
+     */
+    private Map<String, Object> parseConfig(String json) {
+        if (json == null || json.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(json, new TypeReference<>() {
+            });
+            return parsed == null ? new LinkedHashMap<>() : parsed;
+        } catch (JsonProcessingException e) {
+            log.warn("数据源配置 JSON 解析失败，按空配置处理: {}", e.getMessage());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    /**
+     * 序列化配置；失败属于非法配置，抛 6003。
+     */
+    private String serializeConfig(Map<String, Object> config) {
+        try {
+            return objectMapper.writeValueAsString(config);
+        } catch (JsonProcessingException e) {
+            log.warn("数据源配置序列化失败", e);
+            throw new BusinessException(ResultCode.DATASOURCE_CONFIG_INVALID);
+        }
+    }
+
+    /**
+     * 解密配置中的敏感字段；null 视为空配置。
+     */
+    private Map<String, Object> decrypt(Map<String, Object> config) {
+        Map<String, Object> decrypted = crypto.decryptSensitive(config);
+        return decrypted == null ? new LinkedHashMap<>() : decrypted;
+    }
+
+    /**
+     * 构造全局数据源响应。
+     */
+    private DataSourceVO toDataSourceVO(DataSourceInfo source, Map<String, Object> maskedConfig) {
+        return DataSourceVO.builder()
+                .id(source.getId())
+                .code(source.getCode())
+                .name(source.getName())
+                .category(source.getCategory())
+                .enabled(source.getEnabled())
+                .syncIntervalHours(source.getSyncIntervalHours())
+                .status(source.getStatus())
+                .lastHealthCheckAt(source.getLastHealthCheckAt())
+                .lastSyncAt(source.getLastSyncAt())
+                .config(maskedConfig)
+                .connectorAvailable(registry.hasConnector(source.getCode()))
+                .build();
+    }
+
+    /**
+     * 构造用户视角的数据源响应。
+     */
+    private UserDataSourceVO toUserDataSourceVO(DataSourceInfo source, DataSourceUserConfig userConfig,
+                                                Map<String, Object> maskedCustomConfig, boolean hasCustomConfig) {
+        boolean globalEnabled = Boolean.TRUE.equals(source.getEnabled());
+        boolean userEnabled = userConfig == null || Boolean.TRUE.equals(userConfig.getEnabled());
+        return UserDataSourceVO.builder()
+                .code(source.getCode())
+                .name(source.getName())
+                .category(source.getCategory())
+                .enabled(globalEnabled)
+                .userEnabled(userEnabled)
+                .hasCustomConfig(hasCustomConfig)
+                .customConfig(maskedCustomConfig)
+                .effectiveEnabled(globalEnabled && userEnabled)
+                .build();
+    }
+
+    /**
+     * 构造同步日志响应。
+     */
+    private SyncLogVO toSyncLogVO(DataSyncLog log, String sourceCode) {
+        return SyncLogVO.builder()
+                .id(log.getId())
+                .sourceId(log.getSourceId())
+                .sourceCode(sourceCode)
+                .projectId(log.getProjectId())
+                .syncType(log.getSyncType())
+                .status(log.getStatus())
+                .recordsCount(log.getRecordsCount())
+                .errorMessage(log.getErrorMessage())
+                .durationMs(log.getDurationMs())
+                .startedAt(log.getStartedAt())
+                .completedAt(log.getCompletedAt())
+                .build();
+    }
+
+    /**
+     * 数据源 ID → 编码映射，用于日志响应补充 sourceCode。
+     */
+    private Map<Long, String> sourceCodeMap() {
+        List<DataSourceInfo> sources = dataSourceMapper.selectList(null);
+        if (sources == null) {
+            return Map.of();
+        }
+        return sources.stream()
+                .filter(source -> source.getId() != null)
+                .collect(Collectors.toMap(DataSourceInfo::getId, DataSourceInfo::getCode, (first, second) -> first));
+    }
+
+    /**
+     * 构造空日志页。
+     */
+    private Page<SyncLogVO> emptyLogPage(int page, int size) {
+        Page<SyncLogVO> empty = new Page<>(page, size);
+        empty.setRecords(List.of());
+        empty.setTotal(0);
+        return empty;
+    }
+
+    /**
+     * 统计指定状态的日志数量。
+     */
+    private long countByStatus(List<DataSyncLog> logs, String status) {
+        return logs.stream().filter(log -> status.equals(log.getStatus())).count();
+    }
+}
