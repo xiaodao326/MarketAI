@@ -50,6 +50,29 @@ CREATE TABLE IF NOT EXISTS `projects` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='分析项目表';
 
 -- ============================================================
+-- 2.1 数据源配置表
+-- 全局数据源配置, 应用启动时由 DataSourceRegistry 按配置补齐缺失行
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_sources` (
+    `id`                    BIGINT       NOT NULL AUTO_INCREMENT COMMENT '数据源主键',
+    `code`                  VARCHAR(50)  NOT NULL                COMMENT '唯一编码, 与连接器 getSourceName() 对应',
+    `name`                  VARCHAR(100) NOT NULL                COMMENT '显示名称',
+    `category`              VARCHAR(30)  NOT NULL                COMMENT '分类: search/social/review/custom',
+    `enabled`               TINYINT(1)   NOT NULL DEFAULT 1      COMMENT '是否启用',
+    `sync_interval_hours`   INT          NOT NULL DEFAULT 6      COMMENT '基础同步间隔(小时)',
+    `config`                JSON                                  COMMENT '数据源配置, 敏感值加密存储',
+    `status`                VARCHAR(20)  NOT NULL DEFAULT 'healthy' COMMENT 'healthy/warning/error/disabled',
+    `last_health_check_at`  DATETIME     DEFAULT NULL            COMMENT '最后健康检查时间',
+    `last_sync_at`          DATETIME     DEFAULT NULL            COMMENT '最后同步开始时间',
+    `created_at`            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`            DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_data_sources_code` (`code`),
+    KEY `idx_data_sources_status` (`status`),
+    KEY `idx_data_sources_enabled` (`enabled`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据源配置表';
+
+-- ============================================================
 -- 3. 市场趋势时序数据表
 -- 存储各数据源的市场趋势指标,按日期粒度记录,支持多维度查询
 -- ============================================================
@@ -61,12 +84,16 @@ CREATE TABLE IF NOT EXISTS `trend_data` (
     `metric_type`   VARCHAR(20)     NOT NULL                 COMMENT '指标类型: search_volume/social_mentions/sentiment_score',
     `value`         DECIMAL(15,2)   NOT NULL                 COMMENT '指标数值',
     `data_date`     DATE            NOT NULL                 COMMENT '数据日期',
+    `source_id`     BIGINT          DEFAULT NULL             COMMENT '数据源 ID, 关联 data_sources.id',
+    `raw_data`      JSON                                     COMMENT '原始数据备份',
+    `confidence`    DECIMAL(3,2)    DEFAULT NULL             COMMENT '数据可信度 0-1',
     `created_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入库时间',
     PRIMARY KEY (`id`),
     KEY `idx_project_keyword_date` (`project_id`, `keyword`, `data_date`),
     KEY `idx_source_date` (`source`, `data_date`),
     KEY `idx_metric_type` (`metric_type`),
-    CONSTRAINT `fk_trend_data_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+    CONSTRAINT `fk_trend_data_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_trend_data_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='市场趋势时序数据表';
 
 -- 防止重复采集: (项目, 关键词, 数据源, 指标类型, 日期) 五元组唯一
@@ -78,6 +105,47 @@ CREATE UNIQUE INDEX IF NOT EXISTS `uk_trend_data`
 -- EXPLAIN 验证: type=range, key=idx_trend_project_source_metric_date, 无全表扫描
 CREATE INDEX IF NOT EXISTS `idx_trend_project_source_metric_date`
     ON `trend_data` (`project_id`, `source`, `metric_type`, `data_date`);
+
+-- ============================================================
+-- 3.1 用户级数据源配置表
+-- 用户对单个数据源的开关与自定义参数, 无记录时回退全局配置
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_source_user_config` (
+    `id`            BIGINT      NOT NULL AUTO_INCREMENT,
+    `user_id`       BIGINT      NOT NULL,
+    `source_id`     BIGINT      NOT NULL,
+    `enabled`       TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '该用户是否启用该数据源',
+    `custom_config` JSON                    COMMENT '用户级配置, 敏感值加密存储',
+    `created_at`    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_source` (`user_id`, `source_id`),
+    KEY `idx_user_source_source_id` (`source_id`),
+    CONSTRAINT `fk_dsuc_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_dsuc_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户级数据源配置表';
+
+-- ============================================================
+-- 3.2 数据同步日志表
+-- 每次同步结束写入一条记录, 项目级同步带 project_id, 全量同步为 NULL
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_sync_logs` (
+    `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+    `source_id`     BIGINT       NOT NULL,
+    `project_id`    BIGINT       DEFAULT NULL COMMENT '项目级同步时填写, 全量同步为 NULL',
+    `sync_type`     VARCHAR(20)  NOT NULL COMMENT 'scheduled/manual/triggered',
+    `status`        VARCHAR(20)  NOT NULL COMMENT 'success/failed/partial',
+    `records_count` INT          NOT NULL DEFAULT 0,
+    `error_message` TEXT         DEFAULT NULL,
+    `duration_ms`   INT          NOT NULL DEFAULT 0,
+    `started_at`    DATETIME     NOT NULL,
+    `completed_at`  DATETIME     NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `idx_dsl_source_started` (`source_id`, `started_at`),
+    KEY `idx_dsl_project_id` (`project_id`),
+    CONSTRAINT `fk_dsl_source_id` FOREIGN KEY (`source_id`) REFERENCES `data_sources`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_dsl_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据同步日志表';
 
 -- ============================================================
 -- 4. AI 需求洞察报告表
