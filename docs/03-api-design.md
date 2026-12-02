@@ -330,11 +330,11 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
 
 限制：
 
-- 文件最大 **10MB**（multipart `max-file-size: 10MB`、`max-request-size: 12MB`，代码会再校验一次）。
+- 文件最大 **10MB**（multipart `max-file-size: 10MB`、`max-request-size: 12MB`）。超过限制的请求会在进入 Controller 前由 Spring multipart 拦截，当前由 `GlobalExceptionHandler` 兜底为 HTTP 200 + `code=500`；Service 内还有一次 10MB 校验，用于非标准 multipart 配置（绕过 Spring multipart 限制）的场景。若希望该场景也统一返回 `6003`，需要为 `MaxUploadSizeExceededException` 增加专门处理器（后续改进，当前未实现）。
 - 数据行最多 **50,000** 行（不含表头）。
 - 支持扩展名 `.csv`、`.xlsx`、`.xls`、`.json`；其他格式返回 `6003`。
 - `keyword` 非空且长度 1–100；`value` 必须可解析为 `BigDecimal`，绝对值 < `10^13`，保留两位小数；`date` 支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm:ss`。
-- 文件在内存中解析，不落临时文件、不执行公式或宏。
+- 解析在内存中完成，不额外写入临时文件（Spring multipart 自身可能使用临时文件）；不执行公式或宏。
 
 解析预览：
 
@@ -390,7 +390,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 ```
 
 - `invalidRows`：校验失败（keyword/value/date 非法）的行数，完整统计。
-- `errors`：校验错误明细，`row` 从 1 开始（表头不计），最多保留前 100 条。
+- `errors`：校验错误明细，`row` 为解析后非空数据行的序号（从 1 开始，表头不计；CSV/Excel 的空行会被跳过，因此不等同于物理文件行号），最多保留前 100 条。
 - `skippedRows = totalRows - importedRows - invalidRows`，即被唯一索引 `uk_trend_data` 忽略的重复行。
 - 非法行不会阻断整批导入；重复行由 `INSERT IGNORE` 静默跳过。
 
@@ -401,9 +401,9 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 | 2001 | 项目不存在 |
 | 2002 | 无权操作该项目（非项目所有者） |
 | 6001 | 数据源不存在（`custom_upload` 数据源行未初始化） |
-| 6003 | 参数或文件不合法（格式不支持、超过 10MB/50,000 行、`columnMapping` 缺失或列不存在等） |
+| 6003 | 参数或文件不合法（格式不支持、超过 50,000 行、`columnMapping` 缺失或列不存在等；超过 10MB 的处理见上方限制说明） |
 
-未登录返回 `401`。
+未登录/未认证：Spring Security 默认入口可能返回 HTTP `401` 或 `403`（不是 HTTP 200 + 业务码），具体取决于请求入口；业务错误仍按 HTTP 200 + `code` 返回。
 
 #### WebSocket 同步进度
 
