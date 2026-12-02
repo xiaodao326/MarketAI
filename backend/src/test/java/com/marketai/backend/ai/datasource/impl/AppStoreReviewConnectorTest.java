@@ -2,6 +2,7 @@ package com.marketai.backend.ai.datasource.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
 import com.marketai.backend.ai.datasource.util.HttpUtils;
@@ -23,13 +24,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
@@ -149,7 +150,7 @@ class AppStoreReviewConnectorTest {
     }
 
     @Test
-    @DisplayName("单个 app 失败不影响其他 app，返回成功 app 的三个点")
+    @DisplayName("单个 app 失败不影响其他 app，返回成功 app 的三个点并标记降级")
     void shouldContinueWhenOneAppFails() {
         when(httpUtils.getXml(eq(pageUrl(WECHAT_APP_ID, 1)), anyMap()))
                 .thenThrow(new DataSourceHttpException(500, "HTTP 500: " + pageUrl(WECHAT_APP_ID, 1)));
@@ -160,15 +161,34 @@ class AppStoreReviewConnectorTest {
                 new CompetitorApp("微信", WECHAT_APP_ID),
                 new CompetitorApp("QQ", QQ_APP_ID));
 
-        List<TrendDataPoint> points = connector.fetchForProject(project, TODAY, TODAY, Map.of());
+        ProjectFetchResult result = connector.fetchForProjectResult(project, TODAY, TODAY, Map.of());
 
-        assertThat(points).hasSize(3);
-        assertThat(points).allSatisfy(point -> assertThat(point.getKeyword()).isEqualTo("QQ"));
+        assertThat(result.getPoints()).hasSize(3);
+        assertThat(result.getPoints()).allSatisfy(point -> assertThat(point.getKeyword()).isEqualTo("QQ"));
+        assertThat(result.getDegradedUnits()).isEqualTo(1);
+        assertThat(result.getDegradedReason()).isNotBlank();
     }
 
     @Test
-    @DisplayName("全部 app 失败时抛出最后一个异常")
-    void shouldThrowLastExceptionWhenAllAppsFail() {
+    @DisplayName("单个 app 被 robots 禁止时计入降级，其他 app 仍返回数据")
+    void shouldCountRobotsBlockedAppAsDegraded() {
+        when(robotsTxtChecker.isAllowed(contains(WECHAT_APP_ID), anyString(), anyBoolean())).thenReturn(false);
+        when(httpUtils.getXml(eq(pageUrl(QQ_APP_ID, 1)), anyMap())).thenReturn(SAMPLE_XML);
+        when(httpUtils.getXml(eq(pageUrl(QQ_APP_ID, 2)), anyMap())).thenReturn(EMPTY_XML);
+        when(sentimentAnalyzer.analyze(anyList(), anyDouble())).thenReturn(new BigDecimal("0.75"));
+        Project project = projectWith(
+                new CompetitorApp("微信", WECHAT_APP_ID),
+                new CompetitorApp("QQ", QQ_APP_ID));
+
+        ProjectFetchResult result = connector.fetchForProjectResult(project, TODAY, TODAY, Map.of());
+
+        assertThat(result.getPoints()).hasSize(3);
+        assertThat(result.getDegradedUnits()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("全部 app 失败时返回空的降级结果而不是抛异常")
+    void shouldReturnDegradedResultWhenAllAppsFail() {
         when(httpUtils.getXml(eq(pageUrl(WECHAT_APP_ID, 1)), anyMap()))
                 .thenThrow(new DataSourceHttpException(500, "first failure"));
         when(httpUtils.getXml(eq(pageUrl(QQ_APP_ID, 1)), anyMap()))
@@ -177,9 +197,11 @@ class AppStoreReviewConnectorTest {
                 new CompetitorApp("微信", WECHAT_APP_ID),
                 new CompetitorApp("QQ", QQ_APP_ID));
 
-        assertThatThrownBy(() -> connector.fetchForProject(project, TODAY, TODAY, Map.of()))
-                .isInstanceOf(DataSourceHttpException.class)
-                .hasMessageContaining("second failure");
+        ProjectFetchResult result = connector.fetchForProjectResult(project, TODAY, TODAY, Map.of());
+
+        assertThat(result.getPoints()).isEmpty();
+        assertThat(result.getDegradedUnits()).isEqualTo(2);
+        assertThat(result.getDegradedReason()).isNotBlank();
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.marketai.backend.ai.datasource;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
@@ -160,6 +161,7 @@ public class CollectorService {
         SyncLogger.SyncContext ctx = syncLogger.start(source.getId(), null, syncType);
         int processed = 0;
         int successCount = 0;
+        int partialCount = 0;
         int failureCount = 0;
         int records = 0;
         List<String> errors = new ArrayList<>();
@@ -167,18 +169,35 @@ public class CollectorService {
         try {
             updateLastSync(source.getId());
             // 先解析出本次实际可采集的项目：只有启用且连接器存在的项目才计入 total
-            List<ResolvedProject> eligibleProjects = resolveEligibleProjects(code, source);
-            int total = eligibleProjects.size();
+            ResolvedProjects resolvedProjects = resolveEligibleProjects(code, source);
+            List<ResolvedProject> eligibleProjects = resolvedProjects.eligible();
+            // 配置解析失败的项目也要计入 total 并记为失败，不能被静默跳过
+            int resolveFailures = resolvedProjects.resolveFailures();
+            int total = eligibleProjects.size() + resolveFailures;
+            if (resolveFailures > 0) {
+                failureCount = resolveFailures;
+                processed = resolveFailures;
+                errors.add(resolveFailures + " 个项目配置解析失败");
+            }
             broadcast("sync_started", code, null, null, 0, total, STATUS_RUNNING, null);
 
             for (ResolvedProject eligible : eligibleProjects) {
                 Project project = eligible.project();
                 Long projectId = project.getId();
                 try {
-                    records += collectProject(eligible.resolvedSource(), eligible.sourceId(), project);
-                    successCount++;
+                    ProjectOutcome outcome = collectProject(eligible.resolvedSource(), eligible.sourceId(), project);
+                    records += outcome.records();
+                    switch (outcome.status()) {
+                        case STATUS_SUCCESS -> successCount++;
+                        case STATUS_PARTIAL -> partialCount++;
+                        default -> failureCount++;
+                    }
                     processed++;
-                    broadcastProgress(project.getUserId(), code, projectId, processed, total, null);
+                    if (outcome.errorMessage() != null) {
+                        errors.add(outcome.errorMessage());
+                    }
+                    broadcastProgress(project.getUserId(), code, projectId, processed, total,
+                            outcome.errorMessage());
                 } catch (Exception e) {
                     // 单项目异常不影响后续项目
                     failureCount++;
@@ -190,19 +209,20 @@ public class CollectorService {
                 }
             }
 
-            String status = resolveStatus(successCount, failureCount);
+            String status = resolveStatus(successCount, partialCount, failureCount);
             String errorMessage = errors.isEmpty() ? null : String.join("; ", errors);
             syncLogger.finish(ctx, records, status, errorMessage);
-            if (STATUS_FAILED.equals(status)) {
-                healthChecker.recordFailure(source.getId());
-            } else {
+            // 只有全部单元成功才清零失败计数；partial/failed 都视为不健康
+            if (STATUS_SUCCESS.equals(status)) {
                 healthChecker.recordSuccess(source.getId());
+            } else {
+                healthChecker.recordFailure(source.getId());
             }
             // 聚合广播只包含通用计数与状态, 不携带关键词/项目ID等租户数据;
             // 同步日志的 errorMessage 仍保留明细供管理员排查
             broadcast(STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
                     code, null, null, processed, total, status,
-                    aggregateMessage(status, processed, failureCount));
+                    aggregateMessage(status, processed, partialCount + failureCount));
         } catch (Exception e) {
             // 采集流程自身异常：保证日志与健康反馈落地，再释放许可
             log.error("[采集] 数据源采集流程异常: code={}", code, e);
@@ -266,6 +286,7 @@ public class CollectorService {
         int total = 1;
         int processed = 0;
         int successCount = 0;
+        int partialCount = 0;
         int failureCount = 0;
         int records = 0;
         List<String> errors = new ArrayList<>();
@@ -275,10 +296,18 @@ public class CollectorService {
             Long ownerId = project.getUserId();
             broadcastToUser(ownerId, "sync_started", code, projectId, null, 0, total, STATUS_RUNNING, null);
             try {
-                records = collectProject(resolvedSource, sourceId, project);
-                successCount++;
+                ProjectOutcome outcome = collectProject(resolvedSource, sourceId, project);
+                records = outcome.records();
+                switch (outcome.status()) {
+                    case STATUS_SUCCESS -> successCount++;
+                    case STATUS_PARTIAL -> partialCount++;
+                    default -> failureCount++;
+                }
                 processed++;
-                broadcastProgress(ownerId, code, projectId, processed, total, null);
+                if (outcome.errorMessage() != null) {
+                    errors.add(outcome.errorMessage());
+                }
+                broadcastProgress(ownerId, code, projectId, processed, total, outcome.errorMessage());
             } catch (Exception e) {
                 failureCount++;
                 processed++;
@@ -287,7 +316,7 @@ public class CollectorService {
                 broadcastProgress(ownerId, code, projectId, processed, total, message);
             }
 
-            String status = resolveStatus(successCount, failureCount);
+            String status = resolveStatus(successCount, partialCount, failureCount);
             String errorMessage = errors.isEmpty() ? null : String.join("; ", errors);
             syncLogger.finish(ctx, records, status, errorMessage);
             // 项目级采集不反馈全局数据源健康状态, 只有源级 collectSourceForAllProjects 才更新
@@ -304,16 +333,17 @@ public class CollectorService {
     }
 
     /**
-     * 按项目采集一次并全部入队，返回入队的数据点数量。
+     * 按项目采集一次并全部入队。
+     * <p>
+     * 全部单元成功为 success；部分单元降级但仍有数据为 partial；降级后没有任何数据为 failed。
+     * 抛异常的情况由调用方按 failed 处理。
      */
-    private int collectProject(ResolvedSource resolvedSource, Long sourceId, Project project) {
+    private ProjectOutcome collectProject(ResolvedSource resolvedSource, Long sourceId, Project project) {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = endDate.minusDays(RECENT_DAYS - 1);
-        List<TrendDataPoint> points = fetchWithRetry(resolvedSource.getConnector(), project,
+        ProjectFetchResult result = fetchWithRetry(resolvedSource.getConnector(), project,
                 startDate, endDate, resolvedSource.getConfig());
-        if (points == null || points.isEmpty()) {
-            return 0;
-        }
+        List<TrendDataPoint> points = result.getPoints() == null ? List.of() : result.getPoints();
         for (TrendDataPoint point : points) {
             point.setProjectId(project.getId());
             point.setSourceId(sourceId);
@@ -322,20 +352,30 @@ public class CollectorService {
             }
             collectorQueue.enqueue(point);
         }
-        return points.size();
+        if (result.getDegradedUnits() <= 0) {
+            return new ProjectOutcome(points.size(), STATUS_SUCCESS, null);
+        }
+        String reason = result.getDegradedReason() == null ? "部分单元降级" : result.getDegradedReason();
+        if (points.isEmpty()) {
+            return new ProjectOutcome(0, STATUS_FAILED,
+                    "项目 " + project.getId() + " 采集失败: " + reason);
+        }
+        return new ProjectOutcome(points.size(), STATUS_PARTIAL,
+                "项目 " + project.getId() + " 采集部分失败: " + reason);
     }
 
     /**
      * 带重试的项目级采集：最多 3 次，前两次失败后分别等待 retryBackoffMs * attempt，最后抛出异常。
+     * 只重试异常；已经返回的降级结果不重试。
      */
-    private List<TrendDataPoint> fetchWithRetry(DataSourceConnector connector, Project project,
-                                                LocalDate startDate, LocalDate endDate,
-                                                Map<String, Object> config) {
+    private ProjectFetchResult fetchWithRetry(DataSourceConnector connector, Project project,
+                                              LocalDate startDate, LocalDate endDate,
+                                              Map<String, Object> config) {
         Map<String, Object> effectiveConfig = config == null ? Map.of() : config;
         Exception last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                return connector.fetchForProject(project, startDate, endDate, effectiveConfig);
+                return connector.fetchForProjectResult(project, startDate, endDate, effectiveConfig);
             } catch (Exception e) {
                 last = e;
                 log.warn("[采集] 项目 {} 第 {}/{} 次采集失败: {}",
@@ -369,24 +409,24 @@ public class CollectorService {
     /**
      * 生成源级聚合广播的通用摘要, 只包含项目计数与状态, 不含关键词/项目等租户数据。
      */
-    private String aggregateMessage(String status, int processed, int failureCount) {
+    private String aggregateMessage(String status, int processed, int issueCount) {
         if (STATUS_SUCCESS.equals(status)) {
             return "采集完成，共 " + processed + " 个项目";
         }
         if (STATUS_PARTIAL.equals(status)) {
-            return "采集完成，共 " + processed + " 个项目，" + failureCount + " 个失败";
+            return "采集完成，共 " + processed + " 个项目，" + issueCount + " 个降级或失败";
         }
-        return failureCount + " 个项目采集失败";
+        return issueCount + " 个项目采集失败";
     }
 
     /**
-     * 汇总状态：无失败为 success；有成功有失败为 partial；全部失败为 failed。
+     * 汇总状态：所有单元都成功为 success；部分成功（含降级）为 partial；没有任何成功为 failed。
      */
-    private String resolveStatus(int successCount, int failureCount) {
-        if (failureCount == 0) {
+    private String resolveStatus(int successCount, int partialCount, int failureCount) {
+        if (failureCount == 0 && partialCount == 0) {
             return STATUS_SUCCESS;
         }
-        return successCount > 0 ? STATUS_PARTIAL : STATUS_FAILED;
+        return successCount > 0 || partialCount > 0 ? STATUS_PARTIAL : STATUS_FAILED;
     }
 
     /**
@@ -417,10 +457,11 @@ public class CollectorService {
 
     /**
      * 解析本次可采集的项目：每个活跃项目按其 owner 解析有效配置，只保留启用且连接器存在的项目。
-     * 解析异常的项目记录 WARN 后跳过，不计入本次 total。
+     * 解析异常的项目记录 WARN，并计入 resolveFailures，供调用方按失败统计。
      */
-    private List<ResolvedProject> resolveEligibleProjects(String code, DataSourceInfo source) {
+    private ResolvedProjects resolveEligibleProjects(String code, DataSourceInfo source) {
         List<ResolvedProject> eligible = new ArrayList<>();
+        int resolveFailures = 0;
         for (Project project : selectActiveProjects()) {
             try {
                 Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
@@ -432,15 +473,24 @@ public class CollectorService {
                 eligible.add(new ResolvedProject(project, resolvedSource,
                         resolveSourceId(resolvedSource, source)));
             } catch (Exception e) {
-                log.warn("[采集] 项目配置解析失败, 跳过: code={}, projectId={}, error={}",
+                resolveFailures++;
+                log.warn("[采集] 项目配置解析失败: code={}, projectId={}, error={}",
                         code, project.getId(), e.getMessage());
             }
         }
-        return eligible;
+        return new ResolvedProjects(eligible, resolveFailures);
     }
 
     /** 可采集项目及其解析后的数据源配置。 */
     private record ResolvedProject(Project project, ResolvedSource resolvedSource, Long sourceId) {
+    }
+
+    /** 项目解析结果：可采集项目 + 配置解析失败的项目数。 */
+    private record ResolvedProjects(List<ResolvedProject> eligible, int resolveFailures) {
+    }
+
+    /** 单项目采集结果：入队条数 + 状态 + 错误信息。 */
+    private record ProjectOutcome(int records, String status, String errorMessage) {
     }
 
     /**

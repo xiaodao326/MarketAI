@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.marketai.backend.ai.datasource.DataSourceConnector;
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
 import com.marketai.backend.ai.datasource.util.HttpUtils;
@@ -97,24 +98,35 @@ public class AppStoreReviewConnector implements DataSourceConnector {
     /**
      * 按项目的竞品 app 列表逐个抓取。
      * <p>
-     * 单个 app 失败只记录并继续；全部 app 都失败时抛出最后一个异常，交由采集器重试/记失败。
+     * 单个 app 的 robots/403/HTTP 失败计入 degradedUnits 并继续；成功 app 的数据点正常返回。
+     * 全部 app 都降级时返回空的降级结果（不抛异常），由采集器记为 failed 而不是 success。
      */
     @Override
     public List<TrendDataPoint> fetchForProject(Project project, LocalDate startDate, LocalDate endDate,
                                                 Map<String, Object> config) {
+        return fetchForProjectResult(project, startDate, endDate, config).getPoints();
+    }
+
+    @Override
+    public ProjectFetchResult fetchForProjectResult(Project project, LocalDate startDate, LocalDate endDate,
+                                                    Map<String, Object> config) {
         if (project == null || project.getCompetitorApps() == null || project.getCompetitorApps().isEmpty()) {
-            return List.of();
+            return new ProjectFetchResult(List.of(), 0, null);
         }
 
         List<TrendDataPoint> points = new ArrayList<>();
-        RuntimeException lastFailure = null;
-        int succeededApps = 0;
+        int degradedUnits = 0;
+        String degradedReason = null;
         for (CompetitorApp competitorApp : project.getCompetitorApps()) {
             if (competitorApp == null) {
+                degradedUnits++;
+                degradedReason = "竞品 app 配置为空";
                 continue;
             }
             String appId = competitorApp.getAppId() == null ? "" : competitorApp.getAppId().trim();
             if (!isValidAppId(appId)) {
+                degradedUnits++;
+                degradedReason = "竞品 appId 非法";
                 log.warn("[App Store] 竞品 appId 为空或非法, 跳过: name={}, appId={}",
                         competitorApp.getName(), competitorApp.getAppId());
                 continue;
@@ -123,18 +135,14 @@ public class AppStoreReviewConnector implements DataSourceConnector {
             String keyword = name == null || name.isBlank() ? appId : name;
             try {
                 points.addAll(fetchApp(keyword, appId, config));
-                succeededApps++;
             } catch (RuntimeException e) {
-                lastFailure = e;
+                degradedUnits++;
+                degradedReason = "robots/403 或请求失败";
                 log.warn("[App Store] 竞品 app 抓取失败, 跳过: name={}, appId={}, error={}",
                         keyword, appId, e.getMessage());
             }
         }
-
-        if (succeededApps == 0 && lastFailure != null) {
-            throw lastFailure;
-        }
-        return points;
+        return new ProjectFetchResult(points, degradedUnits, degradedReason);
     }
 
     @Override
@@ -185,7 +193,8 @@ public class AppStoreReviewConnector implements DataSourceConnector {
             String url = buildUrl(config, appId, page);
             if (!robotsTxtChecker.isAllowed(url, userAgent, respectRobots)) {
                 log.warn("[App Store] robots.txt 禁止抓取, 跳过该 app: appId={}, url={}", appId, url);
-                return List.of();
+                // 抛出后由 fetchForProjectResult 计入 degradedUnits，避免被记为成功
+                throw new DataSourceHttpException(403, "robots.txt 禁止抓取");
             }
             rateLimiter.acquire(SOURCE_NAME, rateLimit);
             String xml = httpUtils.getXml(url, buildHeaders(userAgent));

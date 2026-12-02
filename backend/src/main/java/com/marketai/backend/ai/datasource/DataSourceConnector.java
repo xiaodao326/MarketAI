@@ -1,5 +1,6 @@
 package com.marketai.backend.ai.datasource;
 
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.entity.Project;
 
@@ -64,5 +65,17 @@ public interface DataSourceConnector {
             all.addAll(fetch(keyword, startDate, endDate, config));
         }
         return all;
+    }
+
+    /**
+     * 带降级信息的项目级采集入口，采集器使用此方法判断 success / partial / failed。
+     *
+     * <p>默认把 {@link #fetchForProject} 的结果视为全部成功；需要表达 robots/403 或
+     * 单个单元失败的连接器覆盖此方法。返回 {@code degradedUnits > 0} 不会被采集器重试，
+     * 只有抛异常才会重试。</p>
+     */
+    default ProjectFetchResult fetchForProjectResult(Project project, LocalDate startDate, LocalDate endDate,
+                                                     Map<String, Object> config) {
+        return new ProjectFetchResult(fetchForProject(project, startDate, endDate, config), 0, null);
     }
 }

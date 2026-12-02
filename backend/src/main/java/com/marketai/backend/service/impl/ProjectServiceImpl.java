@@ -143,7 +143,8 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     /**
      * 校验并规范化竞品 app 映射: null 视为空; 最多 20 个; name 非空且不超过 100 字符;
-     * appId 必须为 6-12 位数字; 按 appId 去重并保留第一个。
+     * appId 必须为 6-12 位数字; 按 appId 与 name 去重并保留第一个。
+     * <p>name 会作为采集 keyword，同名 app 会在 uk_trend_data 上冲突，因此也要去重。</p>
      */
     private List<CompetitorApp> validateCompetitorApps(List<CompetitorApp> apps) {
         if (apps == null || apps.isEmpty()) {
@@ -154,6 +155,7 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         }
         List<CompetitorApp> result = new ArrayList<>();
         Set<String> seenAppIds = new HashSet<>();
+        Set<String> seenNames = new HashSet<>();
         for (CompetitorApp app : apps) {
             if (app == null) {
                 throw invalidCompetitorApps();
@@ -166,7 +168,9 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
             if (appId == null || !APP_ID_PATTERN.matcher(appId).matches()) {
                 throw invalidCompetitorApps();
             }
-            if (seenAppIds.add(appId)) {
+            boolean newAppId = seenAppIds.add(appId);
+            boolean newName = seenNames.add(name);
+            if (newAppId && newName) {
                 result.add(app);
             }
         }

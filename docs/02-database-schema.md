@@ -40,6 +40,7 @@ erDiagram
         varchar target_market
         json keywords
         json competitors
+        json competitor_apps
         tinyint status
         datetime created_at
         datetime updated_at
@@ -190,6 +191,8 @@ erDiagram
 | `insight_reports` | `idx_project_id` + `idx_status` | 项目报告列表 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
+>
+> `projects.competitor_apps` 与 weibo `base_url` 修正见 `db/migrations/2026-12-02-real-connectors.sql`；已有数据库必须手动执行（生产环境关闭了 `spring.sql.init`）。
 
 ## JSON 列说明
 
@@ -197,6 +200,7 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 
 - `projects.keywords` — `["关键词1", "关键词2"]`
 - `projects.competitors` — `["竞品1", "竞品2"]`
+- `projects.competitor_apps` — `[{"name": "微信", "appId": "414478124"}]`（App Store 竞品 app 映射，name 同时作为采集 keyword）
 - `insight_reports.dimensions` — `{"demand_strength": 85, ...}`
 - `insight_reports.pain_points` — `[{"title":"...", "severity":"high", "desc":"..."}]`
 - `competitors.features` — `{"feature_a": "yes", "feature_b": "partial"}`

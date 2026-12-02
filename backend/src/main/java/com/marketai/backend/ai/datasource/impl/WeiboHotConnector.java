@@ -2,6 +2,7 @@ package com.marketai.backend.ai.datasource.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.marketai.backend.ai.datasource.DataSourceConnector;
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
 import com.marketai.backend.ai.datasource.util.HttpUtils;
@@ -39,6 +40,8 @@ public class WeiboHotConnector implements DataSourceConnector {
 
     private static final String METRIC_MENTIONS = "social_mentions";
     private static final String METRIC_RANK = "social_rank";
+    /** robots 禁止或接口 403 时的通用降级原因（不含 URL 等敏感信息） */
+    private static final String DEGRADED_REASON = "robots/403";
 
     private final HttpUtils httpUtils;
     private final SourceRateLimiter rateLimiter;
@@ -81,16 +84,26 @@ public class WeiboHotConnector implements DataSourceConnector {
     @Override
     public List<TrendDataPoint> fetchForProject(Project project, LocalDate startDate, LocalDate endDate,
                                                 Map<String, Object> config) {
+        return fetchForProjectResult(project, startDate, endDate, config).getPoints();
+    }
+
+    /**
+     * 项目级采集（带降级信息）：robots 禁止或 403 时返回空的降级结果，
+     * 让采集器记为 partial/failed 而不是 success。
+     */
+    @Override
+    public ProjectFetchResult fetchForProjectResult(Project project, LocalDate startDate, LocalDate endDate,
+                                                    Map<String, Object> config) {
         if (project == null || project.getKeywords() == null) {
-            return List.of();
+            return new ProjectFetchResult(List.of(), 0, null);
         }
         List<String> keywords = project.getKeywords().stream()
                 .filter(keyword -> keyword != null && !keyword.isBlank())
                 .toList();
         if (keywords.isEmpty()) {
-            return List.of();
+            return new ProjectFetchResult(List.of(), 0, null);
         }
-        return fetchPoints(keywords, config);
+        return fetchPointsResult(keywords, config);
     }
 
     @Override
@@ -118,15 +131,20 @@ public class WeiboHotConnector implements DataSourceConnector {
         }
     }
 
+    private List<TrendDataPoint> fetchPoints(List<String> keywords, Map<String, Object> config) {
+        return fetchPointsResult(keywords, config).getPoints();
+    }
+
     /**
      * 一次热榜请求 + 关键词匹配，是所有采集入口的公共实现。
+     * robots 禁止或接口 403 时返回降级结果，网络/5xx/429 仍向上抛出由采集器重试。
      */
-    private List<TrendDataPoint> fetchPoints(List<String> keywords, Map<String, Object> config) {
+    private ProjectFetchResult fetchPointsResult(List<String> keywords, Map<String, Object> config) {
         String url = resolveBaseUrl(config) + HOT_SEARCH_PATH;
         String userAgent = resolveUserAgent(config);
         if (!robotsTxtChecker.isAllowed(url, userAgent, resolveRespectRobots(config))) {
             log.warn("[微博热搜] robots.txt 禁止抓取, 跳过本次采集: url={}", url);
-            return List.of();
+            return new ProjectFetchResult(List.of(), 1, DEGRADED_REASON);
         }
 
         rateLimiter.acquire(getSourceName(), resolveRateLimit(config));
@@ -138,7 +156,7 @@ public class WeiboHotConnector implements DataSourceConnector {
             // 微博接口可能要求 Cookie/签名, 403 视为本次采集降级, 不触发采集器整体重试
             if (e.getStatusCode() == 403) {
                 log.warn("[微博热搜] 接口返回 403, 本次采集降级为空: {}", e.getMessage());
-                return List.of();
+                return new ProjectFetchResult(List.of(), 1, DEGRADED_REASON);
             }
             throw e;
         }
@@ -157,7 +175,7 @@ public class WeiboHotConnector implements DataSourceConnector {
             points.add(buildPoint(keyword, METRIC_MENTIONS, mentions, matched));
             points.add(buildPoint(keyword, METRIC_RANK, rank, matched));
         }
-        return points;
+        return new ProjectFetchResult(points, 0, null);
     }
 
     /**

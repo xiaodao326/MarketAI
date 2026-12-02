@@ -252,11 +252,14 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
             throw invalid(e.getMessage());
         } catch (IOException e) {
             throw invalid("文件读取失败");
+        } catch (RuntimeException e) {
+            // POI 对损坏/加密的工作簿会抛运行时异常, 统一按文件不合法处理
+            throw invalid("文件解析失败");
         }
     }
 
     /**
-     * 数值校验：可解析、绝对值 < 10^13，保留两位小数。
+     * 数值校验：可解析、四舍五入到两位小数后绝对值 < 10^13。
      */
     private static BigDecimal parseValue(String raw) {
         String text = trimToNull(raw);
@@ -264,11 +267,12 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
             return null;
         }
         try {
-            BigDecimal value = new BigDecimal(text);
+            // 先四舍五入再判界，避免 9999999999999.999 进位后写入 DECIMAL(15,2) 溢出
+            BigDecimal value = new BigDecimal(text).setScale(VALUE_SCALE, RoundingMode.HALF_UP);
             if (value.abs().compareTo(VALUE_ABS_LIMIT) >= 0) {
                 return null;
             }
-            return value.setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+            return value;
         } catch (NumberFormatException e) {
             return null;
         }

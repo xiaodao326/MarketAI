@@ -116,6 +116,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - `base_url` 配置统一是 origin（`scheme://host`）。HTTP 走 `ai/datasource/util/HttpUtils`（OkHttp，10s/15s 超时，网络/5xx/429 指数退避重试）；每个逻辑请求前经 `SourceRateLimiter` 按 config 的 `rate_limit_per_minute` 限流，并用 `RobotsTxtChecker` 检查 `respect_robots_txt`（默认 true）。微博/知乎 robots 禁止热榜路径时连接器返回空、健康检查为不健康，这是预期合规行为；不要为了让集成测试“变绿”而关闭它。
 - 自定义上传：`CustomFileParser` 策略（`CsvFileParser` / `ExcelFileParser` / `JsonFileParser`）解析 CSV/Excel/JSON，`CustomDataSourceServiceImpl` 校验列映射、数值与日期后，以 `source=custom_upload`、`metric_type=custom_metric` 批量 `insertIgnoreBatch`。依赖 Apache POI 5.2.5 与 opencsv 5.9；文件 ≤10MB、≤50,000 行；接口为 `/api/v2/datasources/custom/parse|upload`。
 - 真实网络集成测试位于 `src/test/java/com/marketai/backend/ai/datasource/integration/`，标注 `@Tag("integration")`，默认 `mvn test` 排除；手动运行 `cd backend && mvn test -Pintegration -Dtest='*IntegrationTest'`（会真实访问公网，robots/403/空数据都是可能结果）。
+- 已有数据库升级到 Phase 2.1 时必须手动执行 `db/migrations/2026-12-02-real-connectors.sql`（新增 `projects.competitor_apps`、修正 weibo `base_url`）；生产环境关闭了 `spring.sql.init`，脚本幂等可重复执行。
 
 ### 持久化约定与坑
 

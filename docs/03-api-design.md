@@ -95,6 +95,53 @@ KEYWORD_LIMIT(2003, "项目关键词总数不能超过20个"),
 | POST | `/{id}/keywords` | 是 | 追加关键词 |
 | DELETE | `/{id}/keywords/{keyword}` | 是 | 移除关键词 |
 
+#### 创建 / 更新项目
+
+`POST /api/v1/projects` 请求体：
+
+```json
+{
+  "name": "智能客服市场分析",
+  "description": "分析国内智能客服 SaaS 市场规模与机会",
+  "industry": "SaaS",
+  "targetMarket": "中国",
+  "keywords": ["智能客服", "AI客服"],
+  "competitors": ["Zendesk", "Intercom"],
+  "competitorApps": [
+    { "name": "微信", "appId": "414478124" },
+    { "name": "钉钉", "appId": "930531148" }
+  ]
+}
+```
+
+`PUT /api/v1/projects/{id}` 的字段与创建一致，均为可选；传入 `competitorApps` 时整体替换。`competitorApps` 最多 20 个，`appId` 必须是 6–12 位数字，`name` 非空且不超过 100 字符；按 `appId` 和 `name` 去重（保留第一个），因为 `name` 会作为 App Store 采集的 `keyword`。
+
+响应 `data` 为完整项目对象（与详情接口一致）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": 123,
+    "userId": 1,
+    "name": "智能客服市场分析",
+    "description": "分析国内智能客服 SaaS 市场规模与机会",
+    "industry": "SaaS",
+    "targetMarket": "中国",
+    "keywords": ["智能客服", "AI客服"],
+    "competitors": ["Zendesk", "Intercom"],
+    "competitorApps": [
+      { "name": "微信", "appId": "414478124" },
+      { "name": "钉钉", "appId": "930531148" }
+    ],
+    "status": 0,
+    "createdAt": "2026-12-02 10:00:00",
+    "updatedAt": "2026-12-02 10:00:00"
+  }
+}
+```
+
 ### 仪表盘 (`/api/v1/dashboard`)
 
 | 方法 | 路径 | 认证 | 说明 |
@@ -333,7 +380,8 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
 - 文件最大 **10MB**（multipart `max-file-size: 10MB`、`max-request-size: 12MB`）。超过限制的请求会在进入 Controller 前由 Spring multipart 拦截，当前由 `GlobalExceptionHandler` 兜底为 HTTP 200 + `code=500`；Service 内还有一次 10MB 校验，用于非标准 multipart 配置（绕过 Spring multipart 限制）的场景。若希望该场景也统一返回 `6003`，需要为 `MaxUploadSizeExceededException` 增加专门处理器（后续改进，当前未实现）。
 - 数据行最多 **50,000** 行（不含表头）。
 - 支持扩展名 `.csv`、`.xlsx`、`.xls`、`.json`；其他格式返回 `6003`。
-- `keyword` 非空且长度 1–100；`value` 必须可解析为 `BigDecimal`，绝对值 < `10^13`，保留两位小数；`date` 支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm:ss`。
+- `keyword` 非空且长度 1–100；`value` 必须可解析为 `BigDecimal`，四舍五入到两位小数后绝对值 < `10^13`；`date` 支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm:ss`。
+- 去重由 `uk_trend_data` 完成，其中 `keyword` 只取前 **50** 个字符（`keyword(50)`）。超过 50 字符且前缀相同的关键词会被当作重复行由 `INSERT IGNORE` 跳过；需要区分时请把差异放在前 50 字符内。
 - 解析在内存中完成，不额外写入临时文件（Spring multipart 自身可能使用临时文件）；不执行公式或宏。
 
 解析预览：
@@ -414,7 +462,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
   "type": "sync_progress",
   "sourceCode": "weibo",
   "projectId": 123,
-  "keyword": "AI客服",
+  "keyword": null,
   "processed": 3,
   "total": 12,
   "status": "running",
@@ -422,6 +470,10 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
   "timestamp": "2026-12-01T10:00:00"
 }
 ```
+
+- `processed` / `total` 的单位是**项目**，不是关键词；采集器按项目调用连接器。
+- `keyword` 始终为 `null`（连接器在内部匹配项目关键词，不再逐关键词上报）。
+- 源级聚合事件（`sync_started` / `sync_completed` / `sync_failed`）广播给所有已认证连接，`projectId` 为 `null`，`message` 只包含通用计数；项目级进度事件只推送给项目所有者，`projectId` 为具体项目。
 
 事件类型：`sync_started` / `sync_progress` / `sync_completed` / `sync_failed`。受浏览器 WebSocket API 限制，token 通过查询串传递，可能进入访问日志。
 

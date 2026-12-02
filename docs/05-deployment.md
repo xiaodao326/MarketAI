@@ -155,6 +155,26 @@ docker compose -f docker/docker-compose.yml up -d --build
 
 兼容性说明：`config` / `custom_config` 中的旧明文值无需迁移，解密逻辑会原样返回不带 `enc:v1:` 前缀的值；只有通过管理接口新写入的敏感字段才会加密。
 
+### 从 Phase 2 升级到 Phase 2.1（真实连接器 / 自定义上传）
+
+`2026-12-02-real-connectors.sql` 为 `projects` 增加 `competitor_apps`（竞品 app 映射），并把 `weibo` 的 `config.base_url` 从旧的 GitHub 快照地址修正为 `https://weibo.com`。生产环境同样关闭了 `spring.sql.init`（`application-prod.yml` 中 `mode: never`），**必须在启动新版后端前手动执行迁移**：
+
+```bash
+# 1. 备份数据库（强烈建议）
+docker exec marketai-mysql mysqldump -u root -p marketai > backup_before_phase2_1.sql
+
+# 2. 手动执行增量迁移（脚本幂等，可重复执行）
+docker exec -i marketai-mysql mysql -u root -p marketai \
+  < backend/src/main/resources/db/migrations/2026-12-02-real-connectors.sql
+
+# 3. 再启动新版后端
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+- 未执行迁移时，项目的创建/更新/查询会因缺少 `projects.competitor_apps` 列报 `Unknown column 'competitor_apps'`。
+- `base_url` 仅在仍等于旧种子值时更新，不会覆盖管理员自定义的 origin。
+- 已经执行过 2026-12-01 迁移的库仍需执行本脚本；重复执行安全。
+
 ### 常规升级
 
 ```bash

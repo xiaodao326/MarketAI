@@ -1,6 +1,5 @@
 package com.marketai.backend.ai.datasource.util;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.dto.SentimentResult;
 import com.marketai.backend.ai.llm.LLMFactory;
 import com.marketai.backend.ai.llm.PromptTemplate;
@@ -39,12 +38,9 @@ public class SentimentAnalyzer {
     private static final String SYSTEM_PROMPT = "你是市场研究助手，只返回合法 JSON，不要输出任何解释。";
 
     private final LLMFactory llmFactory;
-    /** chatStructured 内部负责解析 JSON；保留注入以便后续扩展非结构化解析 */
-    private final ObjectMapper objectMapper;
 
-    public SentimentAnalyzer(LLMFactory llmFactory, ObjectMapper objectMapper) {
+    public SentimentAnalyzer(LLMFactory llmFactory) {
         this.llmFactory = llmFactory;
-        this.objectMapper = objectMapper;
     }
 
     /**

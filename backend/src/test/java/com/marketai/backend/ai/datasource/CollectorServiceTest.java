@@ -1,5 +1,6 @@
 package com.marketai.backend.ai.datasource;
 
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
@@ -100,13 +101,13 @@ class CollectorServiceTest {
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("AI客服"), point("价格监控")));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服"), point("价格监控")));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
         // 项目级连接器每个项目只调用一次，不再按关键词逐个调用
-        verify(connector, times(1)).fetchForProject(eq(project), any(LocalDate.class),
+        verify(connector, times(1)).fetchForProjectResult(eq(project), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
         verify(connector, never()).fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap());
         verify(collectorQueue, times(2)).enqueue(any(TrendDataPoint.class));
@@ -139,8 +140,8 @@ class CollectorServiceTest {
         when(managementService.resolve(CODE, 1L))
                 .thenReturn(Optional.of(resolved(connector, true, config)));
         TrendDataPoint point = point("AI客服");
-        when(connector.fetchForProject(eq(project), any(LocalDate.class), any(LocalDate.class), eq(config)))
-                .thenReturn(List.of(point));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), eq(config)))
+                .thenReturn(result(point));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
@@ -164,7 +165,7 @@ class CollectorServiceTest {
 
         service.collectSourceForAllProjects(CODE, "manual");
 
-        verify(connector, never()).fetchForProject(any(Project.class), any(LocalDate.class),
+        verify(connector, never()).fetchForProjectResult(any(Project.class), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
         verify(syncLogger).finish(ctx, 0, "success", null);
     }
@@ -181,8 +182,8 @@ class CollectorServiceTest {
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
         when(managementService.resolve(CODE, 2L))
                 .thenReturn(Optional.of(resolved(connector, false, Map.of())));
-        when(connector.fetchForProject(eq(enabled), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("AI客服")));
+        when(connector.fetchForProjectResult(eq(enabled), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
@@ -194,7 +195,7 @@ class CollectorServiceTest {
                 .findFirst()
                 .orElseThrow();
         assertThat(started.getTotal()).isEqualTo(1);
-        verify(connector, never()).fetchForProject(eq(disabled), any(LocalDate.class),
+        verify(connector, never()).fetchForProjectResult(eq(disabled), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
     }
 
@@ -210,21 +211,22 @@ class CollectorServiceTest {
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
         when(managementService.resolve(CODE, 2L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(eq(failing), any(LocalDate.class), any(LocalDate.class), anyMap()))
+        when(connector.fetchForProjectResult(eq(failing), any(LocalDate.class), any(LocalDate.class), anyMap()))
                 .thenThrow(new RuntimeException("接口超时"));
-        when(connector.fetchForProject(eq(healthy), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("价格监控")));
+        when(connector.fetchForProjectResult(eq(healthy), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("价格监控")));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
         // 失败项目重试 3 次，成功项目只调用 1 次
-        verify(connector, times(3)).fetchForProject(eq(failing), any(LocalDate.class),
+        verify(connector, times(3)).fetchForProjectResult(eq(failing), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
-        verify(connector, times(1)).fetchForProject(eq(healthy), any(LocalDate.class),
+        verify(connector, times(1)).fetchForProjectResult(eq(healthy), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
         verify(syncLogger).finish(eq(ctx), eq(1), eq("partial"), contains("项目 100"));
-        verify(healthChecker).recordSuccess(1L);
-        verify(healthChecker, never()).recordFailure(anyLong());
+        // partial 不重置健康计数
+        verify(healthChecker).recordFailure(1L);
+        verify(healthChecker, never()).recordSuccess(anyLong());
     }
 
     @Test
@@ -234,13 +236,13 @@ class CollectorServiceTest {
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(any(Project.class), any(LocalDate.class),
+        when(connector.fetchForProjectResult(any(Project.class), any(LocalDate.class),
                 any(LocalDate.class), anyMap()))
                 .thenThrow(new RuntimeException("数据源不可用"));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
-        verify(connector, times(3)).fetchForProject(any(Project.class), any(LocalDate.class),
+        verify(connector, times(3)).fetchForProjectResult(any(Project.class), any(LocalDate.class),
                 any(LocalDate.class), anyMap());
         verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("项目 100"));
         verify(healthChecker).recordFailure(1L);
@@ -282,8 +284,8 @@ class CollectorServiceTest {
         stubCommon(project);
         when(managementService.resolve(CODE, 7L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("AI客服")));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
 
         service.collectSourceForAllProjects(CODE, "manual");
 
@@ -306,7 +308,7 @@ class CollectorServiceTest {
         when(managementService.resolve(CODE, 7L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
         // 异常文本刻意嵌入关键词与项目ID, 聚合广播不得原样带出
-        when(connector.fetchForProject(any(Project.class), any(LocalDate.class),
+        when(connector.fetchForProjectResult(any(Project.class), any(LocalDate.class),
                 any(LocalDate.class), anyMap()))
                 .thenThrow(new RuntimeException("接口超时: keyword=AI客服, projectId=100"));
 
@@ -332,8 +334,8 @@ class CollectorServiceTest {
         when(projectMapper.selectById(100L)).thenReturn(project);
         when(managementService.resolve(CODE, 7L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("AI客服")));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
 
         service.collectFromSource(CODE, 100L, "manual");
 
@@ -352,7 +354,7 @@ class CollectorServiceTest {
         when(projectMapper.selectById(100L)).thenReturn(project);
         when(managementService.resolve(CODE, 7L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(any(Project.class), any(LocalDate.class),
+        when(connector.fetchForProjectResult(any(Project.class), any(LocalDate.class),
                 any(LocalDate.class), anyMap()))
                 .thenThrow(new RuntimeException("数据源不可用"));
 
@@ -369,8 +371,8 @@ class CollectorServiceTest {
         stubCommon(project);
         when(managementService.resolve(CODE, 1L))
                 .thenReturn(Optional.of(resolved(connector, true, Map.of())));
-        when(connector.fetchForProject(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
-                .thenReturn(List.of(point("AI客服")));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
         // 第一次 start 抛异常，第二次恢复正常
         when(syncLogger.start(any(), any(), any()))
                 .thenThrow(new RuntimeException("数据库不可用"))
@@ -390,6 +392,98 @@ class CollectorServiceTest {
 
         verify(collectorQueue).enqueue(any(TrendDataPoint.class));
         verify(syncLogger).finish(ctx, 1, "success", null);
+    }
+
+    @Test
+    void shouldMarkPartialAndRecordFailureWhenSomeUnitsDegraded() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project degraded = project(100L, 1L, "AI客服");
+        Project healthy = project(200L, 2L, "价格监控");
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.of(connector));
+        when(projectMapper.selectList(any())).thenReturn(List.of(degraded, healthy));
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(managementService.resolve(CODE, 2L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetchForProjectResult(eq(degraded), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(new ProjectFetchResult(List.of(point("AI客服")), 1, "robots/403"));
+        when(connector.fetchForProjectResult(eq(healthy), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("价格监控")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 降级结果不重试，只调用一次
+        verify(connector, times(1)).fetchForProjectResult(eq(degraded), any(LocalDate.class),
+                any(LocalDate.class), anyMap());
+        verify(syncLogger).finish(eq(ctx), eq(2), eq("partial"), contains("robots/403"));
+        // partial 不能当作健康成功
+        verify(healthChecker).recordFailure(1L);
+        verify(healthChecker, never()).recordSuccess(anyLong());
+    }
+
+    @Test
+    void shouldMarkFailedWhenAllUnitsDegradedWithoutPoints() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetchForProjectResult(any(Project.class), any(LocalDate.class),
+                any(LocalDate.class), anyMap()))
+                .thenReturn(new ProjectFetchResult(List.of(), 1, "robots/403"));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("robots/403"));
+        verify(healthChecker).recordFailure(1L);
+        verify(healthChecker, never()).recordSuccess(anyLong());
+    }
+
+    @Test
+    void shouldCountResolveFailureInTotalAndMarkFailed() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenThrow(new RuntimeException("配置解密失败"));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 解析失败的项目计入 total 与失败数，而不是被静默跳过
+        ArgumentCaptor<SyncProgressMessage> captor = ArgumentCaptor.forClass(SyncProgressMessage.class);
+        verify(progressHandler, times(2)).broadcast(captor.capture());
+        SyncProgressMessage started = captor.getAllValues().stream()
+                .filter(message -> "sync_started".equals(message.getType()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(started.getTotal()).isEqualTo(1);
+        verify(connector, never()).fetchForProjectResult(any(Project.class), any(LocalDate.class),
+                any(LocalDate.class), anyMap());
+        verify(syncLogger).finish(eq(ctx), eq(0), eq("failed"), contains("配置解析失败"));
+        verify(healthChecker).recordFailure(1L);
+    }
+
+    @Test
+    void shouldTreatEmptyResultWithoutDegradationAsSuccess() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = project(100L, 1L, "AI客服");
+        stubCommon(project);
+        when(managementService.resolve(CODE, 1L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetchForProjectResult(any(Project.class), any(LocalDate.class),
+                any(LocalDate.class), anyMap()))
+                .thenReturn(new ProjectFetchResult(List.of(), 0, null));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 合法的无数据结果（如自定义上传源）仍然是 success
+        verify(syncLogger).finish(ctx, 0, "success", null);
+        verify(healthChecker).recordSuccess(1L);
+    }
+
+    private ProjectFetchResult result(TrendDataPoint... points) {
+        return new ProjectFetchResult(List.of(points), 0, null);
     }
 
     private Project project(Long id, Long userId, String... keywords) {

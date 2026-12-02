@@ -31,6 +31,8 @@ public class HttpUtils {
 
     private static final int MAX_ATTEMPTS = 3;
     private static final long RETRY_BASE_DELAY_MS = 1000L;
+    /** Retry-After 最长等待时间，避免恶意/异常响应导致线程长时间挂起 */
+    private static final long MAX_RETRY_AFTER_MS = 60_000L;
 
     private final OkHttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -123,7 +125,7 @@ public class HttpUtils {
             try {
                 long seconds = Long.parseLong(value.trim());
                 if (seconds >= 0) {
-                    return TimeUnit.SECONDS.toMillis(seconds);
+                    return Math.min(TimeUnit.SECONDS.toMillis(seconds), MAX_RETRY_AFTER_MS);
                 }
             } catch (NumberFormatException ignored) {
                 // HTTP-date 格式不支持，回退到指数退避

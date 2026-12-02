@@ -2,6 +2,7 @@ package com.marketai.backend.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.custom.CsvFileParser;
+import com.marketai.backend.ai.datasource.custom.ExcelFileParser;
 import com.marketai.backend.ai.datasource.custom.JsonFileParser;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.entity.DataSourceInfo;
@@ -69,7 +70,7 @@ class CustomDataSourceServiceImplTest {
                 dataSourceMapper,
                 trendDataMapper,
                 objectMapper,
-                List.of(new CsvFileParser(), new JsonFileParser()));
+                List.of(new CsvFileParser(), new ExcelFileParser(), new JsonFileParser()));
     }
 
     @Test
@@ -153,6 +154,35 @@ class CustomDataSourceServiceImplTest {
         assertThat(result.getImportedRows()).isEqualTo(1);
         assertThat(result.getSkippedRows()).isEqualTo(1);
         assertThat(result.getInvalidRows()).isZero();
+    }
+
+    @Test
+    @DisplayName("四舍五入后达到 10^13 的 value 视为非法")
+    void shouldRejectValueThatRoundsToLimit() throws Exception {
+        stubProjectAndSource();
+
+        String csv = "keyword,value,date\nAI客服,9999999999999.999,2026-12-01\n";
+
+        CustomUploadResultVO result = service.upload(
+                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+
+        assertThat(result.getTotalRows()).isEqualTo(1);
+        assertThat(result.getImportedRows()).isZero();
+        assertThat(result.getInvalidRows()).isEqualTo(1);
+        verify(trendDataMapper, never()).insertIgnoreBatch(anyList());
+    }
+
+    @Test
+    @DisplayName("损坏的 Excel 文件映射为 6003")
+    void shouldMapCorruptExcelTo6003() {
+        MultipartFile file = new MockMultipartFile(
+                "file", "bad.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "not-an-excel".getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> service.parse(file))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code")
+                .isEqualTo(6003);
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.marketai.backend.ai.datasource.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
 import com.marketai.backend.ai.datasource.util.HttpUtils;
@@ -185,6 +186,34 @@ class ZhihuTrendConnectorTest {
             List<TrendDataPoint> points = connector.fetch("AI", TODAY, TODAY, Map.of());
             assertThat(points).isEmpty();
         }).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("项目级 robots 禁止时返回降级结果，供采集器记为非 success")
+    void shouldReturnDegradedResultWhenRobotsDisallowedForProject() {
+        when(robotsTxtChecker.isAllowed(anyString(), anyString(), anyBoolean())).thenReturn(false);
+        Project project = Project.builder().keywords(List.of("AI")).build();
+
+        ProjectFetchResult result = connector.fetchForProjectResult(project, TODAY, TODAY, Map.of());
+
+        assertThat(result.getPoints()).isEmpty();
+        assertThat(result.getDegradedUnits()).isEqualTo(1);
+        assertThat(result.getDegradedReason()).isEqualTo("robots/403");
+        verifyNoInteractions(httpUtils);
+    }
+
+    @Test
+    @DisplayName("项目级接口 403 时返回降级结果而不是成功空列表")
+    void shouldReturnDegradedResultOn403ForProject() {
+        when(httpUtils.getJson(eq(HOT_LIST_URL), anyMap()))
+                .thenThrow(new DataSourceHttpException(403, "HTTP 403: " + HOT_LIST_URL));
+        Project project = Project.builder().keywords(List.of("AI")).build();
+
+        ProjectFetchResult result = connector.fetchForProjectResult(project, TODAY, TODAY, Map.of());
+
+        assertThat(result.getPoints()).isEmpty();
+        assertThat(result.getDegradedUnits()).isEqualTo(1);
+        assertThat(result.getDegradedReason()).isEqualTo("robots/403");
     }
 
     @Test

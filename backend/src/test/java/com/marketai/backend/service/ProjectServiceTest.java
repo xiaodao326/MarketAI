@@ -346,6 +346,25 @@ class ProjectServiceTest {
         }
 
         @Test
+        @DisplayName("按 name 去重 — 同名 app 会冲突，保留第一个")
+        void shouldDeduplicateByName() {
+            when(projectMapper.insert(any(Project.class))).thenReturn(1);
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("同名竞品");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            req.setCompetitorApps(List.of(
+                    new CompetitorApp("微信", "414478124"),
+                    new CompetitorApp("微信", "930531148")
+            ));
+
+            ProjectVO vo = projectService.create(USER_ID, req);
+            assertThat(vo.getCompetitorApps())
+                    .containsExactly(new CompetitorApp("微信", "414478124"));
+        }
+
+        @Test
         @DisplayName("非法 appId — 抛出 PARAM_ERROR(400)")
         void shouldRejectInvalidAppId() {
             CreateProjectRequest nonNumeric = new CreateProjectRequest();

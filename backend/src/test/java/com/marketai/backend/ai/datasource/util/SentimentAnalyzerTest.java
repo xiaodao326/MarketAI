@@ -1,6 +1,5 @@
 package com.marketai.backend.ai.datasource.util;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.dto.SentimentResult;
 import com.marketai.backend.ai.llm.LLMFactory;
 import com.marketai.backend.ai.llm.LLMProvider;
@@ -39,7 +38,7 @@ class SentimentAnalyzerTest {
 
     @BeforeEach
     void setUp() {
-        analyzer = new SentimentAnalyzer(llmFactory, new ObjectMapper());
+        analyzer = new SentimentAnalyzer(llmFactory);
     }
 
     // ── 正常路径 ──────────────────────────────────────────────
