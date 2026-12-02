@@ -6,6 +6,7 @@ import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.dto.project.AddKeywordsRequest;
 import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
+import com.marketai.backend.entity.CompetitorApp;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.service.impl.ProjectServiceImpl;
@@ -248,6 +249,149 @@ class ProjectServiceTest {
                     .isInstanceOf(BusinessException.class)
                     .extracting("code")
                     .isEqualTo(2002);
+        }
+    }
+
+    @Nested
+    @DisplayName("竞品 App 映射")
+    class CompetitorApps {
+
+        @Test
+        @DisplayName("创建项目 — 保存并返回 competitorApps")
+        void shouldCreateWithCompetitorApps() {
+            when(projectMapper.insert(any(Project.class))).thenReturn(1);
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("竞品分析");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            req.setCompetitorApps(List.of(
+                    new CompetitorApp("微信", "414478124"),
+                    new CompetitorApp("钉钉", "930531148")
+            ));
+
+            ProjectVO vo = projectService.create(USER_ID, req);
+
+            assertThat(vo.getCompetitorApps()).containsExactly(
+                    new CompetitorApp("微信", "414478124"),
+                    new CompetitorApp("钉钉", "930531148")
+            );
+
+            ArgumentCaptor<Project> captor = ArgumentCaptor.forClass(Project.class);
+            verify(projectMapper).insert(captor.capture());
+            assertThat(captor.getValue().getCompetitorApps()).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("查询项目详情 — 返回 competitorApps")
+        void shouldReturnCompetitorAppsInDetail() {
+            Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
+            project.setCompetitorApps(List.of(new CompetitorApp("微信", "414478124")));
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+
+            ProjectVO vo = projectService.getDetail(USER_ID, PROJECT_ID);
+            assertThat(vo.getCompetitorApps())
+                    .containsExactly(new CompetitorApp("微信", "414478124"));
+        }
+
+        @Test
+        @DisplayName("更新项目 — 只修改 competitorApps")
+        void shouldUpdateOnlyCompetitorApps() {
+            Project project = buildProject(PROJECT_ID, USER_ID, "原名称", 1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+
+            UpdateProjectRequest req = new UpdateProjectRequest();
+            req.setCompetitorApps(List.of(new CompetitorApp("小红书", "741292507")));
+
+            ProjectVO vo = projectService.update(USER_ID, PROJECT_ID, req);
+
+            assertThat(vo.getCompetitorApps())
+                    .containsExactly(new CompetitorApp("小红书", "741292507"));
+            assertThat(vo.getName()).isEqualTo("原名称");
+        }
+
+        @Test
+        @DisplayName("空列表 — 合法")
+        void shouldAcceptEmptyList() {
+            when(projectMapper.insert(any(Project.class))).thenReturn(1);
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("空竞品");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            req.setCompetitorApps(List.of());
+
+            ProjectVO vo = projectService.create(USER_ID, req);
+            assertThat(vo.getCompetitorApps()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("按 appId 去重 — 保留第一个")
+        void shouldDeduplicateByAppId() {
+            when(projectMapper.insert(any(Project.class))).thenReturn(1);
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("重复竞品");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            req.setCompetitorApps(List.of(
+                    new CompetitorApp("微信", "414478124"),
+                    new CompetitorApp("微信重复", "414478124")
+            ));
+
+            ProjectVO vo = projectService.create(USER_ID, req);
+            assertThat(vo.getCompetitorApps())
+                    .containsExactly(new CompetitorApp("微信", "414478124"));
+        }
+
+        @Test
+        @DisplayName("非法 appId — 抛出 PARAM_ERROR(400)")
+        void shouldRejectInvalidAppId() {
+            CreateProjectRequest nonNumeric = new CreateProjectRequest();
+            nonNumeric.setName("非法竞品");
+            nonNumeric.setIndustry("企业服务");
+            nonNumeric.setTargetMarket("中国");
+            nonNumeric.setCompetitorApps(List.of(new CompetitorApp("微信", "abc123")));
+
+            assertThatThrownBy(() -> projectService.create(USER_ID, nonNumeric))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(400);
+
+            CreateProjectRequest tooLong = new CreateProjectRequest();
+            tooLong.setName("非法竞品");
+            tooLong.setIndustry("企业服务");
+            tooLong.setTargetMarket("中国");
+            tooLong.setCompetitorApps(List.of(new CompetitorApp("微信", "1234567890123")));
+
+            assertThatThrownBy(() -> projectService.create(USER_ID, tooLong))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(400);
+
+            verify(projectMapper, never()).insert(any(Project.class));
+        }
+
+        @Test
+        @DisplayName("超过 20 个竞品 — 抛出 PARAM_ERROR(400)")
+        void shouldRejectMoreThanTwenty() {
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("超量竞品");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            List<CompetitorApp> apps = new ArrayList<>();
+            for (int i = 0; i < 21; i++) {
+                apps.add(new CompetitorApp("竞品" + i, "100000" + i));
+            }
+            req.setCompetitorApps(apps);
+
+            assertThatThrownBy(() -> projectService.create(USER_ID, req))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(400);
+
+            verify(projectMapper, never()).insert(any(Project.class));
         }
     }
 

@@ -1,5 +1,6 @@
 package com.marketai.backend.vo.project;
 
+import com.marketai.backend.entity.CompetitorApp;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -22,6 +23,7 @@ public class ProjectVO {
     private String targetMarket;
     private List<String> keywords;
     private List<String> competitors;
+    private List<CompetitorApp> competitorApps;
     private Integer status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

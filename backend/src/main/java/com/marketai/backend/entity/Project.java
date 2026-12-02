@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.marketai.backend.handler.JsonCompetitorAppsTypeHandler;
 import com.marketai.backend.handler.JsonListTypeHandler;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -39,6 +40,10 @@ public class Project {
 
     @TableField(typeHandler = JsonListTypeHandler.class)
     private List<String> competitors;
+
+    /** 竞品 app 映射: [{"name":"微信","appId":"414478124"}] */
+    @TableField(typeHandler = JsonCompetitorAppsTypeHandler.class)
+    private List<CompetitorApp> competitorApps;
 
     /** 项目状态: 0=草稿, 1=活跃, 2=归档 */
     private Integer status;

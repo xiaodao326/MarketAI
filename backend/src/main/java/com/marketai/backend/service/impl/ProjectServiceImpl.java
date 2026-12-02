@@ -8,6 +8,7 @@ import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.dto.project.AddKeywordsRequest;
 import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
+import com.marketai.backend.entity.CompetitorApp;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.service.ProjectService;
@@ -15,13 +16,22 @@ import com.marketai.backend.vo.project.ProjectVO;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> implements ProjectService {
 
     /** 项目关键词上限 */
     private static final int MAX_KEYWORDS = 20;
+
+    /** 项目竞品 app 上限 */
+    private static final int MAX_COMPETITOR_APPS = 20;
+
+    /** App Store appId: 6-12 位数字 */
+    private static final Pattern APP_ID_PATTERN = Pattern.compile("\\d{6,12}");
 
     @Override
     public ProjectVO create(Long userId, CreateProjectRequest request) {
@@ -33,6 +43,7 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
                 .targetMarket(request.getTargetMarket())
                 .keywords(request.getKeywords() != null ? request.getKeywords() : List.of())
                 .competitors(request.getCompetitors() != null ? request.getCompetitors() : List.of())
+                .competitorApps(validateCompetitorApps(request.getCompetitorApps()))
                 .status(0) // 默认草稿
                 .build();
         save(project);
@@ -74,6 +85,9 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         if (request.getTargetMarket() != null) project.setTargetMarket(request.getTargetMarket());
         if (request.getKeywords() != null) project.setKeywords(request.getKeywords());
         if (request.getCompetitors() != null) project.setCompetitors(request.getCompetitors());
+        if (request.getCompetitorApps() != null) {
+            project.setCompetitorApps(validateCompetitorApps(request.getCompetitorApps()));
+        }
 
         updateById(project);
         return toVO(getById(projectId));
@@ -127,6 +141,42 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         return project;
     }
 
+    /**
+     * 校验并规范化竞品 app 映射: null 视为空; 最多 20 个; name 非空且不超过 100 字符;
+     * appId 必须为 6-12 位数字; 按 appId 去重并保留第一个。
+     */
+    private List<CompetitorApp> validateCompetitorApps(List<CompetitorApp> apps) {
+        if (apps == null || apps.isEmpty()) {
+            return new ArrayList<>();
+        }
+        if (apps.size() > MAX_COMPETITOR_APPS) {
+            throw invalidCompetitorApps();
+        }
+        List<CompetitorApp> result = new ArrayList<>();
+        Set<String> seenAppIds = new HashSet<>();
+        for (CompetitorApp app : apps) {
+            if (app == null) {
+                throw invalidCompetitorApps();
+            }
+            String name = app.getName();
+            String appId = app.getAppId();
+            if (name == null || name.isBlank() || name.length() > 100) {
+                throw invalidCompetitorApps();
+            }
+            if (appId == null || !APP_ID_PATTERN.matcher(appId).matches()) {
+                throw invalidCompetitorApps();
+            }
+            if (seenAppIds.add(appId)) {
+                result.add(app);
+            }
+        }
+        return result;
+    }
+
+    private BusinessException invalidCompetitorApps() {
+        return new BusinessException(ResultCode.PARAM_ERROR.getCode(), "竞品 app 配置不合法");
+    }
+
     private ProjectVO toVO(Project project) {
         return ProjectVO.builder()
                 .id(project.getId())
@@ -137,6 +187,7 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
                 .targetMarket(project.getTargetMarket())
                 .keywords(project.getKeywords())
                 .competitors(project.getCompetitors())
+                .competitorApps(project.getCompetitorApps())
                 .status(project.getStatus())
                 .createdAt(project.getCreatedAt())
                 .updatedAt(project.getUpdatedAt())

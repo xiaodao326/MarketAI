@@ -1,5 +1,6 @@
 package com.marketai.backend.dto.project;
 
+import com.marketai.backend.entity.CompetitorApp;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -29,4 +30,9 @@ public class UpdateProjectRequest {
 
     @Schema(description = "竞品名单")
     private List<String> competitors;
+
+    @Size(max = 20, message = "竞品 app 最多20个")
+    @Schema(description = "竞品 app 映射, appId 只允许 6-12 位数字",
+            example = "[{\"name\":\"微信\",\"appId\":\"414478124\"}]")
+    private List<CompetitorApp> competitorApps;
 }
