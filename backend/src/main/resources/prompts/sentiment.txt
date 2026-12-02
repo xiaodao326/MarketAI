@@ -1,0 +1,5 @@
+你是市场研究助手。请对以下 App Store 评论做整体情感分析。
+评论：
+{{reviews}}
+
+只返回 JSON：{"score": 0.0-1.0, "label": "positive|neutral|negative", "reason": "..."}
