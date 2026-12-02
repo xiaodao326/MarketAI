@@ -2,25 +2,155 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-项目名称: MarketAI
-产品定位: AI 驱动的市场需求分析平台,面向创业者和企业产品/市场团队
-技术栈:
-- 前端: Vue 3 (Composition API) + TypeScript + Tailwind CSS + Pinia + Vue Router
-- 后端: Spring Boot 3.x + Java 17 + MyBatis-Plus + Spring Security
-- 数据库: MySQL 8.0 (业务数据) + Redis 7 (缓存/会话/任务队列)
-- AI: DeepSeek API (默认) / 通义千问 / 智谱 GLM 可切换
-- 部署: Docker + Docker Compose
-  代码规范:
-- 前端: ESLint + Prettier, 组件使用 PascalCase, 文件用 kebab-case
-- 后端: 阿里巴巴 Java 开发规范, 包名小写, 类名 PascalCase
-- API: RESTful, 路径 /api/v1/*, 统一响应格式 {code, message, data}
-- 注释: 关键业务逻辑必须有中文注释说明 "为什么"
+## 项目概览
+
+MarketAI 是 AI 驱动的市场需求分析平台（LLM 生成市场洞察、用户画像、竞品分析）。仓库是前后端分离的 monorepo：
+
+- `frontend/` — Vue 3 + TypeScript + Vite 5 + Tailwind 3 + Pinia；Element Plus 按需自动引入
+- `backend/` — Spring Boot 3.2.3 + Java 21 + MyBatis-Plus 3.5.5 + Spring Security (JWT)
+- `docker/` — 本地基础设施与生产编排
+- `docs/` — 架构 / 数据库 / API / Prompt / 部署 / 排障文档（部分内容已过时，见文末）
+
+**当前代码全部是 Phase 1（`/api/v1`）实现。** 旧版 CLAUDE.md 提到的 Phase 2 依赖（POI、iText、XSLF、XXL-JOB、WebSocket、Jsoup、@vueuse/core、vue-draggable-plus、tiptap、html2canvas、jspdf）**尚未加入** `pom.xml` / `package.json`，不要假设它们可用。
+
+## 常用命令
+
+### 本地基础设施
+
+```bash
+cp docker/.env.example docker/.env                      # 至少填写 DEEPSEEK_API_KEY
+docker compose -f docker/docker-compose.dev.yml up -d   # MySQL 3306 + Redis 6379
+```
+
+### 后端
+
+```bash
+cd backend
+mvn spring-boot:run                                       # 8080，Swagger: /swagger-ui.html
+mvn test                                                  # 全部单元测试
+mvn test -Dtest=ProjectServiceTest                        # 单个测试类
+mvn test -Dtest=ProjectServiceTest#shouldCreateProject    # 单个测试方法
+mvn package                                               # 打包（会跑测试）
+mvn verify                                                # README 约定的提交前检查
+```
+
+项目没有 Maven Wrapper，使用系统 `mvn`（3.9+）。
+
+### 前端
+
+```bash
+cd frontend
+npm install
+npm run dev        # 5173，/api 代理到 localhost:8080
+npm run lint       # eslint --fix（会直接修改文件）
+npm run format     # prettier
+npm run build      # vue-tsc 类型检查 + vite build；类型错误会阻断构建
+```
+
+前端没有测试脚本或测试框架。
+
+### 生产部署
+
+```bash
+docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / MySQL 宿主 13306
+```
+
+## 后端架构（`backend/src/main/java/com/marketai/backend`）
+
+分层：`controller` → `service`(+`impl`) → `mapper`(MyBatis-Plus)；`entity` 是数据库映射，`dto` 是请求体，`vo` 是响应体。AI 相关逻辑集中在 `ai/`（`llm`、`insight`、`persona`、`competitor`、`datasource`）。
+
+### 统一响应与错误码
+
+- 所有接口返回 `Result<T>`：成功时 **`code=0`**（不是 200），另有 `message`、`data`。
+- 业务异常由 `GlobalExceptionHandler` 转成 HTTP 200 + 非 0 `code`；只有 Spring Security 的未认证/无权限会走真正的 HTTP 401/403。
+- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品；通用码 400/401/403/404/429/500。
+- 新增业务错误应加到 `ResultCode`，通过 `BusinessException` 抛出，不要在 Controller 里手拼错误响应。
+
+### 认证
+
+- `JwtAuthenticationFilter`：校验 `Authorization: Bearer <token>`，签名通过后还要与 Redis `token:{userId}` 中的 token 比对（支持主动失效），再从 DB 加载 `User` 作为 Principal。
+- Controller 用 `@AuthenticationPrincipal User user` 取当前用户；需要鉴权的方法自行校验登录态和项目 `userId` 归属。
+- 放行路径见 `SecurityConfig`：`/api/v1/auth/register|login`、Swagger、`/actuator/**`。
+- `/api/v1/llm/**` 中的写操作额外校验 `marketai.admin.emails` 管理员邮箱。
+
+### LLM 调用层（`ai/llm`）
+
+- `LLMProvider` 是统一策略接口（`chat` / `chatStructured` / `healthCheck`）；`DeepSeekProvider`、`QwenProvider`、`GLMProvider` 是 `@Component` 实现。
+- `LLMFactory` 自动收集所有 Provider（以 `getName()` 为 key），按 `marketai.ai.provider` 选择，并支持 `POST /api/v1/llm/switch` 运行时切换。**新增模型只需新增一个实现类，不需要改 Factory。**
+- Prompt 是独立资源：`src/main/resources/prompts/*.txt`，用 `PromptTemplate.load(name).render(Map)` 填充 `{{variable}}`。Prompt 变更属于产品资产，改这些文件而不是硬编码到 Service。
+- Provider 通过 OkHttp 调用 HTTP API，`429`/`402` 分别映射为 `TooManyRequestsException`/`InsufficientBalanceException`；网络错误按指数退避重试。
+- 分析器（`InsightAnalyzer`、`PersonaGenerator`、`CompetitorAnalyzer`）负责：拼 Prompt、开启 JSON Mode、解析并校验结构化结果、失败重试。
+- `RateLimiter`（Redis + Lua，按用户每分钟 10 次）和 `TokenUsageTracker` 目前只在 `/api/v1/llm/chat`、`/usage` 中接入。
+
+### 异步任务模式（三个 AI 功能共用的核心模式）
+
+洞察、画像、竞品都采用同一套「Redis 队列 + 定时消费者 + DB 任务状态」：
+
+1. `POST` 创建 `analysis_tasks` 行（`status=pending`），校验项目归属和每用户最多 3 个活跃任务，然后把 `taskId` 推入 Redis List（`queue:insight_tasks` / `queue:persona_tasks` / `queue:competitor_tasks`）。
+2. 每类任务各有一个 `*TaskConsumer`，`@Scheduled(fixedDelay = 5_000)` 每次最多弹出 3 个任务，用**虚拟线程**并行执行对应 `service.processTask(taskId)`。
+3. `processTask` 从 DB 重新加载任务（队列只存 ID，避免脏数据），置 `running` 并推进 `progress`，写报告/画像/竞品结果表，最后置 `completed` + `resultId`；异常则置 `failed` + `errorMessage`。
+4. 前端 `GET .../tasks/{taskId}` 轮询，完成后用 `resultId` 拉取完整结果。
+
+新增同类异步功能时沿用这套结构，不要引入新的任务框架。
+
+### 数据采集与仪表盘
+
+- `DataSourceConnector` 是数据源接口：`BaiduIndexConnector` 目前是**哈希种子的 Mock 数据**（TODO 接真实 API）；`WeiboHotConnector` 通过 Hutool HTTP 拉取 GitHub 上的微博热搜每日快照。接口还提供 `fetch(..., config)` / `healthCheck(config)` 重载，每次调用传入有效配置，连接器本身保持无状态单例。
+- `CollectorScheduler` 每 60 秒检查 `enabled=true` 的源，按 `last_sync_at + 有效间隔` 判断是否到期并触发采集；有效间隔随连续失败档位降频（上限 24 小时），健康检查每 5 分钟。`CollectorService` 对每个项目的关键词并发采集，把 `TrendDataPoint` 推入 `queue:trend_data`。
+- `CollectorQueue` 每 30 秒批量出队最多 100 条，调用 `TrendDataMapper.insertIgnoreBatch` 幂等写入（唯一索引 `uk_trend_data`）。
+- `DashboardService` 用 `resources/mapper/*.xml` 中的聚合 SQL 计算指标/趋势/排名，结果缓存 Redis 10 分钟；`AnomalyDetector` 用纯规则（2 倍均值、连续下跌、突破峰值）产出异动。
+- 洞察分析器会把近 30 天趋势摘要拼进 Prompt，因此「先采集、后洞察」的数据链路是真实的。
+
+### 多数据源管理（Phase 2）
+
+- 三张表分工：`data_sources` 存全局数据源配置（编码、分类、启用、基础同步间隔、AES 加密后的 `config`、健康状态）；`data_source_user_config` 存用户级开关与 `custom_config`；`data_sync_logs` 每次同步写一条完整日志（`sync_type`、`status`、条数、耗时、失败原因）。
+- 定时/手动采集按**项目所有者**解析用户配置：有效启用 = 全局启用且该用户未配置或配置为启用；有效配置 = 解密后的全局 `config` 浅合并用户 `custom_config`（用户值覆盖同名键），无用户行时回退全局。
+- `CollectorScheduler` 不再用 cron，而是 `@Scheduled(fixedDelay = 60_000)` 每 60 秒 tick，按 `last_sync_at + 有效间隔` 判断到期；`HealthChecker` 每 5 分钟检查一次，连续失败自动降频（`sync_interval_hours × 2^档位`，24 小时封顶，不修改数据库值），恢复后自动回到基础间隔。
+- 敏感配置用 AES-256-GCM 加密（密文 `enc:v1:` 前缀），密钥来自环境变量 `DATASOURCE_ENCRYPTION_KEY`（Base64 编码 32 字节；prod 缺失则启动失败，非 prod 使用开发密钥并 WARN），接口返回一律脱敏。
+- 新增数据源只需实现 `DataSourceConnector`（`getSourceName()` + `fetch(...)` / `healthCheck(...)`），`DataSourceRegistry` 会自动收集连接器并按 `application.yml` 的 `marketai.datasource.sources` 补齐缺失行，无需改注册中心或 Factory。
+
+### 持久化约定与坑
+
+- MyBatis-Plus：`MyBatisPlusConfig` 只注册了分页插件；`@MapperScan` 扫描 `com.marketai.backend.mapper`。
+- **JSON List 字段必须同时加 `@TableName(autoResultMap = true)` 和 `@TableField(typeHandler = JsonListTypeHandler.class)`**，否则 SELECT 会返回 null（`Project.keywords/competitors` 是范例）。
+- 其他 JSON 列（`InsightReport`、`Persona`、`Competitor` 等）在实体里存 `String`，由 Service 用 `ObjectMapper` 手动解析，不要随手改成 TypeHandler。
+- `application.yml` 配了 `logic-delete-field: deleted`，但**表结构和实体都没有 `deleted` 字段**，当前并未生效。项目「删除」是归档 `status=2`（`ProjectServiceImpl.softDelete`）。
+- `ProjectServiceImpl` 继承 `ServiceImpl<ProjectMapper, Project>` 并使用 `save/page/baseMapper`；洞察/画像/竞品 Service 直接注入 Mapper。两种写法并存，跟随所在模块。
+- 启动时 `spring.sql.init.mode: always` 执行 `classpath:db/init.sql`（`continue-on-error`）；`application-prod.yml` 关闭该行为。迁移脚本在 `resources/db/migrations/`，需要手动执行。
+- 测试是纯 Mockito 单元测试（`@ExtendWith(MockitoExtension.class)`），不启动 Spring 上下文，也不需要 MySQL/Redis；`src/test/resources/application-test.yml` 的 H2 配置目前未被使用。新增测试沿用该风格。
+
+### 配置注意
+
+- 环境变量：`MYSQL_PASSWORD`、`REDIS_PASSWORD`、`JWT_SECRET`、`DEEPSEEK_API_KEY`、`QWEN_API_KEY`、`GLM_API_KEY`、`CORS_ALLOWED_ORIGINS`。
+- `marketai.ai.provider` 在 `application.yml` 中写死为 `deepseek`；docker-compose 传入的 `AI_PROVIDER` 并未被读取。切换 Provider 要么改配置，要么调用管理员接口 `/api/v1/llm/switch`。
+- `application.yml` 当前包含一个硬编码的 DeepSeek API Key 默认值。**不要把它复制到文档、提交信息或新文件里**；正确做法是只通过环境变量注入。
+- Actuator 健康检查包含 LLM / 数据源 / Redis 自定义指标（`config/health`）。
+
+## 前端架构（`frontend/src`）
+
+- Vite alias：`@` → `src`。`unplugin-auto-import` 自动引入 `vue`/`vue-router` 的 API，`unplugin-vue-components` 自动注册 Element Plus 组件（声明生成在 `src/types/auto-imports.d.ts`、`components.d.ts`）——通常不需要手写 `import { ref, computed }`。
+- `api/request.ts` 是唯一的 axios 实例：baseURL `/api/v1`，自动附加 `localStorage['marketai_token']`，响应 **`code !== 0` 即 reject**，HTTP 401/403 清除 token 并跳转 `/login`。业务请求一律使用导出的 `get/post/put/del`，不要另建 axios 实例。
+- `api/*.ts` 按领域封装接口，类型在 `types/*.ts`；前后端字段需要手动保持一致（无代码生成）。
+- Pinia 使用 setup store：`user`（token/userInfo 持久化到 localStorage）、`project`（当前项目 + 列表）、`app`。
+- 路由：`meta.requiresAuth` 控制登录守卫，`meta.layout === 'auth'` 让 `App.vue` 选择 `AuthLayout`，其余使用 `MainLayout`。项目页统一挂在 `/projects/:id/{dashboard,insights,personas,competitors}`。
+- AI 异步 UI 封装在 `composables/useInsightTask.ts`、`usePersonaTask.ts`、`useCompetitorAnalysis.ts`：创建任务 → 每 2 秒轮询 → 完成后拉结果 → 120 秒超时；组件卸载时停止轮询。
+- 样式：Tailwind 自定义主题（`brand` 靛紫、`neutral` zinc、CSS 变量 `surface`、`darkMode: 'class'`），通用组件在 `components/ui/`，主题切换用 `composables/useTheme.ts`。Element Plus 只负责弹窗/消息等交互组件，样式按需在 `main.ts` 引入。
+- 构建把 `vue/router/pinia`、`echarts`、`element-plus` 拆成独立 vendor chunk。
+
+## 开发约定
+
+- 注释、UI 文案、文档均使用中文；关键业务逻辑需要中文注释（见 README 贡献规范）。
+- 新接口放在 `/api/v1/*`；如果确实要做 Phase 2 的版本隔离，再按 `/api/v2/*` 新建，不要混用。
+- `docs/03-api-design.md` 中「成功 code=200」「错误码 40401」等示例与当前代码（`code=0`、`2001/2002`）不一致，以代码为准；修改相关逻辑时顺手修正文档。
+- `ai/AiProvider.java` 是未使用的遗留接口，真正的抽象是 `ai/llm/LLMProvider`，不要在新代码中使用 `AiProvider`。
+
+## 编码行为准则
 
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
 **Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 
-## 1. Think Before Coding
+### 1. Think Before Coding
 
 **Don't assume. Don't hide confusion. Surface tradeoffs.**
 
@@ -30,7 +160,7 @@ Before implementing:
 - If a simpler approach exists, say so. Push back when warranted.
 - If something is unclear, stop. Name what's confusing. Ask.
 
-## 2. Simplicity First
+### 2. Simplicity First
 
 **Minimum code that solves the problem. Nothing speculative.**
 
@@ -42,7 +172,7 @@ Before implementing:
 
 Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
 
-## 3. Surgical Changes
+### 3. Surgical Changes
 
 **Touch only what you must. Clean up only your own mess.**
 
@@ -58,7 +188,7 @@ When your changes create orphans:
 
 The test: Every changed line should trace directly to the user's request.
 
-## 4. Goal-Driven Execution
+### 4. Goal-Driven Execution
 
 **Define success criteria. Loop until verified.**
 
