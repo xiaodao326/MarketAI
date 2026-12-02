@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS `projects` (
     `target_market` VARCHAR(50)     NOT NULL                 COMMENT '目标市场区域, 如: 中国/北美/东南亚',
     `keywords`      JSON                                     COMMENT '监控关键词数组, 如: ["智能客服","AI客服"]',
     `competitors`   JSON                                     COMMENT '竞品名单数组, 如: ["Zendesk","Intercom"]',
+    `competitor_apps` JSON NULL                              COMMENT '竞品 app 映射: [{"name":"微信","appId":"414478124"}]',
     `status`        TINYINT         NOT NULL DEFAULT 0       COMMENT '项目状态: 0=草稿, 1=活跃, 2=归档',
     `created_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',

@@ -44,6 +44,10 @@ spring:
       pool:
         size: 5
       thread-name-prefix: scheduler-
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
 
 mybatis-plus:
   configuration:
@@ -97,7 +101,10 @@ marketai:
         enabled: true
         sync-interval-hours: 6
         config:
-          base_url: https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/master/raw/
+          base_url: https://weibo.com
+          user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          rate_limit_per_minute: 10
+          respect_robots_txt: true
       - code: twitter
         name: Twitter / X
         category: social
@@ -120,6 +127,10 @@ marketai:
         sync-interval-hours: 6
         config:
           base_url: https://www.zhihu.com
+          limit: 50
+          user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          rate_limit_per_minute: 20
+          respect_robots_txt: true
       - code: g2
         name: G2
         category: review
@@ -135,6 +146,11 @@ marketai:
         sync-interval-hours: 12
         config:
           base_url: https://itunes.apple.com
+          page_limit: 3
+          max_reviews: 50
+          rate_limit_per_minute: 30
+          respect_robots_txt: true
+          health_app_id: 414478124
       - code: custom_upload
         name: 自定义上传
         category: custom
