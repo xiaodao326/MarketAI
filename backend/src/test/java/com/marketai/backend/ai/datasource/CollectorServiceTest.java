@@ -22,6 +22,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -108,6 +110,23 @@ class CollectorServiceTest {
                 any(LocalDate.class), anyMap());
         verify(connector, never()).fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap());
         verify(collectorQueue, times(2)).enqueue(any(TrendDataPoint.class));
+    }
+
+    @Test
+    void shouldSkipNullOrBlankKeywordsInDefaultFetchForProject() {
+        DataSourceConnector defaultConnector = mock(DataSourceConnector.class, CALLS_REAL_METHODS);
+        when(defaultConnector.fetch(anyString(), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenAnswer(invocation -> List.of(point(invocation.getArgument(0))));
+        Project project = project(100L, 1L, null, " ", "AI客服");
+
+        List<TrendDataPoint> points = defaultConnector.fetchForProject(project,
+                LocalDate.now().minusDays(6), LocalDate.now(), Map.of());
+
+        // null/空白关键词被跳过，连接器只收到有效关键词且不会 NPE
+        assertThat(points).extracting(TrendDataPoint::getKeyword).containsExactly("AI客服");
+        verify(defaultConnector, times(1)).fetch(anyString(), any(LocalDate.class),
+                any(LocalDate.class), anyMap());
+        verify(defaultConnector).fetch(eq("AI客服"), any(LocalDate.class), any(LocalDate.class), anyMap());
     }
 
     @Test
@@ -377,7 +396,7 @@ class CollectorServiceTest {
         return Project.builder()
                 .id(id)
                 .userId(userId)
-                .keywords(List.of(keywords))
+                .keywords(Arrays.asList(keywords))
                 .status(1)
                 .build();
     }

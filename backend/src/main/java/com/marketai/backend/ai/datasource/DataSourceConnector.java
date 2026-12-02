@@ -46,7 +46,8 @@ public interface DataSourceConnector {
     }
 
     /**
-     * 项目级采集入口。默认按项目关键词逐个调用 {@link #fetch(String, LocalDate, LocalDate, Map)}。
+     * 项目级采集入口。默认按项目关键词逐个调用 {@link #fetch(String, LocalDate, LocalDate, Map)}，
+     * 并跳过 null/空白关键词，避免连接器对无效关键词报错或写入脏数据。
      *
      * <p>需要一次性读取项目级数据（如竞品 app 列表）的连接器覆盖此方法，避免重复请求。</p>
      */
@@ -57,6 +58,9 @@ public interface DataSourceConnector {
             return all;
         }
         for (String keyword : project.getKeywords()) {
+            if (keyword == null || keyword.isBlank()) {
+                continue;
+            }
             all.addAll(fetch(keyword, startDate, endDate, config));
         }
         return all;
