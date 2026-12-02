@@ -109,6 +109,14 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 敏感配置用 AES-256-GCM 加密（密文 `enc:v1:` 前缀），密钥来自环境变量 `DATASOURCE_ENCRYPTION_KEY`（Base64 编码 32 字节；prod 缺失则启动失败，非 prod 使用开发密钥并 WARN），接口返回一律脱敏。
 - 新增数据源只需实现 `DataSourceConnector`（`getSourceName()` + `fetch(...)` / `healthCheck(...)`），`DataSourceRegistry` 会自动收集连接器并按 `application.yml` 的 `marketai.datasource.sources` 补齐缺失行，无需改注册中心或 Factory。
 
+### 真实数据源（Phase 2.1）
+
+- 真实连接器：`WeiboHotConnector`（`https://weibo.com/ajax/side/hotSearch`）、`ZhihuTrendConnector`（知乎热榜 API）、`AppStoreReviewConnector`（iTunes RSS，按 `Project.competitorApps` 的 `appId` 抓取，情感分走 `SentimentAnalyzer`）；`BaiduIndexConnector` 仍是 Mock，`CustomUploadConnector` 只用于注册 `custom_upload`（`fetchForProject` 返回空，实际导入走上传服务）。
+- `DataSourceConnector.fetchForProject(project, start, end, config)` 是采集入口：默认逐关键词调用 `fetch`；微博/知乎覆盖为每个项目只请求一次热榜后在内存匹配全部关键词；App Store 按竞品 app 逐个抓取。`CollectorService` 逐项目调用它，单个项目失败不影响其他项目。
+- `base_url` 配置统一是 origin（`scheme://host`）。HTTP 走 `ai/datasource/util/HttpUtils`（OkHttp，10s/15s 超时，网络/5xx/429 指数退避重试）；每个逻辑请求前经 `SourceRateLimiter` 按 config 的 `rate_limit_per_minute` 限流，并用 `RobotsTxtChecker` 检查 `respect_robots_txt`（默认 true）。微博/知乎 robots 禁止热榜路径时连接器返回空、健康检查为不健康，这是预期合规行为；不要为了让集成测试“变绿”而关闭它。
+- 自定义上传：`CustomFileParser` 策略（`CsvFileParser` / `ExcelFileParser` / `JsonFileParser`）解析 CSV/Excel/JSON，`CustomDataSourceServiceImpl` 校验列映射、数值与日期后，以 `source=custom_upload`、`metric_type=custom_metric` 批量 `insertIgnoreBatch`。依赖 Apache POI 5.2.5 与 opencsv 5.9；文件 ≤10MB、≤50,000 行；接口为 `/api/v2/datasources/custom/parse|upload`。
+- 真实网络集成测试位于 `src/test/java/com/marketai/backend/ai/datasource/integration/`，标注 `@Tag("integration")`，默认 `mvn test` 排除；手动运行 `cd backend && mvn test -Pintegration -Dtest='*IntegrationTest'`（会真实访问公网，robots/403/空数据都是可能结果）。
+
 ### 持久化约定与坑
 
 - MyBatis-Plus：`MyBatisPlusConfig` 只注册了分页插件；`@MapperScan` 扫描 `com.marketai.backend.mapper`。

@@ -1,6 +1,6 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 | 最后更新: 2026-12-01
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 | 最后更新: 2026-12-02
 
 ## 基础约定
 
@@ -176,6 +176,10 @@ Content-Type: application/json
 
 `config` 中的敏感字段（`api_key` / `access_key` / `secret` / `token` / `password`）加密存储，响应一律脱敏（保留前 4 位 + `****`）。
 
+`base_url` 统一填写 **origin**（`scheme://host`，例如 `https://weibo.com`、`https://www.zhihu.com`、`https://itunes.apple.com`），不要带具体接口路径，连接器会自行拼接固定路径。
+
+微博与知乎的 robots.txt 默认禁止热榜/AJAX 路径。`respect_robots_txt` 为 `true`（默认）时，连接器按合规要求返回空列表且健康检查判为不健康；只有管理员显式将其设为 `false` 才会真实抓取，相关合规责任由部署方承担。即使关闭 robots 检查，接口仍可能因 403/Cookie 要求而返回空，这属于正常的降级结果。
+
 ```json
 {
   "code": 0,
@@ -314,6 +318,92 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
 | 6006 | 数据源已禁用 |
 
 同步接口还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
+
+#### 自定义数据上传 (`/api/v2/datasources/custom`)
+
+上传 CSV / Excel / JSON，并按列映射把数值导入指定项目的 `trend_data`（`source=custom_upload`、`metric_type=custom_metric`、`confidence=1.00`）。两个接口均为 `multipart/form-data`，需要登录；`/upload` 还要求当前用户是 `projectId` 的所有者。
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| POST | `/parse` | 登录用户 | 解析文件，返回列名、前 10 行预览与总行数，不写库 |
+| POST | `/upload` | 项目所有者 | 按 `columnMapping` 导入数据，返回导入统计与错误明细 |
+
+限制：
+
+- 文件最大 **10MB**（multipart `max-file-size: 10MB`、`max-request-size: 12MB`，代码会再校验一次）。
+- 数据行最多 **50,000** 行（不含表头）。
+- 支持扩展名 `.csv`、`.xlsx`、`.xls`、`.json`；其他格式返回 `6003`。
+- `keyword` 非空且长度 1–100；`value` 必须可解析为 `BigDecimal`，绝对值 < `10^13`，保留两位小数；`date` 支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy/M/d`、`yyyy-MM-dd HH:mm:ss`。
+- 文件在内存中解析，不落临时文件、不执行公式或宏。
+
+解析预览：
+
+```http
+POST /api/v2/datasources/custom/parse
+Content-Type: multipart/form-data
+
+file=@data.csv
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "fileType": "csv",
+    "columns": ["keyword", "value", "date"],
+    "preview": [
+      { "keyword": "AI客服", "value": "120", "date": "2026-12-01" }
+    ],
+    "totalRows": 100
+  }
+}
+```
+
+导入数据：
+
+```http
+POST /api/v2/datasources/custom/upload
+Content-Type: multipart/form-data
+
+file=@data.csv
+projectId=123
+columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
+```
+
+`columnMapping` 是 JSON 字符串，必须包含 `keyword` / `value` / `date` 三个键，值为文件表头中的列名，且这三列必须存在；缺失或列名不存在返回 `6003`。
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "totalRows": 100,
+    "importedRows": 95,
+    "skippedRows": 3,
+    "invalidRows": 2,
+    "errors": [
+      { "row": 12, "message": "value 不是有效数字或超出范围" }
+    ]
+  }
+}
+```
+
+- `invalidRows`：校验失败（keyword/value/date 非法）的行数，完整统计。
+- `errors`：校验错误明细，`row` 从 1 开始（表头不计），最多保留前 100 条。
+- `skippedRows = totalRows - importedRows - invalidRows`，即被唯一索引 `uk_trend_data` 忽略的重复行。
+- 非法行不会阻断整批导入；重复行由 `INSERT IGNORE` 静默跳过。
+
+上传相关错误码：
+
+| 码 | 含义 |
+|---|---|
+| 2001 | 项目不存在 |
+| 2002 | 无权操作该项目（非项目所有者） |
+| 6001 | 数据源不存在（`custom_upload` 数据源行未初始化） |
+| 6003 | 参数或文件不合法（格式不支持、超过 10MB/50,000 行、`columnMapping` 缺失或列不存在等） |
+
+未登录返回 `401`。
 
 #### WebSocket 同步进度
 
