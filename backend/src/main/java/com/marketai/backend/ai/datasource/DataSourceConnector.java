@@ -1,8 +1,10 @@
 package com.marketai.backend.ai.datasource;
 
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
+import com.marketai.backend.entity.Project;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -41,5 +43,22 @@ public interface DataSourceConnector {
      */
     default boolean healthCheck(Map<String, Object> config) {
         return healthCheck();
+    }
+
+    /**
+     * 项目级采集入口。默认按项目关键词逐个调用 {@link #fetch(String, LocalDate, LocalDate, Map)}。
+     *
+     * <p>需要一次性读取项目级数据（如竞品 app 列表）的连接器覆盖此方法，避免重复请求。</p>
+     */
+    default List<TrendDataPoint> fetchForProject(Project project, LocalDate startDate, LocalDate endDate,
+                                                 Map<String, Object> config) {
+        List<TrendDataPoint> all = new ArrayList<>();
+        if (project.getKeywords() == null) {
+            return all;
+        }
+        for (String keyword : project.getKeywords()) {
+            all.addAll(fetch(keyword, startDate, endDate, config));
+        }
+        return all;
     }
 }

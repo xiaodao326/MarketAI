@@ -31,13 +31,13 @@ import java.util.concurrent.Semaphore;
  *
  * <p>按「数据源 + 项目所有者」解析有效配置后采集：每个项目使用其 owner 的启用状态与
  * 合并配置；同一数据源的并发采集受信号量限制；同步过程写入日志、反馈健康状态并通过
- * WebSocket 广播进度。源、项目、关键词级别的失败彼此隔离，单点失败不影响其余采集。</p>
+ * WebSocket 广播进度。源、项目级别的失败彼此隔离，单点失败不影响其余采集。</p>
  */
 @Slf4j
 @Service
 public class CollectorService {
 
-    /** 单关键词最多尝试次数（首次 + 2 次重试）。 */
+    /** 单项目最多尝试次数（首次 + 2 次重试）。 */
     private static final int MAX_ATTEMPTS = 3;
 
     /** 采集最近 7 天数据。 */
@@ -125,7 +125,7 @@ public class CollectorService {
         }
         Thread.ofVirtual().name("collector-project-" + projectId).start(() -> {
             try {
-                collectFromSource(code, projectId, project.getKeywords(), syncType);
+                collectFromSource(code, projectId, syncType);
             } catch (Exception e) {
                 log.error("[采集] 项目异步采集异常: projectId={}, code={}", projectId, code, e);
             } finally {
@@ -139,7 +139,7 @@ public class CollectorService {
      * 为指定数据源的所有活跃项目采集数据，逐个项目使用其 owner 的有效配置。
      *
      * <p>数据源不存在时抛出 6001；连接器缺失时写一条失败日志并返回。其余异常都在
-     * 项目或关键词级别捕获，不向调用方抛出。</p>
+     * 项目级别捕获，不向调用方抛出。</p>
      */
     public void collectSourceForAllProjects(String code, String syncType) {
         // 数据源不存在属于参数错误，允许 6001 向上传播
@@ -166,41 +166,27 @@ public class CollectorService {
         syncSemaphore.acquireUninterruptibly();
         try {
             updateLastSync(source.getId());
-            List<Project> projects = selectActiveProjects();
-            int total = countKeywords(projects);
+            // 先解析出本次实际可采集的项目：只有启用且连接器存在的项目才计入 total
+            List<ResolvedProject> eligibleProjects = resolveEligibleProjects(code, source);
+            int total = eligibleProjects.size();
             broadcast("sync_started", code, null, null, 0, total, STATUS_RUNNING, null);
 
-            for (Project project : projects) {
+            for (ResolvedProject eligible : eligibleProjects) {
+                Project project = eligible.project();
                 Long projectId = project.getId();
                 try {
-                    Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
-                    if (resolved.isEmpty() || !resolved.get().isEnabled()
-                            || resolved.get().getConnector() == null) {
-                        // 用户禁用该源或连接器不可用, 跳过该项目
-                        continue;
-                    }
-                    ResolvedSource resolvedSource = resolved.get();
-                    Long sourceId = resolveSourceId(resolvedSource, source);
-                    for (String keyword : keywordsOf(project)) {
-                        processed++;
-                        try {
-                            records += collectKeyword(resolvedSource, sourceId, projectId, keyword);
-                            successCount++;
-                            broadcastProgress(project.getUserId(), code, projectId, keyword, processed, total, null);
-                        } catch (Exception e) {
-                            failureCount++;
-                            String message = "关键词 " + keyword + " 采集失败: " + e.getMessage();
-                            errors.add(message);
-                            log.warn("[采集] source={}, projectId={}, keyword={}, error={}",
-                                    code, projectId, keyword, e.getMessage());
-                            broadcastProgress(project.getUserId(), code, projectId, keyword, processed, total, message);
-                        }
-                    }
+                    records += collectProject(eligible.resolvedSource(), eligible.sourceId(), project);
+                    successCount++;
+                    processed++;
+                    broadcastProgress(project.getUserId(), code, projectId, processed, total, null);
                 } catch (Exception e) {
                     // 单项目异常不影响后续项目
                     failureCount++;
-                    errors.add("项目 " + projectId + " 采集失败: " + e.getMessage());
-                    log.error("[采集] 项目异常: code={}, projectId={}", code, projectId, e);
+                    processed++;
+                    String message = "项目 " + projectId + " 采集失败: " + e.getMessage();
+                    errors.add(message);
+                    log.warn("[采集] source={}, projectId={}, error={}", code, projectId, e.getMessage());
+                    broadcastProgress(project.getUserId(), code, projectId, processed, total, message);
                 }
             }
 
@@ -246,7 +232,7 @@ public class CollectorService {
         }
         for (DataSourceInfo source : sources) {
             try {
-                collectFromSource(source.getCode(), projectId, project.getKeywords(), "manual");
+                collectFromSource(source.getCode(), projectId, "manual");
             } catch (Exception e) {
                 // 单数据源异常不影响其他数据源
                 log.error("[采集] 数据源异常: source={}, projectId={}", source.getCode(), projectId, e);
@@ -255,9 +241,9 @@ public class CollectorService {
     }
 
     /**
-     * 项目级单数据源采集：使用项目 owner 的有效配置，写带 projectId 的同步日志。
+     * 项目级单数据源采集：按项目调用一次 {@code fetchForProject}，写带 projectId 的同步日志。
      */
-    public void collectFromSource(String code, Long projectId, List<String> keywords, String syncType) {
+    public void collectFromSource(String code, Long projectId, String syncType) {
         Project project = projectMapper.selectById(projectId);
         if (project == null) {
             log.warn("[采集] 项目不存在: projectId={}", projectId);
@@ -277,9 +263,7 @@ public class CollectorService {
 
         // 先创建同步上下文再获取许可：start 抛异常时不会泄漏许可
         SyncLogger.SyncContext ctx = syncLogger.start(sourceId, projectId, syncType);
-        List<String> safeKeywords = keywords == null ? List.of()
-                : keywords.stream().filter(keyword -> keyword != null && !keyword.isBlank()).toList();
-        int total = safeKeywords.size();
+        int total = 1;
         int processed = 0;
         int successCount = 0;
         int failureCount = 0;
@@ -290,18 +274,17 @@ public class CollectorService {
             updateLastSync(sourceId);
             Long ownerId = project.getUserId();
             broadcastToUser(ownerId, "sync_started", code, projectId, null, 0, total, STATUS_RUNNING, null);
-            for (String keyword : safeKeywords) {
+            try {
+                records = collectProject(resolvedSource, sourceId, project);
+                successCount++;
                 processed++;
-                try {
-                    records += collectKeyword(resolvedSource, sourceId, projectId, keyword);
-                    successCount++;
-                    broadcastProgress(ownerId, code, projectId, keyword, processed, total, null);
-                } catch (Exception e) {
-                    failureCount++;
-                    String message = "关键词 " + keyword + " 采集失败: " + e.getMessage();
-                    errors.add(message);
-                    broadcastProgress(ownerId, code, projectId, keyword, processed, total, message);
-                }
+                broadcastProgress(ownerId, code, projectId, processed, total, null);
+            } catch (Exception e) {
+                failureCount++;
+                processed++;
+                String message = "项目 " + projectId + " 采集失败: " + e.getMessage();
+                errors.add(message);
+                broadcastProgress(ownerId, code, projectId, processed, total, message);
             }
 
             String status = resolveStatus(successCount, failureCount);
@@ -321,18 +304,18 @@ public class CollectorService {
     }
 
     /**
-     * 采集单个关键词并全部入队，返回入队的数据点数量。
+     * 按项目采集一次并全部入队，返回入队的数据点数量。
      */
-    private int collectKeyword(ResolvedSource resolvedSource, Long sourceId, Long projectId, String keyword) {
+    private int collectProject(ResolvedSource resolvedSource, Long sourceId, Project project) {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = endDate.minusDays(RECENT_DAYS - 1);
-        List<TrendDataPoint> points = fetchWithRetry(resolvedSource.getConnector(), keyword,
+        List<TrendDataPoint> points = fetchWithRetry(resolvedSource.getConnector(), project,
                 startDate, endDate, resolvedSource.getConfig());
         if (points == null || points.isEmpty()) {
             return 0;
         }
         for (TrendDataPoint point : points) {
-            point.setProjectId(projectId);
+            point.setProjectId(project.getId());
             point.setSourceId(sourceId);
             if (point.getConfidence() == null) {
                 point.setConfidence(DEFAULT_CONFIDENCE);
@@ -343,20 +326,20 @@ public class CollectorService {
     }
 
     /**
-     * 带重试的采集：最多 3 次，前两次失败后分别等待 retryBackoffMs * attempt，最后抛出异常。
+     * 带重试的项目级采集：最多 3 次，前两次失败后分别等待 retryBackoffMs * attempt，最后抛出异常。
      */
-    private List<TrendDataPoint> fetchWithRetry(DataSourceConnector connector, String keyword,
+    private List<TrendDataPoint> fetchWithRetry(DataSourceConnector connector, Project project,
                                                 LocalDate startDate, LocalDate endDate,
                                                 Map<String, Object> config) {
         Map<String, Object> effectiveConfig = config == null ? Map.of() : config;
         Exception last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                return connector.fetch(keyword, startDate, endDate, effectiveConfig);
+                return connector.fetchForProject(project, startDate, endDate, effectiveConfig);
             } catch (Exception e) {
                 last = e;
-                log.warn("[采集] 关键词 {} 第 {}/{} 次采集失败: {}",
-                        keyword, attempt, MAX_ATTEMPTS, e.getMessage());
+                log.warn("[采集] 项目 {} 第 {}/{} 次采集失败: {}",
+                        project.getId(), attempt, MAX_ATTEMPTS, e.getMessage());
                 if (attempt < MAX_ATTEMPTS) {
                     backoff(attempt);
                 }
@@ -365,7 +348,7 @@ public class CollectorService {
         if (last instanceof RuntimeException runtimeException) {
             throw runtimeException;
         }
-        throw new RuntimeException("关键词 " + keyword + " 采集失败: " + last.getMessage(), last);
+        throw new RuntimeException("项目 " + project.getId() + " 采集失败: " + last.getMessage(), last);
     }
 
     /**
@@ -384,16 +367,16 @@ public class CollectorService {
     }
 
     /**
-     * 生成源级聚合广播的通用摘要, 只包含计数与状态, 不含关键词/项目等租户数据。
+     * 生成源级聚合广播的通用摘要, 只包含项目计数与状态, 不含关键词/项目等租户数据。
      */
     private String aggregateMessage(String status, int processed, int failureCount) {
         if (STATUS_SUCCESS.equals(status)) {
-            return "采集完成，共 " + processed + " 个关键词";
+            return "采集完成，共 " + processed + " 个项目";
         }
         if (STATUS_PARTIAL.equals(status)) {
-            return "采集完成，共 " + processed + " 个关键词，" + failureCount + " 个失败";
+            return "采集完成，共 " + processed + " 个项目，" + failureCount + " 个失败";
         }
-        return failureCount + " 个关键词采集失败";
+        return failureCount + " 个项目采集失败";
     }
 
     /**
@@ -433,27 +416,31 @@ public class CollectorService {
     }
 
     /**
-     * 统计所有项目的关键词总数，作为进度总数。
+     * 解析本次可采集的项目：每个活跃项目按其 owner 解析有效配置，只保留启用且连接器存在的项目。
+     * 解析异常的项目记录 WARN 后跳过，不计入本次 total。
      */
-    private int countKeywords(List<Project> projects) {
-        int total = 0;
-        for (Project project : projects) {
-            total += keywordsOf(project).size();
+    private List<ResolvedProject> resolveEligibleProjects(String code, DataSourceInfo source) {
+        List<ResolvedProject> eligible = new ArrayList<>();
+        for (Project project : selectActiveProjects()) {
+            try {
+                Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
+                if (resolved.isEmpty() || !resolved.get().isEnabled()
+                        || resolved.get().getConnector() == null) {
+                    continue;
+                }
+                ResolvedSource resolvedSource = resolved.get();
+                eligible.add(new ResolvedProject(project, resolvedSource,
+                        resolveSourceId(resolvedSource, source)));
+            } catch (Exception e) {
+                log.warn("[采集] 项目配置解析失败, 跳过: code={}, projectId={}, error={}",
+                        code, project.getId(), e.getMessage());
+            }
         }
-        return total;
+        return eligible;
     }
 
-    /**
-     * 过滤空关键词，避免 null/空白关键词进入采集。
-     */
-    private List<String> keywordsOf(Project project) {
-        List<String> keywords = project.getKeywords();
-        if (keywords == null) {
-            return List.of();
-        }
-        return keywords.stream()
-                .filter(keyword -> keyword != null && !keyword.isBlank())
-                .toList();
+    /** 可采集项目及其解析后的数据源配置。 */
+    private record ResolvedProject(Project project, ResolvedSource resolvedSource, Long sourceId) {
     }
 
     /**
@@ -467,11 +454,11 @@ public class CollectorService {
     }
 
     /**
-     * 向项目所有者推送关键词级进度, 避免跨租户泄露关键词。
+     * 向项目所有者推送项目级进度, 避免跨租户泄露项目与关键词数据。
      */
-    private void broadcastProgress(Long ownerId, String code, Long projectId, String keyword,
+    private void broadcastProgress(Long ownerId, String code, Long projectId,
                                    int processed, int total, String message) {
-        broadcastToUser(ownerId, "sync_progress", code, projectId, keyword, processed, total,
+        broadcastToUser(ownerId, "sync_progress", code, projectId, null, processed, total,
                 STATUS_RUNNING, message);
     }
 

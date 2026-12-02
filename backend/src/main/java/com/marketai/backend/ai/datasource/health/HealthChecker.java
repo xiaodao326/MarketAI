@@ -1,8 +1,8 @@
 package com.marketai.backend.ai.datasource.health;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.marketai.backend.ai.datasource.DataSourceConnector;
-import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.DataSourceManagementService;
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.mapper.DataSourceMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -31,14 +31,14 @@ public class HealthChecker {
     private static final int ERROR_FAILURE_THRESHOLD = 3;
 
     private final DataSourceMapper dataSourceMapper;
-    private final DataSourceRegistry registry;
+    private final DataSourceManagementService managementService;
 
     /** 数据源 ID → 连续失败次数。 */
     private final Map<Long, AtomicInteger> failureCounts = new ConcurrentHashMap<>();
 
-    public HealthChecker(DataSourceMapper dataSourceMapper, DataSourceRegistry registry) {
+    public HealthChecker(DataSourceMapper dataSourceMapper, DataSourceManagementService managementService) {
         this.dataSourceMapper = dataSourceMapper;
-        this.registry = registry;
+        this.managementService = managementService;
     }
 
     /**
@@ -84,13 +84,14 @@ public class HealthChecker {
         boolean healthy;
         boolean connectorMissing = false;
         try {
-            Optional<DataSourceConnector> connector = registry.getConnector(code);
-            if (connector.isEmpty()) {
-                log.warn("数据源 {} 未找到连接器，判定为不可用", code);
+            // 与 test() 语义一致：解析全局有效配置后调用带配置的健康检查
+            Optional<ResolvedSource> resolved = managementService.resolve(code, null);
+            if (resolved.isEmpty() || resolved.get().getConnector() == null) {
+                log.warn("数据源 {} 未找到连接器或配置，判定为不可用", code);
                 connectorMissing = true;
                 healthy = false;
             } else {
-                healthy = connector.get().healthCheck();
+                healthy = resolved.get().getConnector().healthCheck(resolved.get().getConfig());
             }
         } catch (Exception e) {
             log.warn("数据源 {} 健康检查异常，判定为不可用", code, e);

@@ -1,7 +1,8 @@
 package com.marketai.backend.ai.datasource.health;
 
 import com.marketai.backend.ai.datasource.DataSourceConnector;
-import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.DataSourceManagementService;
+import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.mapper.DataSourceMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -12,10 +13,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -30,7 +34,7 @@ class HealthCheckerTest {
     private DataSourceMapper dataSourceMapper;
 
     @Mock
-    private DataSourceRegistry registry;
+    private DataSourceManagementService managementService;
 
     @Test
     @DisplayName("连续失败三次：前两次 warning，第三次 error，降频档位升到 1")
@@ -38,10 +42,11 @@ class HealthCheckerTest {
         DataSourceInfo source = enabledSource(1L, "weibo");
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
         DataSourceConnector connector = mock(DataSourceConnector.class);
-        when(registry.getConnector("weibo")).thenReturn(Optional.of(connector));
-        when(connector.healthCheck()).thenReturn(false);
+        when(managementService.resolve("weibo", null))
+                .thenReturn(Optional.of(resolved(connector, Map.of())));
+        when(connector.healthCheck(anyMap())).thenReturn(false);
 
-        HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
         checker.checkAll(); // status=warning
         checker.checkAll(); // status=warning
         checker.checkAll(); // status=error
@@ -63,10 +68,11 @@ class HealthCheckerTest {
         DataSourceInfo source = enabledSource(1L, "weibo");
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
         DataSourceConnector connector = mock(DataSourceConnector.class);
-        when(registry.getConnector("weibo")).thenReturn(Optional.of(connector));
-        when(connector.healthCheck()).thenReturn(true);
+        when(managementService.resolve("weibo", null))
+                .thenReturn(Optional.of(resolved(connector, Map.of())));
+        when(connector.healthCheck(anyMap())).thenReturn(true);
 
-        HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
         // 先累计三次失败
         checker.recordFailure(1L);
         checker.recordFailure(1L);
@@ -85,7 +91,25 @@ class HealthCheckerTest {
     }
 
     @Test
-    @DisplayName("已禁用数据源被跳过，不触发连接器检查")
+    @DisplayName("健康检查使用解析后的有效配置")
+    void shouldPassResolvedConfigToHealthCheck() {
+        DataSourceInfo source = enabledSource(1L, "weibo");
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
+        DataSourceConnector connector = mock(DataSourceConnector.class);
+        Map<String, Object> config = Map.of("base_url", "https://weibo.com");
+        when(managementService.resolve("weibo", null))
+                .thenReturn(Optional.of(resolved(connector, config)));
+        when(connector.healthCheck(config)).thenReturn(true);
+
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
+        checker.checkAll();
+
+        // 与 test() 语义一致：使用 resolve 合并后的配置调用带配置的健康检查
+        verify(connector).healthCheck(config);
+    }
+
+    @Test
+    @DisplayName("已禁用数据源被跳过，不解析配置也不触发检查")
     void shouldSkipDisabled() {
         DataSourceInfo source = DataSourceInfo.builder()
                 .id(2L)
@@ -94,15 +118,31 @@ class HealthCheckerTest {
                 .status(DataSourceInfo.STATUS_DISABLED)
                 .build();
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
-        DataSourceConnector connector = mock(DataSourceConnector.class);
 
-        HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
         checker.checkAll();
 
-        verify(connector, never()).healthCheck();
-        verify(registry, never()).getConnector(any());
+        verify(managementService, never()).resolve(anyString(), any());
         verify(dataSourceMapper, never()).updateById(any());
         assertThat(checker.getFailureCount(2L)).isZero();
+    }
+
+    @Test
+    @DisplayName("解析不到数据源属于永久配置错误，一次检查即标记 error")
+    void shouldMarkErrorWhenResolveEmpty() {
+        DataSourceInfo source = enabledSource(3L, "google_trends");
+        when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
+        when(managementService.resolve("google_trends", null)).thenReturn(Optional.empty());
+
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
+        checker.checkAll();
+
+        ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("error");
+        assertThat(captor.getValue().getLastHealthCheckAt()).isNotNull();
+        assertThat(checker.getFailureCount(3L)).isEqualTo(1);
+        assertThat(checker.getBackoffTier(3L)).isZero();
     }
 
     @Test
@@ -110,9 +150,10 @@ class HealthCheckerTest {
     void shouldMarkErrorWhenConnectorMissing() {
         DataSourceInfo source = enabledSource(3L, "google_trends");
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source));
-        when(registry.getConnector("google_trends")).thenReturn(Optional.empty());
+        when(managementService.resolve("google_trends", null))
+                .thenReturn(Optional.of(resolved(null, Map.of())));
 
-        HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
         checker.checkAll();
 
         ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
@@ -133,21 +174,32 @@ class HealthCheckerTest {
 
         DataSourceConnector broken = mock(DataSourceConnector.class);
         DataSourceConnector ok = mock(DataSourceConnector.class);
-        when(registry.getConnector("weibo")).thenReturn(Optional.of(broken));
-        when(registry.getConnector("baidu_index")).thenReturn(Optional.of(ok));
-        when(broken.healthCheck()).thenThrow(new RuntimeException("timeout"));
-        when(ok.healthCheck()).thenReturn(true);
+        when(managementService.resolve("weibo", null))
+                .thenReturn(Optional.of(resolved(broken, Map.of())));
+        when(managementService.resolve("baidu_index", null))
+                .thenReturn(Optional.of(resolved(ok, Map.of())));
+        when(broken.healthCheck(anyMap())).thenThrow(new RuntimeException("timeout"));
+        when(ok.healthCheck(anyMap())).thenReturn(true);
 
-        HealthChecker checker = new HealthChecker(dataSourceMapper, registry);
+        HealthChecker checker = new HealthChecker(dataSourceMapper, managementService);
         checker.checkAll();
 
-        verify(ok).healthCheck();
+        verify(ok).healthCheck(anyMap());
         ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
         verify(dataSourceMapper, times(2)).updateById(captor.capture());
         assertThat(captor.getAllValues().get(0).getStatus()).isEqualTo("warning");
         assertThat(captor.getAllValues().get(1).getStatus()).isEqualTo("healthy");
         assertThat(checker.getFailureCount(4L)).isEqualTo(1);
         assertThat(checker.getFailureCount(5L)).isZero();
+    }
+
+    /** 构造解析后的数据源，连接器可能为 null。 */
+    private static ResolvedSource resolved(DataSourceConnector connector, Map<String, Object> config) {
+        return ResolvedSource.builder()
+                .connector(connector)
+                .config(config)
+                .enabled(true)
+                .build();
     }
 
     /** 构造一个启用状态的数据源行。 */
