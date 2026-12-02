@@ -25,6 +25,9 @@ public class JsonFileParser implements CustomFileParser {
     /** 默认数据行上限 */
     static final int DEFAULT_MAX_ROWS = 50_000;
 
+    /** 列数上限，防止首个对象键过多造成内存放大 */
+    static final int MAX_COLUMNS = 200;
+
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     @Override
@@ -69,6 +72,9 @@ public class JsonFileParser implements CustomFileParser {
                 throw new IllegalArgumentException("JSON 数组元素必须是对象");
             }
             if (!columnsInitialized) {
+                if (element.size() > MAX_COLUMNS) {
+                    throw new IllegalArgumentException("JSON 列数超过上限 " + MAX_COLUMNS);
+                }
                 Iterator<String> fieldNames = element.fieldNames();
                 fieldNames.forEachRemaining(columns::add);
                 columnsInitialized = true;

@@ -11,6 +11,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.util.stream.Collectors;
 
@@ -51,6 +53,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public Result<Void> handleArgumentTypeMismatch(MethodArgumentTypeMismatchException e) {
         return Result.fail(ResultCode.PARAM_ERROR.getCode(), "请求参数类型错误: " + e.getName());
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public Result<Void> handleMissingRequestPart(MissingServletRequestPartException e) {
+        return Result.fail(ResultCode.PARAM_ERROR.getCode(), "缺少请求部件: " + e.getRequestPartName());
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public Result<Void> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException e) {
+        log.warn("上传文件超过大小限制: {}", e.getMessage());
+        return Result.fail(ResultCode.DATASOURCE_CONFIG_INVALID.getCode(),
+                "文件超过上传大小限制（最大 10MB）");
     }
 
     @ExceptionHandler(AccessDeniedException.class)

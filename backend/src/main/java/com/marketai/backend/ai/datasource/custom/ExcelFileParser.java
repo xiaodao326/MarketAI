@@ -32,6 +32,9 @@ public class ExcelFileParser implements CustomFileParser {
     /** 默认数据行上限（不含表头） */
     static final int DEFAULT_MAX_ROWS = 50_000;
 
+    /** 列数上限，防止超宽文件造成内存放大 */
+    static final int MAX_COLUMNS = 200;
+
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     @Override
@@ -59,6 +62,9 @@ public class ExcelFileParser implements CustomFileParser {
             Row headerRow = sheet.getRow(sheet.getFirstRowNum());
             if (headerRow == null) {
                 throw new IllegalArgumentException("Excel 文件为空或缺少表头");
+            }
+            if (headerRow.getLastCellNum() > MAX_COLUMNS) {
+                throw new IllegalArgumentException("Excel 列数超过上限 " + MAX_COLUMNS);
             }
 
             List<String> columns = new ArrayList<>();

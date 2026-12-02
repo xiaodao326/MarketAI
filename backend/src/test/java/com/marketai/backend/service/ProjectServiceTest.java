@@ -365,6 +365,28 @@ class ProjectServiceTest {
         }
 
         @Test
+        @DisplayName("被丢弃的重复项不应污染 seen 集合导致后续唯一项丢失")
+        void shouldNotLoseLaterUniqueAppAfterDroppedDuplicate() {
+            when(projectMapper.insert(any(Project.class))).thenReturn(1);
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("交叉重复竞品");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+            req.setCompetitorApps(List.of(
+                    new CompetitorApp("A", "111111"),
+                    new CompetitorApp("A", "222222"),
+                    new CompetitorApp("B", "222222")
+            ));
+
+            ProjectVO vo = projectService.create(USER_ID, req);
+
+            assertThat(vo.getCompetitorApps()).containsExactly(
+                    new CompetitorApp("A", "111111"),
+                    new CompetitorApp("B", "222222"));
+        }
+
+        @Test
         @DisplayName("非法 appId — 抛出 PARAM_ERROR(400)")
         void shouldRejectInvalidAppId() {
             CreateProjectRequest nonNumeric = new CreateProjectRequest();

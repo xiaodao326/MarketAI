@@ -173,6 +173,50 @@ class CustomDataSourceServiceImplTest {
     }
 
     @Test
+    @DisplayName("极端指数与超长数值计入 invalidRows，不中断整批导入")
+    void shouldCountExtremeNumericValuesAsInvalid() throws Exception {
+        stubProjectAndSource();
+        when(trendDataMapper.insertIgnoreBatch(anyList())).thenReturn(1);
+
+        String csv = "keyword,value,date\n"
+                + "A,1e999999999,2026-12-01\n"
+                + "B,1e2147483647,2026-12-01\n"
+                + "C," + "1".repeat(65) + ",2026-12-01\n"
+                + "D,120,2026-12-01\n";
+
+        CustomUploadResultVO result = service.upload(
+                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+
+        assertThat(result.getTotalRows()).isEqualTo(4);
+        assertThat(result.getImportedRows()).isEqualTo(1);
+        assertThat(result.getInvalidRows()).isEqualTo(3);
+        assertThat(result.getErrors()).hasSize(3);
+        assertThat(result.getErrors()).extracting(CustomUploadResultVO.RowError::getRow)
+                .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    @DisplayName("严格日期解析：2 月 30 日与非闰年 2 月 29 日计入 invalidRows")
+    void shouldRejectInvalidCalendarDates() throws Exception {
+        stubProjectAndSource();
+        when(trendDataMapper.insertIgnoreBatch(anyList())).thenReturn(1);
+
+        String csv = "keyword,value,date\n"
+                + "A,1,2026-02-30\n"
+                + "B,2,2026-02-29\n"
+                + "C,3,2024-02-29\n";
+
+        CustomUploadResultVO result = service.upload(
+                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+
+        assertThat(result.getTotalRows()).isEqualTo(3);
+        assertThat(result.getImportedRows()).isEqualTo(1);
+        assertThat(result.getInvalidRows()).isEqualTo(2);
+        assertThat(result.getErrors()).extracting(CustomUploadResultVO.RowError::getRow)
+                .containsExactly(1, 2);
+    }
+
+    @Test
     @DisplayName("损坏的 Excel 文件映射为 6003")
     void shouldMapCorruptExcelTo6003() {
         MultipartFile file = new MockMultipartFile(

@@ -168,9 +168,11 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
             if (appId == null || !APP_ID_PATTERN.matcher(appId).matches()) {
                 throw invalidCompetitorApps();
             }
-            boolean newAppId = seenAppIds.add(appId);
-            boolean newName = seenNames.add(name);
-            if (newAppId && newName) {
+            // 只有 appId 与 name 都未见过才保留，且此时才写入 seen，
+            // 避免被丢弃的重复项污染集合后误删后续唯一项（如 [{A,111111},{A,222222},{B,222222}]）
+            if (!seenAppIds.contains(appId) && !seenNames.contains(name)) {
+                seenAppIds.add(appId);
+                seenNames.add(name);
                 result.add(app);
             }
         }

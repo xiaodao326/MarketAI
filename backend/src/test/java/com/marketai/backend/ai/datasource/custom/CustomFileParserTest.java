@@ -119,6 +119,70 @@ class CustomFileParserTest {
                 .hasMessageContaining("行数");
     }
 
+    @Test
+    @DisplayName("CSV: 列数超过上限应抛出 IllegalArgumentException")
+    void shouldRejectCsvExceedingColumnLimit() {
+        String csv = headerWithColumns(CsvFileParser.MAX_COLUMNS + 1) + "\n1\n";
+
+        assertThatThrownBy(() -> new CsvFileParser().parse(
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)), "demo.csv"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("列数");
+    }
+
+    @Test
+    @DisplayName("Excel: 列数超过上限应抛出 IllegalArgumentException")
+    void shouldRejectExcelExceedingColumnLimit() throws Exception {
+        byte[] xlsx = buildXlsxWithColumnCount(ExcelFileParser.MAX_COLUMNS + 1);
+
+        assertThatThrownBy(() -> new ExcelFileParser().parse(
+                new ByteArrayInputStream(xlsx), "demo.xlsx"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("列数");
+    }
+
+    @Test
+    @DisplayName("JSON: 首个对象键数超过上限应抛出 IllegalArgumentException")
+    void shouldRejectJsonExceedingColumnLimit() {
+        StringBuilder json = new StringBuilder("[{");
+        for (int i = 0; i <= JsonFileParser.MAX_COLUMNS; i++) {
+            if (i > 0) {
+                json.append(',');
+            }
+            json.append("\"c").append(i).append("\":1");
+        }
+        json.append("}]");
+
+        assertThatThrownBy(() -> new JsonFileParser().parse(
+                new ByteArrayInputStream(json.toString().getBytes(StandardCharsets.UTF_8)), "demo.json"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("列数");
+    }
+
+    private static String headerWithColumns(int count) {
+        StringBuilder header = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                header.append(',');
+            }
+            header.append("c").append(i);
+        }
+        return header.toString();
+    }
+
+    private byte[] buildXlsxWithColumnCount(int count) throws Exception {
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("data");
+            Row header = sheet.createRow(0);
+            for (int i = 0; i < count; i++) {
+                header.createCell(i).setCellValue("c" + i);
+            }
+            workbook.write(out);
+            return out.toByteArray();
+        }
+    }
+
     /** 用 POI 生成一个包含表头、数值与日期单元格的 xlsx */
     private byte[] buildXlsx() throws Exception {
         try (XSSFWorkbook workbook = new XSSFWorkbook();

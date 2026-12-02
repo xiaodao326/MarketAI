@@ -30,6 +30,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +54,10 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
     private static final int BATCH_SIZE = 500;
     private static final int MAX_ERRORS = 100;
     private static final int MAX_KEYWORD_LENGTH = 100;
+    /** 列数上限（与各文件解析器保持一致，作为防御性校验） */
+    private static final int MAX_COLUMNS = 200;
+    /** 数值字符串长度上限，避免构造超大 BigInteger 造成内存放大 */
+    private static final int MAX_NUMERIC_LENGTH = 64;
     private static final int VALUE_SCALE = 2;
     /** 适配 DECIMAL(15,2)：绝对值必须小于 10^13 */
     private static final BigDecimal VALUE_ABS_LIMIT = new BigDecimal("10000000000000");
@@ -60,11 +65,11 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
     private static final List<String> REQUIRED_MAPPING_KEYS = List.of("keyword", "value", "date");
 
     private static final List<DateTimeFormatter> DATE_FORMATTERS = List.of(
-            DateTimeFormatter.ofPattern("yyyy-MM-dd"),
-            DateTimeFormatter.ofPattern("yyyy/MM/dd"),
-            DateTimeFormatter.ofPattern("yyyy/M/d"));
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu/MM/dd").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu/M/d").withResolverStyle(ResolverStyle.STRICT));
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
 
     private final ProjectMapper projectMapper;
     private final DataSourceMapper dataSourceMapper;
@@ -246,8 +251,9 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
                 .filter(candidate -> candidate.supports(filename))
                 .findFirst()
                 .orElseThrow(() -> invalid("不支持的文件格式，仅支持 csv/xlsx/xls/json"));
+        ParsedFile parsed;
         try (InputStream in = file.getInputStream()) {
-            return parser.parse(in, filename);
+            parsed = parser.parse(in, filename);
         } catch (IllegalArgumentException e) {
             throw invalid(e.getMessage());
         } catch (IOException e) {
@@ -256,6 +262,11 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
             // POI 对损坏/加密的工作簿会抛运行时异常, 统一按文件不合法处理
             throw invalid("文件解析失败");
         }
+        // 解析器已校验列数，这里再做一次防御性校验，避免新增解析器漏检
+        if (parsed.getColumns() != null && parsed.getColumns().size() > MAX_COLUMNS) {
+            throw invalid("列数超过上限 " + MAX_COLUMNS);
+        }
+        return parsed;
     }
 
     /**
@@ -263,23 +274,30 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
      */
     private static BigDecimal parseValue(String raw) {
         String text = trimToNull(raw);
-        if (text == null) {
+        if (text == null || text.length() > MAX_NUMERIC_LENGTH) {
             return null;
         }
         try {
-            // 先四舍五入再判界，避免 9999999999999.999 进位后写入 DECIMAL(15,2) 溢出
-            BigDecimal value = new BigDecimal(text).setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+            BigDecimal parsed = new BigDecimal(text);
+            // 先按原始值判界：1e999999999 这类极端指数会在 setScale 时分配巨量中间结果
+            if (parsed.abs().compareTo(VALUE_ABS_LIMIT) >= 0) {
+                return null;
+            }
+            // 再四舍五入并复查，避免 9999999999999.999 进位后写入 DECIMAL(15,2) 溢出
+            BigDecimal value = parsed.setScale(VALUE_SCALE, RoundingMode.HALF_UP);
             if (value.abs().compareTo(VALUE_ABS_LIMIT) >= 0) {
                 return null;
             }
             return value;
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException | ArithmeticException e) {
+            // 非法格式或指数导致的溢出/下溢，均按非法值处理，不中断整批导入
             return null;
         }
     }
 
     /**
-     * 日期校验：支持 yyyy-MM-dd、yyyy/MM/dd、yyyy/M/d、yyyy-MM-dd HH:mm:ss。
+     * 日期校验：支持 yyyy-MM-dd、yyyy/MM/dd、yyyy/M/d、yyyy-MM-dd HH:mm:ss；
+     * 使用 STRICT 解析，非法日历日期（如 2 月 30 日）不会被自动纠正。
      */
     private static LocalDate parseDate(String raw) {
         String text = trimToNull(raw);

@@ -7,6 +7,7 @@ import com.marketai.backend.ai.datasource.DataSourceConnector;
 import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
+import com.marketai.backend.ai.datasource.util.DataSourceRateLimitException;
 import com.marketai.backend.ai.datasource.util.HttpUtils;
 import com.marketai.backend.ai.datasource.util.RobotsTxtChecker;
 import com.marketai.backend.ai.datasource.util.SentimentAnalyzer;
@@ -99,7 +100,8 @@ public class AppStoreReviewConnector implements DataSourceConnector {
      * 按项目的竞品 app 列表逐个抓取。
      * <p>
      * 单个 app 的 robots/403/HTTP 失败计入 degradedUnits 并继续；成功 app 的数据点正常返回。
-     * 全部 app 都降级时返回空的降级结果（不抛异常），由采集器记为 failed 而不是 success。
+     * 全部 app 都失败且最后一个失败是瞬时的（网络错误/5xx/429/限流）时向上抛出，由采集器重试；
+     * 其余永久性降级（robots/403/非法 appId）返回空的降级结果。
      */
     @Override
     public List<TrendDataPoint> fetchForProject(Project project, LocalDate startDate, LocalDate endDate,
@@ -117,6 +119,7 @@ public class AppStoreReviewConnector implements DataSourceConnector {
         List<TrendDataPoint> points = new ArrayList<>();
         int degradedUnits = 0;
         String degradedReason = null;
+        RuntimeException lastFailure = null;
         for (CompetitorApp competitorApp : project.getCompetitorApps()) {
             if (competitorApp == null) {
                 degradedUnits++;
@@ -138,11 +141,28 @@ public class AppStoreReviewConnector implements DataSourceConnector {
             } catch (RuntimeException e) {
                 degradedUnits++;
                 degradedReason = "robots/403 或请求失败";
+                lastFailure = e;
                 log.warn("[App Store] 竞品 app 抓取失败, 跳过: name={}, appId={}, error={}",
                         keyword, appId, e.getMessage());
             }
         }
+        // 没有任何 app 成功且最后失败是瞬时错误时向上抛，避免把网络故障伪装成永久降级
+        if (points.isEmpty() && lastFailure != null && isTransientFailure(lastFailure)) {
+            throw lastFailure;
+        }
         return new ProjectFetchResult(points, degradedUnits, degradedReason);
+    }
+
+    /** 瞬时失败：网络层错误（-1）、5xx、429 或限流等待超时，值得由采集器重试 */
+    private static boolean isTransientFailure(RuntimeException failure) {
+        if (failure instanceof DataSourceRateLimitException) {
+            return true;
+        }
+        if (failure instanceof DataSourceHttpException httpException) {
+            int statusCode = httpException.getStatusCode();
+            return statusCode == -1 || statusCode == 429 || statusCode >= 500;
+        }
+        return false;
     }
 
     @Override

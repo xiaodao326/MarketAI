@@ -25,6 +25,9 @@ public class CsvFileParser implements CustomFileParser {
     /** 默认数据行上限（不含表头） */
     static final int DEFAULT_MAX_ROWS = 50_000;
 
+    /** 列数上限，防止超宽文件造成内存放大 */
+    static final int MAX_COLUMNS = 200;
+
     private static final String BOM = "\uFEFF";
 
     private final int maxRows;
@@ -52,6 +55,9 @@ public class CsvFileParser implements CustomFileParser {
             String[] header = reader.readNext();
             if (header == null || header.length == 0) {
                 throw new IllegalArgumentException("CSV 文件为空或缺少表头");
+            }
+            if (header.length > MAX_COLUMNS) {
+                throw new IllegalArgumentException("CSV 列数超过上限 " + MAX_COLUMNS);
             }
             List<String> columns = new ArrayList<>(header.length);
             for (int i = 0; i < header.length; i++) {

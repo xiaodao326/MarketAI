@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -187,12 +188,28 @@ class AppStoreReviewConnectorTest {
     }
 
     @Test
-    @DisplayName("全部 app 失败时返回空的降级结果而不是抛异常")
-    void shouldReturnDegradedResultWhenAllAppsFail() {
+    @DisplayName("全部 app 因瞬时错误失败时抛出最后一个异常，交由采集器重试")
+    void shouldRethrowTransientFailureWhenAllAppsFail() {
+        DataSourceHttpException lastFailure = new DataSourceHttpException(500, "second failure");
         when(httpUtils.getXml(eq(pageUrl(WECHAT_APP_ID, 1)), anyMap()))
                 .thenThrow(new DataSourceHttpException(500, "first failure"));
         when(httpUtils.getXml(eq(pageUrl(QQ_APP_ID, 1)), anyMap()))
-                .thenThrow(new DataSourceHttpException(500, "second failure"));
+                .thenThrow(lastFailure);
+        Project project = projectWith(
+                new CompetitorApp("微信", WECHAT_APP_ID),
+                new CompetitorApp("QQ", QQ_APP_ID));
+
+        assertThatThrownBy(() -> connector.fetchForProjectResult(project, TODAY, TODAY, Map.of()))
+                .isSameAs(lastFailure);
+    }
+
+    @Test
+    @DisplayName("全部 app 因永久性错误降级时返回空的降级结果而不是抛异常")
+    void shouldReturnDegradedResultWhenAllAppsPermanentlyFail() {
+        when(httpUtils.getXml(eq(pageUrl(WECHAT_APP_ID, 1)), anyMap()))
+                .thenThrow(new DataSourceHttpException(403, "HTTP 403"));
+        when(httpUtils.getXml(eq(pageUrl(QQ_APP_ID, 1)), anyMap()))
+                .thenThrow(new DataSourceHttpException(403, "HTTP 403"));
         Project project = projectWith(
                 new CompetitorApp("微信", WECHAT_APP_ID),
                 new CompetitorApp("QQ", QQ_APP_ID));
