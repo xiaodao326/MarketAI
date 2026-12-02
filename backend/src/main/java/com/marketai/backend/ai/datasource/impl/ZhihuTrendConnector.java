@@ -1,0 +1,313 @@
+package com.marketai.backend.ai.datasource.impl;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.marketai.backend.ai.datasource.DataSourceConnector;
+import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
+import com.marketai.backend.ai.datasource.util.DataSourceHttpException;
+import com.marketai.backend.ai.datasource.util.HttpUtils;
+import com.marketai.backend.ai.datasource.util.RobotsTxtChecker;
+import com.marketai.backend.ai.datasource.util.SourceRateLimiter;
+import com.marketai.backend.entity.Project;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 知乎热榜连接器（真实接口）。
+ * <p>
+ * 数据来源：{@code GET https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50}，
+ * 响应中的 {@code data[]} 为当前热榜。每个项目只请求一次热榜，再匹配项目所有关键词；
+ * 每个关键词固定输出 {@code social_mentions}（命中条目关注数之和）与 {@code social_rank}
+ * （最佳排名，数组下标 + 1）两个点，未命中记 0。
+ * <p>
+ * {@code trend_data} 是日粒度，这里取的是当日首次采集的快照。
+ */
+@Slf4j
+@Component
+public class ZhihuTrendConnector implements DataSourceConnector {
+
+    private static final String DEFAULT_BASE_URL = "https://www.zhihu.com";
+    private static final String HOT_LIST_PATH = "/api/v3/feed/topstory/hot-lists/total";
+    private static final String DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+    private static final int DEFAULT_RATE_LIMIT_PER_MINUTE = 20;
+    private static final int DEFAULT_LIMIT = 50;
+    private static final int MAX_RAW_ITEMS = 5;
+
+    private static final String METRIC_MENTIONS = "social_mentions";
+    private static final String METRIC_RANK = "social_rank";
+
+    private final HttpUtils httpUtils;
+    private final SourceRateLimiter rateLimiter;
+    private final RobotsTxtChecker robotsTxtChecker;
+
+    public ZhihuTrendConnector(HttpUtils httpUtils,
+                               SourceRateLimiter rateLimiter,
+                               RobotsTxtChecker robotsTxtChecker) {
+        this.httpUtils = httpUtils;
+        this.rateLimiter = rateLimiter;
+        this.robotsTxtChecker = robotsTxtChecker;
+    }
+
+    @Override
+    public String getSourceName() {
+        return "zhihu";
+    }
+
+    @Override
+    public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate) {
+        return fetch(keyword, startDate, endDate, Map.of());
+    }
+
+    /**
+     * 单关键词采集，供单元测试与手动调用。项目级采集请使用 {@link #fetchForProject}。
+     */
+    @Override
+    public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate,
+                                      Map<String, Object> config) {
+        if (keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        return fetchPoints(List.of(keyword), config);
+    }
+
+    /**
+     * 项目级采集：每个项目只请求一次热榜，然后匹配所有非空关键词，
+     * 避免 rate_limit_per_minute 被关键词数量放大。
+     */
+    @Override
+    public List<TrendDataPoint> fetchForProject(Project project, LocalDate startDate, LocalDate endDate,
+                                                Map<String, Object> config) {
+        if (project == null || project.getKeywords() == null) {
+            return List.of();
+        }
+        List<String> keywords = project.getKeywords().stream()
+                .filter(keyword -> keyword != null && !keyword.isBlank())
+                .toList();
+        if (keywords.isEmpty()) {
+            return List.of();
+        }
+        return fetchPoints(keywords, config);
+    }
+
+    @Override
+    public boolean healthCheck() {
+        return healthCheck(Map.of());
+    }
+
+    @Override
+    public boolean healthCheck(Map<String, Object> config) {
+        String url = buildUrl(config);
+        String userAgent = resolveUserAgent(config);
+        try {
+            if (!robotsTxtChecker.isAllowed(url, userAgent, resolveRespectRobots(config))) {
+                log.warn("[知乎热榜] robots.txt 禁止抓取, 健康检查判为不健康: url={}", url);
+                return false;
+            }
+            // 健康检查也是一次真实逻辑请求, 同样占用限流令牌
+            rateLimiter.acquire(getSourceName(), resolveRateLimit(config));
+            JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent));
+            return root.path("data").isArray();
+        } catch (RuntimeException e) {
+            // 403/网络/结构异常统一视为不健康, 不向上抛
+            log.warn("[知乎热榜] 健康检查失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 一次热榜请求 + 关键词匹配，是所有采集入口的公共实现。
+     */
+    private List<TrendDataPoint> fetchPoints(List<String> keywords, Map<String, Object> config) {
+        String url = buildUrl(config);
+        String userAgent = resolveUserAgent(config);
+        if (!robotsTxtChecker.isAllowed(url, userAgent, resolveRespectRobots(config))) {
+            log.warn("[知乎热榜] robots.txt 禁止抓取, 跳过本次采集: url={}", url);
+            return List.of();
+        }
+
+        rateLimiter.acquire(getSourceName(), resolveRateLimit(config));
+
+        JsonNode root;
+        try {
+            root = httpUtils.getJson(url, buildHeaders(userAgent));
+        } catch (DataSourceHttpException e) {
+            // 知乎接口可能要求 Cookie/签名, 403 视为本次采集降级, 不触发采集器整体重试
+            if (e.getStatusCode() == 403) {
+                log.warn("[知乎热榜] 接口返回 403, 本次采集降级为空: {}", e.getMessage());
+                return List.of();
+            }
+            throw e;
+        }
+
+        JsonNode data = root.path("data");
+        if (!data.isArray()) {
+            throw new DataSourceHttpException(-1, "知乎热榜响应结构异常");
+        }
+
+        List<TrendDataPoint> points = new ArrayList<>(keywords.size() * 2);
+        for (String keyword : keywords) {
+            List<MatchedItem> matched = match(data, keyword);
+            // 未命中时仍输出两个 0 值点, 保证日趋势连续、缺口语义明确
+            long mentions = sumMentions(matched);
+            long rank = bestRank(matched);
+            String rawData = buildRawData(matched);
+            points.add(buildPoint(keyword, METRIC_MENTIONS, mentions, rawData));
+            points.add(buildPoint(keyword, METRIC_RANK, rank, rawData));
+        }
+        return points;
+    }
+
+    /**
+     * 在热榜中匹配关键词：关键词出现在 title 或 excerpt 即命中，
+     * 同时记录数组下标 + 1 作为排名。
+     */
+    private static List<MatchedItem> match(JsonNode data, String keyword) {
+        List<MatchedItem> matched = new ArrayList<>();
+        for (int i = 0; i < data.size(); i++) {
+            JsonNode item = data.get(i);
+            if (item == null || item.isNull()) {
+                continue;
+            }
+            JsonNode target = item.path("target");
+            String title = target.path("title").asText("");
+            String excerpt = target.path("excerpt").asText("");
+            if (title.contains(keyword) || excerpt.contains(keyword)) {
+                matched.add(new MatchedItem(item, i + 1));
+            }
+        }
+        return matched;
+    }
+
+    /**
+     * 关注数之和：优先 follower_count，字段缺失时回退 answer_count；
+     * 两者都缺失按 0 计，避免与关注数语义混淆。
+     */
+    private static long sumMentions(List<MatchedItem> matched) {
+        long total = 0;
+        for (MatchedItem matchedItem : matched) {
+            JsonNode metrics = matchedItem.item().path("target").path("metrics");
+            JsonNode followerCount = metrics.path("follower_count");
+            if (followerCount.isNumber()) {
+                total += followerCount.asLong();
+            } else {
+                total += Math.max(metrics.path("answer_count").asLong(0), 0);
+            }
+        }
+        return total;
+    }
+
+    /** 最佳排名取所有命中条目中的最小值（数组下标 + 1），无命中记 0 */
+    private static long bestRank(List<MatchedItem> matched) {
+        return matched.stream()
+                .mapToLong(MatchedItem::rank)
+                .min()
+                .orElse(0);
+    }
+
+    /** raw_data 保留命中条目数组（最多 5 条），未命中为 null */
+    private static String buildRawData(List<MatchedItem> matched) {
+        if (matched.isEmpty()) {
+            return null;
+        }
+        ArrayNode array = JsonNodeFactory.instance.arrayNode();
+        matched.stream()
+                .limit(MAX_RAW_ITEMS)
+                .forEach(matchedItem -> array.add(matchedItem.item()));
+        return array.toString();
+    }
+
+    private TrendDataPoint buildPoint(String keyword, String metricType, long value, String rawData) {
+        return TrendDataPoint.builder()
+                .keyword(keyword)
+                .source(getSourceName())
+                .metricType(metricType)
+                .value(BigDecimal.valueOf(value))
+                .dataDate(LocalDate.now())
+                .rawData(rawData)
+                .confidence(BigDecimal.ONE)
+                .build();
+    }
+
+    /** base_url 语义为 origin，剥掉结尾斜杠后再拼接固定路径与查询参数 */
+    private static String resolveBaseUrl(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("base_url");
+        String baseUrl = value == null || value.toString().isBlank()
+                ? DEFAULT_BASE_URL : value.toString().trim();
+        while (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        return baseUrl;
+    }
+
+    private static String buildUrl(Map<String, Object> config) {
+        return resolveBaseUrl(config) + HOT_LIST_PATH + "?limit=" + resolveLimit(config);
+    }
+
+    private static String resolveUserAgent(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("user_agent");
+        return value == null || value.toString().isBlank() ? DEFAULT_USER_AGENT : value.toString();
+    }
+
+    /** 配置值可能来自 JSON/数据库, 类型不固定, 统一按字符串解析并容错 */
+    private static int resolveRateLimit(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("rate_limit_per_minute");
+        if (value == null) {
+            return DEFAULT_RATE_LIMIT_PER_MINUTE;
+        }
+        try {
+            return Integer.parseInt(value.toString().trim());
+        } catch (NumberFormatException e) {
+            log.warn("[知乎热榜] rate_limit_per_minute 配置非法, 使用默认值 {}: {}",
+                    DEFAULT_RATE_LIMIT_PER_MINUTE, value);
+            return DEFAULT_RATE_LIMIT_PER_MINUTE;
+        }
+    }
+
+    private static int resolveLimit(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("limit");
+        if (value == null) {
+            return DEFAULT_LIMIT;
+        }
+        try {
+            int limit = Integer.parseInt(value.toString().trim());
+            return limit > 0 ? limit : DEFAULT_LIMIT;
+        } catch (NumberFormatException e) {
+            log.warn("[知乎热榜] limit 配置非法, 使用默认值 {}: {}", DEFAULT_LIMIT, value);
+            return DEFAULT_LIMIT;
+        }
+    }
+
+    /** 配置值可能是 Boolean 或字符串/数字, 统一容错解析 */
+    private static boolean resolveRespectRobots(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("respect_robots_txt");
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        String text = value.toString().trim();
+        return !("false".equalsIgnoreCase(text) || "0".equals(text)
+                || "no".equalsIgnoreCase(text) || "off".equalsIgnoreCase(text));
+    }
+
+    private static Map<String, String> buildHeaders(String userAgent) {
+        return Map.of(
+                "User-Agent", userAgent,
+                "Referer", "https://www.zhihu.com/hot",
+                "Accept", "application/json");
+    }
+
+    /** 命中的热榜条目及其排名（数组下标 + 1） */
+    private record MatchedItem(JsonNode item, int rank) {
+    }
+}
