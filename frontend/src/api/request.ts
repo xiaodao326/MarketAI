@@ -109,6 +109,8 @@ export async function v2upload<T>(
   onProgress?: (percent: number) => void,
 ): Promise<T> {
   const res = await v2Instance.post<ApiResponse<T>>(url, formData, {
+    // 上传与后端解析可能较慢,v2 上传单独放宽超时,不影响 v1 的 15s 默认
+    timeout: 120_000,
     headers: { 'Content-Type': null },
     onUploadProgress: (event) => {
       if (onProgress && event.total) {
