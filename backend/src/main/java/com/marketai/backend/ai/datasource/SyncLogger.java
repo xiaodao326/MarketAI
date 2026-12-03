@@ -37,13 +37,6 @@ public class SyncLogger {
     }
 
     /**
-     * 兼容仅需落库与统计的调用场景, 不发布 WebSocket 推送事件。
-     */
-    public SyncLogger(DataSyncLogMapper logMapper, TrendDataMapper trendDataMapper) {
-        this(logMapper, trendDataMapper, event -> { });
-    }
-
-    /**
      * 记录同步开始时间, 不落库。
      */
     public SyncContext start(Long sourceId, Long projectId, String syncType) {
