@@ -213,13 +213,46 @@ class DataSourceManagementServiceTest {
     }
 
     @Test
-    @DisplayName("同步间隔超出 1-168 时拒绝更新")
-    void shouldRejectInvalidSyncInterval() {
+    @DisplayName("同步间隔 0 表示仅手动，允许保存")
+    void shouldAcceptZeroSyncIntervalForManualMode() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(crypto.maskSensitive(any())).thenReturn(Map.of());
+        when(registry.hasConnector("weibo")).thenReturn(true);
+
+        UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
+        req.setSyncIntervalHours(0);
+
+        DataSourceVO vo = service.updateGlobalConfig("weibo", req);
+
+        ArgumentCaptor<DataSourceInfo> captor = ArgumentCaptor.forClass(DataSourceInfo.class);
+        verify(dataSourceMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getSyncIntervalHours()).isZero();
+        assertThat(vo.getSyncIntervalHours()).isZero();
+    }
+
+    @Test
+    @DisplayName("同步间隔小于 0 时拒绝更新")
+    void shouldRejectNegativeSyncInterval() {
         DataSourceInfo source = source(1L, "weibo", true, "{}");
         when(dataSourceMapper.selectOne(any())).thenReturn(source);
 
         UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
-        req.setSyncIntervalHours(0);
+        req.setSyncIntervalHours(-1);
+
+        assertThatThrownBy(() -> service.updateGlobalConfig("weibo", req))
+                .extracting("code").isEqualTo(6003);
+        verify(dataSourceMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("同步间隔大于 168 时拒绝更新")
+    void shouldRejectSyncIntervalAboveMax() {
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+
+        UpdateDataSourceConfigRequest req = new UpdateDataSourceConfigRequest();
+        req.setSyncIntervalHours(169);
 
         assertThatThrownBy(() -> service.updateGlobalConfig("weibo", req))
                 .extracting("code").isEqualTo(6003);
@@ -500,7 +533,9 @@ class DataSourceManagementServiceTest {
         when(dataSyncLogMapper.selectList(any())).thenReturn(List.of(
                 DataSyncLog.builder().sourceId(1L).status("success").recordsCount(10).startedAt(now).build(),
                 DataSyncLog.builder().sourceId(1L).status("failed").recordsCount(0).startedAt(now).build(),
-                DataSyncLog.builder().sourceId(2L).status("success").recordsCount(20).startedAt(now).build()));
+                DataSyncLog.builder().sourceId(2L).status("success").recordsCount(20).startedAt(now).build(),
+                // recordsCount 为 null 时按 0 计入，不影响记录数合计
+                DataSyncLog.builder().sourceId(2L).status("success").recordsCount(null).startedAt(now).build()));
         when(trendDataMapper.selectAvgConfidence(any(), any(LocalDate.class)))
                 .thenReturn(new BigDecimal("0.85"));
         when(syncLogger.getSourceStats(1L, 7)).thenReturn(SyncLogger.SourceStats.builder()
@@ -512,16 +547,19 @@ class DataSourceManagementServiceTest {
 
         assertThat(stats.getEnabledSourceCount()).isEqualTo(2);
         assertThat(stats.getErrorSourceCount()).isEqualTo(1);
-        assertThat(stats.getToday().getSyncs()).isEqualTo(3);
-        assertThat(stats.getToday().getSuccess()).isEqualTo(2);
+        assertThat(stats.getToday().getSyncs()).isEqualTo(4);
+        assertThat(stats.getToday().getSuccess()).isEqualTo(3);
         assertThat(stats.getToday().getFailed()).isEqualTo(1);
-        assertThat(stats.getLast7Days().getSuccessRate()).isCloseTo(2.0 / 3.0, within(1e-9));
+        assertThat(stats.getToday().getRecords()).isEqualTo(30L);
+        assertThat(stats.getLast7Days().getSuccessRate()).isCloseTo(3.0 / 4.0, within(1e-9));
         assertThat(stats.getLast7Days().getRecords()).isEqualTo(30L);
         assertThat(stats.getLast7Days().getAvgConfidence()).isEqualByComparingTo("0.85");
         assertThat(stats.getSources()).extracting(DataSourceStatsVO.SourceItem::getCode)
                 .containsExactly("weibo", "google_trends");
         assertThat(stats.getSources().get(0).getTodaySyncs()).isEqualTo(2L);
-        assertThat(stats.getSources().get(1).getTodaySyncs()).isEqualTo(1L);
+        assertThat(stats.getSources().get(1).getTodaySyncs()).isEqualTo(2L);
+        assertThat(stats.getSources().get(0).getTodayRecords()).isEqualTo(10L);
+        assertThat(stats.getSources().get(1).getTodayRecords()).isEqualTo(20L);
         assertThat(stats.getSources().get(0).getAvgConfidence()).isEqualByComparingTo("0.90");
 
         // 7 天窗口包含今天：起点应为 6 天前

@@ -35,6 +35,8 @@ public class DataSourceStatsVO {
         private long syncs;
         private long success;
         private long failed;
+        /** 今日同步日志 recordsCount 之和。 */
+        private long records;
     }
 
     /**
@@ -62,6 +64,8 @@ public class DataSourceStatsVO {
         private String status;
         private LocalDateTime lastSyncAt;
         private long todaySyncs;
+        /** 该数据源今日同步日志 recordsCount 之和。 */
+        private long todayRecords;
         private BigDecimal avgConfidence;
     }
 }

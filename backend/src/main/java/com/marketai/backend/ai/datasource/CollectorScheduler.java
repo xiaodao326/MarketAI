@@ -72,14 +72,19 @@ public class CollectorScheduler {
     /**
      * 判断数据源是否到期: 从未同步立即到期; 否则距上次同步超过有效间隔即到期。
      *
-     * <p>有效间隔 = min(24, max(1, syncIntervalHours) × 2^降频档位)。</p>
+     * <p>同步间隔为空或 {@code <= 0} 表示仅手动同步, 定时调度永不到期。
+     * 有效间隔 = min(24, max(1, syncIntervalHours) × 2^降频档位)。</p>
      */
     boolean isDue(DataSourceInfo source, LocalDateTime now) {
+        Integer intervalHours = source.getSyncIntervalHours();
+        if (intervalHours == null || intervalHours <= 0) {
+            return false;
+        }
         LocalDateTime lastSyncAt = source.getLastSyncAt();
         if (lastSyncAt == null) {
             return true;
         }
-        int baseHours = Math.max(1, source.getSyncIntervalHours());
+        int baseHours = Math.max(1, intervalHours);
         int effectiveHours = Math.min(MAX_INTERVAL_HOURS,
                 baseHours * (1 << healthChecker.getBackoffTier(source.getId())));
         return !lastSyncAt.plusHours(effectiveHours).isAfter(now);

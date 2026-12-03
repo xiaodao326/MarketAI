@@ -53,8 +53,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DataSourceManagementService {
 
-    /** 同步间隔合法范围（小时）。 */
-    private static final int MIN_SYNC_INTERVAL_HOURS = 1;
+    /** 同步间隔合法范围（小时）；0 表示仅手动同步。 */
+    private static final int MIN_SYNC_INTERVAL_HOURS = 0;
     private static final int MAX_SYNC_INTERVAL_HOURS = 168;
 
     private final DataSourceMapper dataSourceMapper;
@@ -380,9 +380,7 @@ public class DataSourceManagementService {
         long total = logs.size();
         long success = countByStatus(logs, "success");
         long failed = countByStatus(logs, "failed");
-        long records = logs.stream()
-                .mapToLong(log -> log.getRecordsCount() == null ? 0 : log.getRecordsCount())
-                .sum();
+        long records = logs.stream().mapToLong(this::recordsCount).sum();
 
         LocalDateTime todayStart = today.atStartOfDay();
         List<DataSyncLog> todayLogs = logs.stream()
@@ -391,6 +389,11 @@ public class DataSourceManagementService {
         Map<Long, Long> todayBySource = todayLogs.stream()
                 .filter(log -> log.getSourceId() != null)
                 .collect(Collectors.groupingBy(DataSyncLog::getSourceId, Collectors.counting()));
+        long todayRecords = todayLogs.stream().mapToLong(this::recordsCount).sum();
+        Map<Long, Long> todayRecordsBySource = todayLogs.stream()
+                .filter(log -> log.getSourceId() != null)
+                .collect(Collectors.groupingBy(DataSyncLog::getSourceId,
+                        Collectors.summingLong(this::recordsCount)));
 
         BigDecimal avgConfidence = trendDataMapper.selectAvgConfidence(null, windowStart);
         if (avgConfidence == null) {
@@ -412,6 +415,7 @@ public class DataSourceManagementService {
                     .status(source.getStatus())
                     .lastSyncAt(source.getLastSyncAt())
                     .todaySyncs(todayBySource.getOrDefault(source.getId(), 0L))
+                    .todayRecords(todayRecordsBySource.getOrDefault(source.getId(), 0L))
                     .avgConfidence(sourceConfidence)
                     .build());
         }
@@ -427,6 +431,7 @@ public class DataSourceManagementService {
                         .syncs(todayLogs.size())
                         .success(countByStatus(todayLogs, "success"))
                         .failed(countByStatus(todayLogs, "failed"))
+                        .records(todayRecords)
                         .build())
                 .last7Days(DataSourceStatsVO.Period.builder()
                         .successRate(total == 0 ? 0.0 : (double) success / total)
@@ -609,5 +614,12 @@ public class DataSourceManagementService {
      */
     private long countByStatus(List<DataSyncLog> logs, String status) {
         return logs.stream().filter(log -> status.equals(log.getStatus())).count();
+    }
+
+    /**
+     * 单条日志的记录数；null 视为 0。
+     */
+    private long recordsCount(DataSyncLog log) {
+        return log.getRecordsCount() == null ? 0L : log.getRecordsCount();
     }
 }

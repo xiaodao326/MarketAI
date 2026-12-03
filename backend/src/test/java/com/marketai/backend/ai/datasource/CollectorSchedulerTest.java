@@ -53,6 +53,23 @@ class CollectorSchedulerTest {
     }
 
     @Test
+    @DisplayName("同步间隔为 0 表示仅手动，即使从未同步也不到期")
+    void shouldNeverBeDueForManualInterval() {
+        CollectorScheduler scheduler = newScheduler();
+        assertThat(scheduler.isDue(source(null, 0), now())).isFalse();
+        assertThat(scheduler.isDue(source(now().minusDays(30), 0), now())).isFalse();
+    }
+
+    @Test
+    @DisplayName("同步间隔为 null 时按仅手动处理，不到期")
+    void shouldNeverBeDueForNullInterval() {
+        DataSourceInfo source = source(null, 6);
+        source.setSyncIntervalHours(null);
+
+        assertThat(newScheduler().isDue(source, now())).isFalse();
+    }
+
+    @Test
     @DisplayName("降频档位 1 使间隔翻倍为 12 小时")
     void shouldApplyBackoffTier() {
         when(healthChecker.getBackoffTier(1L)).thenReturn(1); // 6h * 2 = 12h
