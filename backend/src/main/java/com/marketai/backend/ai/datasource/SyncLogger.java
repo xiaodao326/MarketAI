@@ -8,7 +8,6 @@ import com.marketai.backend.mapper.DataSyncLogMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
 import lombok.Builder;
 import lombok.Getter;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
@@ -30,7 +29,6 @@ public class SyncLogger {
     private final TrendDataMapper trendDataMapper;
     private final ApplicationEventPublisher publisher;
 
-    @Autowired
     public SyncLogger(DataSyncLogMapper logMapper, TrendDataMapper trendDataMapper,
                       ApplicationEventPublisher publisher) {
         this.logMapper = logMapper;

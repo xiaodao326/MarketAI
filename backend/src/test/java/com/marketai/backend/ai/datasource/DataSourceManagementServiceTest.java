@@ -32,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -506,7 +507,8 @@ class DataSourceManagementServiceTest {
         TableInfoHelper.initTableInfo(
                 new MapperBuilderAssistant(new MybatisConfiguration(), ""), DataSyncLog.class);
         DataSyncLogMapper logMapper = mock(DataSyncLogMapper.class);
-        SyncLogger realLogger = new SyncLogger(logMapper, mock(TrendDataMapper.class));
+        SyncLogger realLogger = new SyncLogger(logMapper, mock(TrendDataMapper.class),
+                mock(ApplicationEventPublisher.class));
         DataSourceManagementService adminService = new DataSourceManagementService(
                 dataSourceMapper, userConfigMapper, dataSyncLogMapper, projectMapper,
                 registry, crypto, realLogger, trendDataMapper, new ObjectMapper());
