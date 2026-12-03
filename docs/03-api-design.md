@@ -1,6 +1,6 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 | 最后更新: 2026-12-02
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 | 最后更新: 2026-12-03
 
 ## 基础约定
 
@@ -193,19 +193,21 @@ KEYWORD_LIMIT(2003, "项目关键词总数不能超过20个"),
 
 ### 多数据源管理 (`/api/v2/datasources`) — Phase 2
 
-基础路径 `/api/v2/datasources`，统一返回 `Result<T>`。管理员判定沿用 `marketai.admin.emails`（逗号分隔邮箱，区分大小写）；非管理员访问管理接口返回 `403`（HTTP 200 + `code=403`）。
+基础路径 `/api/v2/datasources`，统一返回 `Result<T>`。管理员判定沿用 `marketai.admin.emails`（逗号分隔邮箱，区分大小写），并通过登录/`/me` 响应中的 `isAdmin` 下发给前端；非管理员访问管理接口返回 `403`（HTTP 200 + `code=403`）。`GET /` 与 `GET /stats` 仅管理员可用，`GET /my` 保持登录用户可用，`GET /sync-logs` 为管理员看全部、普通用户只看自己项目。
+
+`syncIntervalHours` 合法范围 **0–168**；`0` 表示**仅手动**同步（调度器跳过，`enabled` 仍为 `true`，`POST /{code}/sync` 仍可用）。
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
-| GET | `/` | 登录用户 | 所有数据源及状态，`config` 已脱敏 |
+| GET | `/` | 管理员 | 所有数据源及状态，`config` 已脱敏 |
 | GET | `/my` | 登录用户 | 当前用户视角的数据源配置与有效启用状态 |
-| PUT | `/{code}/config` | 管理员 | 更新全局配置与同步间隔（1–168 小时） |
+| PUT | `/{code}/config` | 管理员 | 更新全局配置与同步间隔（0–168 小时；0 表示仅手动） |
 | PUT | `/{code}/my` | 登录用户 | 新增/更新当前用户配置 |
 | POST | `/{code}/test` | 管理员 | 用全局配置测试连通性，返回健康状态与耗时 |
 | POST | `/{code}/enable` | 管理员 | 启用/禁用；无连接器时禁止启用 |
 | POST | `/{code}/sync?projectId=` | 登录用户 / 管理员 | 带 `projectId` 校验项目归属；不带时仅管理员可全量同步 |
 | GET | `/sync-logs` | 登录用户 / 管理员 | 分页日志；管理员看全部，普通用户只看自己项目的 |
-| GET | `/stats?days=7` | 登录用户 | 统计今日同步、近 N 天成功率与平均可信度、异常源 |
+| GET | `/stats?days=7` | 管理员 | 统计今日同步、近 N 天成功率与平均可信度、异常源 |
 
 #### 请求 / 响应示例
 
@@ -344,14 +346,16 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
   "data": {
     "enabledSourceCount": 2,
     "errorSourceCount": 0,
-    "today": { "syncs": 12, "success": 10, "failed": 2 },
+    "today": { "syncs": 12, "success": 10, "failed": 2, "records": 1580 },
     "last7Days": { "successRate": 0.83, "records": 1234, "avgConfidence": 0.91 },
     "sources": [
-      { "code": "baidu_index", "status": "healthy", "lastSyncAt": "2026-12-01 09:00:00", "todaySyncs": 6, "avgConfidence": 0.60 }
+      { "code": "baidu_index", "status": "healthy", "lastSyncAt": "2026-12-01 09:00:00", "todaySyncs": 6, "todayRecords": 720, "avgConfidence": 0.60 }
     ]
   }
 }
 ```
+
+`today.records` 为今日全部同步日志的 `recordsCount` 之和；`sources[].todayRecords` 为对应数据源今日 `recordsCount` 之和。
 
 #### 数据源错误码 (6xxx)
 
@@ -368,7 +372,7 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
 
 #### 自定义数据上传 (`/api/v2/datasources/custom`)
 
-上传 CSV / Excel / JSON，并按列映射把数值导入指定项目的 `trend_data`（`source=custom_upload`、`metric_type=custom_metric`、`confidence=1.00`）。两个接口均为 `multipart/form-data`，需要登录；`/upload` 还要求当前用户是 `projectId` 的所有者。
+上传 CSV / Excel / JSON，并按列映射把数值导入指定项目的 `trend_data`（`source=custom_upload`、`metric_type=custom_metric`、`confidence=1.00`）。两个接口均为 `multipart/form-data`，需要登录；`/upload` 还要求当前用户是 `projectId` 的所有者。管理员从 `/settings/datasources` 上传向导选择项目时，只会加载其**自己的非归档项目**（草稿 `status=0` + 活跃 `status=1`，排除归档 `status=2`），不放开归属校验。
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
@@ -444,6 +448,8 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 - `skippedRows = totalRows - importedRows - invalidRows`，即被唯一索引 `uk_trend_data` 忽略的重复行。
 - 非法行不会阻断整批导入；重复行由 `INSERT IGNORE` 静默跳过。
 
+上传完成（解析与列映射通过后）会写入一条 `data_sync_logs`：`source=custom_upload`、`sync_type=manual`、`recordsCount=importedRows`，状态为 `success`（全部导入）/ `partial`（部分导入）/ `failed`（未导入任何行）。该日志会进入今日数据量、统计与 `/ws/sync-logs` 实时推送；解析或列映射阶段失败时不写日志，直接返回 `6003`。
+
 上传相关错误码：
 
 | 码 | 含义 |
@@ -478,6 +484,33 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 - 源级聚合事件（`sync_started` / `sync_completed` / `sync_failed`）广播给所有已认证连接，`projectId` 为 `null`，`message` 只包含通用计数；项目级进度事件只推送给项目所有者，`projectId` 为具体项目。
 
 事件类型：`sync_started` / `sync_progress` / `sync_completed` / `sync_failed`。受浏览器 WebSocket API 限制，token 通过查询串传递，可能进入访问日志。
+
+#### WebSocket 实时同步日志
+
+端点：`/ws/sync-logs?token=<JWT>`，**仅管理员连接会收到消息**；普通用户即使握手成功也不会被推送，避免租户信息泄露。握手同样校验 JWT 签名、Redis 中的 token 一致性与用户状态。
+
+每条 `data_sync_logs` 落库后推送一条 JSON（字段与 `SyncLogMessage` 一致）：
+
+```json
+{
+  "id": 101,
+  "sourceId": 3,
+  "sourceCode": "weibo",
+  "sourceName": "微博热搜",
+  "projectId": 12,
+  "syncType": "scheduled",
+  "status": "success",
+  "recordsCount": 14,
+  "errorMessage": null,
+  "durationMs": 820,
+  "startedAt": "2026-12-03 10:00:00",
+  "completedAt": "2026-12-03 10:00:01"
+}
+```
+
+- `syncType` 取值 `scheduled` / `manual`；`status` 取值 `success` / `failed` / `partial`；`projectId` 为 `null` 表示全量同步。
+- 仅负责增量推送，不持久化/回放；页面首次加载仍通过 `GET /sync-logs` 拉取最近日志。
+- 前端页面 `/settings/datasources`（路由 `datasource-settings`，`requiresAdmin`）使用 `@vueuse/core` 的 `useWebSocket` 连接，断线自动重连；非管理员访问会被重定向且侧边栏不显示入口。
 
 ### LLM (`/api/v1/llm`)
 
