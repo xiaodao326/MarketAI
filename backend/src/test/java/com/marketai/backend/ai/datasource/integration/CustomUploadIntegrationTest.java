@@ -1,6 +1,7 @@
 package com.marketai.backend.ai.datasource.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.SyncLogger;
 import com.marketai.backend.ai.datasource.custom.CsvFileParser;
 import com.marketai.backend.ai.datasource.custom.ExcelFileParser;
 import com.marketai.backend.ai.datasource.custom.JsonFileParser;
@@ -70,6 +71,9 @@ class CustomUploadIntegrationTest {
     @Mock
     private TrendDataMapper trendDataMapper;
 
+    @Mock
+    private SyncLogger syncLogger;
+
     private CustomDataSourceServiceImpl service;
     private ObjectMapper objectMapper;
 
@@ -81,7 +85,8 @@ class CustomUploadIntegrationTest {
                 dataSourceMapper,
                 trendDataMapper,
                 objectMapper,
-                List.of(new CsvFileParser(), new ExcelFileParser(), new JsonFileParser()));
+                List.of(new CsvFileParser(), new ExcelFileParser(), new JsonFileParser()),
+                syncLogger);
     }
 
     @Test
