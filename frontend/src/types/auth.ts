@@ -19,6 +19,7 @@ export interface LoginResponse {
   email: string
   nickname: string
   avatarUrl: string | null
+  isAdmin: boolean
   token: string
 }
 
@@ -27,6 +28,7 @@ export interface UserInfo {
   email: string
   nickname: string
   avatarUrl: string | null
+  isAdmin: boolean
   createdAt: string
 }
 

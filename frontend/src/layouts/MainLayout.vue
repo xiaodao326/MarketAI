@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useAppStore } from '@/stores/app'
@@ -18,6 +18,7 @@ import {
   BellIcon,
   Cog6ToothIcon,
   Bars3Icon,
+  CircleStackIcon,
 } from '@heroicons/vue/24/outline'
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue'
 import Breadcrumb from '@/components/common/Breadcrumb.vue'
@@ -36,10 +37,19 @@ interface NavItem {
   match?: (path: string) => boolean
 }
 
-const primaryNav: NavItem[] = [
+// 主导航；数据源管理仅管理员可见
+const primaryNav = computed<NavItem[]>(() => [
   { path: '/dashboard', label: '工作台', icon: HomeIcon },
   { path: '/projects', label: '项目', icon: FolderIcon, match: (p) => p === '/projects' || /^\/projects\/?$/.test(p) },
-]
+  ...(userStore.isAdmin
+    ? [{ path: '/settings/datasources', label: '数据源', icon: CircleStackIcon }]
+    : []),
+])
+
+// 旧版本缓存的 userInfo 可能缺少 isAdmin，先补齐再决定是否展示管理入口
+onMounted(() => {
+  userStore.ensureUserInfo().catch(() => {})
+})
 
 // 当前项目的子模块导航 — 仅在 /projects/:id/* 下显示
 const projectNav = computed(() => {

@@ -11,6 +11,9 @@ export const useUserStore = defineStore('user', () => {
 
   const isLoggedIn = computed(() => !!token.value)
 
+  // 管理员标识由后端下发（marketai.admin.emails），用于控制管理页面与侧边栏入口
+  const isAdmin = computed(() => !!userInfo.value?.isAdmin)
+
   // 持久化到 localStorage
   watch(token, (val) => {
     if (val) {
@@ -36,6 +39,7 @@ export const useUserStore = defineStore('user', () => {
       email: res.email,
       nickname: res.nickname,
       avatarUrl: res.avatarUrl,
+      isAdmin: res.isAdmin,
       createdAt: '',
     }
   }
@@ -49,6 +53,19 @@ export const useUserStore = defineStore('user', () => {
   async function fetchUserInfo() {
     const info = await authApi.getMe()
     userInfo.value = info
+  }
+
+  /**
+   * 确保 userInfo 已加载且带有 isAdmin 字段。
+   * 旧版本缓存的 userInfo 没有 isAdmin，刷新页面后需要重新拉取，
+   * 否则管理员会被误判为非管理员。
+   */
+  async function ensureUserInfo(): Promise<UserInfo | null> {
+    if (!token.value) return userInfo.value
+    if (!userInfo.value || typeof userInfo.value.isAdmin !== 'boolean') {
+      await fetchUserInfo()
+    }
+    return userInfo.value
   }
 
   async function logout() {
@@ -65,9 +82,11 @@ export const useUserStore = defineStore('user', () => {
     token,
     userInfo,
     isLoggedIn,
+    isAdmin,
     login,
     register,
     fetchUserInfo,
+    ensureUserInfo,
     logout,
   }
 })

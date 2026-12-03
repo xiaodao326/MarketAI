@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { toast } from '@/utils/feedback'
+import type { UserInfo } from '@/types/auth'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -62,6 +64,17 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '竞品分析', requiresAuth: true, breadcrumb: ['项目', ':project', '竞品分析'] },
   },
   {
+    path: '/settings/datasources',
+    name: 'datasource-settings',
+    component: () => import('@/views/datasources/DataSourceView.vue'),
+    meta: {
+      title: '数据源管理',
+      requiresAuth: true,
+      requiresAdmin: true,
+      breadcrumb: ['设置', '数据源管理'],
+    },
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/views/NotFoundView.vue'),
@@ -75,15 +88,33 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-// 路由守卫：认证检查
-router.beforeEach((to, _from, next) => {
+// 路由守卫：认证与管理员权限检查
+router.beforeEach(async (to, _from, next) => {
   document.title = `${to.meta.title || 'MarketAI'} · MarketAI`
 
   const userStore = useUserStore()
 
   if (to.meta.requiresAuth && !userStore.isLoggedIn) {
     next({ name: 'login', query: { redirect: to.fullPath } })
-  } else if (to.meta.guest && userStore.isLoggedIn) {
+    return
+  }
+
+  // 管理员页面：先确保用户信息已加载（刷新后 userInfo 可能缺少 isAdmin），再判断权限
+  if (to.meta.requiresAdmin) {
+    let info: UserInfo | null = null
+    try {
+      info = await userStore.ensureUserInfo()
+    } catch {
+      info = null
+    }
+    if (!info?.isAdmin) {
+      toast.warning('仅管理员可访问数据源管理')
+      next({ name: 'dashboard' })
+      return
+    }
+  }
+
+  if (to.meta.guest && userStore.isLoggedIn) {
     next({ name: 'dashboard' })
   } else {
     next()
