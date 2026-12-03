@@ -370,6 +370,9 @@ async function handleUpload(): Promise<void> {
       toast.warning(
         `已导入 ${result.importedRows} 行，跳过 ${result.skippedRows} 行，无效 ${result.invalidRows} 行`,
       )
+    } else if (result.skippedRows > 0 && result.invalidRows === 0) {
+      // 全部为重复数据，没有新增行也没有无效行
+      toast.warning(`没有新增数据，${result.skippedRows} 行与已有数据重复已跳过`)
     } else {
       toast.error(`导入失败：${result.invalidRows} 行数据无效，请检查列映射或文件内容`)
     }

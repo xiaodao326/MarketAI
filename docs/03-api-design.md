@@ -503,11 +503,12 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
   "recordsCount": 14,
   "errorMessage": null,
   "durationMs": 820,
-  "startedAt": "2026-12-03 10:00:00",
-  "completedAt": "2026-12-03 10:00:01"
+  "startedAt": "2026-12-03T10:00:00",
+  "completedAt": "2026-12-03T10:00:01"
 }
 ```
 
+- 所有时间字段为 ISO-8601 格式（`yyyy-MM-ddTHH:mm:ss`）。
 - `syncType` 取值 `scheduled` / `manual`；`status` 取值 `success` / `failed` / `partial`；`projectId` 为 `null` 表示全量同步。
 - 仅负责增量推送，不持久化/回放；页面首次加载仍通过 `GET /sync-logs` 拉取最近日志。
 - 前端页面 `/settings/datasources`（路由 `datasource-settings`，`requiresAdmin`）使用 `@vueuse/core` 的 `useWebSocket` 连接，断线自动重连；非管理员访问会被重定向且侧边栏不显示入口。

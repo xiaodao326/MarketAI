@@ -52,6 +52,8 @@ const syncIntervalHours = ref(24)
 
 const testing = ref(false)
 const saving = ref(false)
+/** 每次打开/切换数据源或发起新测试都递增，用于丢弃陈旧响应 */
+let testRunId = 0
 const enabling = ref(false)
 const testResult = ref<TestResult | null>(null)
 const errorMessage = ref('')
@@ -101,6 +103,9 @@ function normalizeInterval(value: number | null | undefined): number {
 
 /** 打开弹窗或切换数据源时，从 source.config 初始化表单 */
 function initForm(): void {
+  // 使进行中的测试请求失效，并复位测试状态
+  testRunId++
+  testing.value = false
   const source = props.source
   if (!source) {
     formValues.value = {}
@@ -139,6 +144,15 @@ watch(
     if (props.open) initForm()
   },
   { immediate: true },
+)
+
+// 表单改动后，之前的测试结果不再对应当前配置，清除以免误导
+watch(
+  [formValues, switchValues],
+  () => {
+    testResult.value = null
+  },
+  { deep: true },
 )
 
 function isSwitchOn(key: string): boolean {
@@ -188,14 +202,21 @@ function handleClose(): void {
 async function handleTest(): Promise<void> {
   const source = props.source
   if (!source || !source.connectorAvailable || testing.value || busy.value) return
+  const runId = ++testRunId
+  const code = source.code
   testing.value = true
   testResult.value = null
+  /** 请求返回时弹窗已关闭、切换了数据源或又发起了新测试，则不写入结果 */
+  const isCurrent = () => runId === testRunId && props.open && props.source?.code === code
   try {
-    testResult.value = await testConnection(source.code)
+    const result = await testConnection(code)
+    if (isCurrent()) testResult.value = result
   } catch (error) {
-    testResult.value = { healthy: false, latencyMs: 0, message: getErrorMessage(error) }
+    if (isCurrent()) {
+      testResult.value = { healthy: false, latencyMs: 0, message: getErrorMessage(error) }
+    }
   } finally {
-    testing.value = false
+    if (runId === testRunId) testing.value = false
   }
 }
 

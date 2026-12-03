@@ -198,6 +198,14 @@ export const SOURCE_META: Record<string, SourceMeta> = {
         description: '请求时使用的浏览器标识',
       },
       {
+        key: 'limit',
+        label: '热榜条数',
+        type: 'number',
+        min: 1,
+        placeholder: '50',
+        description: '单次请求知乎热榜的条目上限',
+      },
+      {
         key: 'rate_limit_per_minute',
         label: '每分钟请求上限',
         type: 'number',
@@ -250,6 +258,13 @@ export const SOURCE_META: Record<string, SourceMeta> = {
         type: 'text',
         placeholder: 'https://itunes.apple.com',
         description: '数据源接口的 origin 地址',
+      },
+      {
+        key: 'user_agent',
+        label: 'User-Agent',
+        type: 'text',
+        placeholder: 'Mozilla/5.0 ...',
+        description: '请求 iTunes 接口时使用的浏览器标识',
       },
       {
         key: 'page_limit',

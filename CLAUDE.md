@@ -121,7 +121,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 ### 数据源管理页（Phase 2.2）
 
 - `/settings/datasources` 是**管理员专属**页面（路由 `meta.requiresAdmin`，侧边栏仅 `userStore.isAdmin` 显示）。`isAdmin` 由后端 `AdminChecker` 判定并随登录/`/me` 下发；路由守卫在 token 存在但 `userInfo` 缺少 `isAdmin` 时先 `ensureUserInfo()` 再判断，避免刷新后被误重定向。
-- `GET /api/v2/datasources`、`GET /api/v2/datasources/stats`、配置/测试/启停均为管理员接口；`GET /my` 仍为登录用户；`GET /sync-logs` 管理员看全部、普通用户只看自己项目。前端 v2 请求走 `request.ts` 的 `createClient('/api/v2')` 导出，不复用 v1 路径。
+- `GET /api/v2/datasources`、`GET /api/v2/datasources/stats`、配置/测试/启停均为管理员接口；`GET /my` 仍为登录用户；`GET /sync-logs` 管理员看全部、普通用户只看自己项目。前端 v2 请求通过 `request.ts` 导出的 `v2get/v2post/v2put/v2upload`（内部 `createClient('/api/v2')`，不单独导出）发起，不复用 v1 路径。
 - 实时日志：后端 `/ws/sync-logs` 只向 `isAdmin=true` 的会话推送 `SyncLogMessage`（`SyncLogger` 落库后发布 `SyncLogCreatedEvent`，失败不影响采集）；前端用 `@vueuse/core` 的 `useWebSocket` 连接并自动重连，Vite `/ws` 与 Nginx `/ws/` 需转发 Upgrade。
 - `syncIntervalHours=0` 表示**仅手动**：调度器跳过 0，但 `enabled` 仍为 true，手动同步接口可用；合法范围 0–168。
 - 自定义上传成功后由 `CustomDataSourceServiceImpl` 调用 `SyncLogger` 写一条 `sync_type=manual`、`source=custom_upload`、`recordsCount=importedRows` 的日志（success/partial/failed），因此会计入今日数据量、统计和实时日志。上传向导只加载当前管理员自己的非归档项目（`status != 2`）。

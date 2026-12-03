@@ -58,8 +58,13 @@ const categoryGroups = computed(() => {
 
 const statCards = computed<StatCard[]>(() => {
   const data = stats.value
-  const rawConfidence = Number(data?.last7Days.avgConfidence)
-  const quality = Number.isFinite(rawConfidence) ? `${(rawConfidence * 100).toFixed(1)}%` : '—'
+  const last7Days = data?.last7Days
+  const rawConfidence = Number(last7Days?.avgConfidence)
+  // 近 7 天无记录或平均置信度为 0 时无意义，展示 — 而不是 0.0%
+  const quality =
+    last7Days && last7Days.records > 0 && Number.isFinite(rawConfidence) && rawConfidence > 0
+      ? `${(rawConfidence * 100).toFixed(1)}%`
+      : '—'
   const today = data?.today
 
   return [
@@ -148,6 +153,13 @@ async function handleToggle(source: DataSource): Promise<void> {
 
 async function handleSync(source: DataSource): Promise<void> {
   if (activeCode.value) return
+
+  const ok = await confirm(
+    `将立即触发「${source.name}」同步，采集结果会写入项目趋势数据。`,
+    '立即同步',
+    { type: 'info', confirmText: '同步' },
+  )
+  if (!ok) return
 
   activeCode.value = source.code
   try {
