@@ -1,6 +1,8 @@
 package com.marketai.backend.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.AllArgsConstructor;
@@ -26,8 +28,12 @@ public class Report {
 
     private String title;
 
+    /** 允许更新为空（清空模板关联） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String templateCode;
 
+    /** 允许更新为空（清空描述） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
 
     /** 封面配置: {subtitle,brandLogo,brandColor} */

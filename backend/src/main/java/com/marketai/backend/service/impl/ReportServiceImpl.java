@@ -20,6 +20,8 @@ import com.marketai.backend.vo.report.ReportVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+
 /**
  * 报告服务实现：CRUD、归属校验与版本自增。
  * <p>版本号每次成功更新 +1；归档不改变版本号；列表默认排除已归档报告。</p>
@@ -126,10 +128,11 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
             report.setTitle(title);
         }
         if (request.getDescription() != null) {
-            report.setDescription(request.getDescription().isBlank() ? null : request.getDescription());
+            String description = request.getDescription().trim();
+            report.setDescription(description.isEmpty() ? null : description);
         }
         if (request.getTemplateCode() != null) {
-            String templateCode = blankToNull(request.getTemplateCode());
+            String templateCode = blankToNull(request.getTemplateCode().trim());
             if (templateCode != null) {
                 requireTemplate(templateCode);
             }
@@ -149,6 +152,8 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
         }
 
         report.setVersion(report.getVersion() + 1);
+        // 显式刷新更新时间，避免把旧值写回 SET 子句而抑制数据库 ON UPDATE CURRENT_TIMESTAMP
+        report.setUpdatedAt(LocalDateTime.now());
         updateById(report);
         return toVO(getById(reportId));
     }
@@ -160,6 +165,8 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
             return;
         }
         report.setStatus(ARCHIVED_STATUS);
+        // 归档同样需要刷新更新时间，保证列表按最近操作排序
+        report.setUpdatedAt(LocalDateTime.now());
         updateById(report);
     }
 

@@ -1,8 +1,11 @@
 package com.marketai.backend.service.impl;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.config.GlobalConfig;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -30,6 +33,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -177,6 +181,24 @@ class ReportServiceImplTest {
     }
 
     @Test
+    @DisplayName("未指定模板且未传 blocks 时保存空内容块")
+    void shouldCreateEmptyBlocksWhenNoTemplateAndBlocksNull() {
+        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, USER_ID));
+        when(reportMapper.insert(any(Report.class))).thenReturn(1);
+
+        CreateReportRequest req = new CreateReportRequest();
+        req.setProjectId(PROJECT_ID);
+        req.setTitle("测试报告");
+
+        service.create(USER_ID, req);
+
+        ArgumentCaptor<Report> captor = ArgumentCaptor.forClass(Report.class);
+        verify(reportMapper).insert(captor.capture());
+        assertThat(captor.getValue().getBlocks()).isEqualTo("[]");
+        assertThat(captor.getValue().getTemplateCode()).isNull();
+    }
+
+    @Test
     @DisplayName("更新时清空 templateCode 且版本号自增")
     void shouldIncrementVersionAndClearTemplateCode() {
         Report existing = report(1L, USER_ID, 3);
@@ -191,6 +213,74 @@ class ReportServiceImplTest {
 
         assertThat(existing.getTemplateCode()).isNull();
         assertThat(existing.getVersion()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("更新时刷新 updatedAt")
+    void shouldRefreshUpdatedAtOnUpdate() {
+        Report existing = report(1L, USER_ID, 3);
+        LocalDateTime old = LocalDateTime.of(2020, 1, 1, 0, 0);
+        existing.setUpdatedAt(old);
+        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+
+        UpdateReportRequest req = new UpdateReportRequest();
+        req.setStatus("published");
+
+        service.update(USER_ID, 1L, req);
+
+        assertThat(existing.getUpdatedAt()).isAfter(old);
+    }
+
+    @Test
+    @DisplayName("更新时 trim templateCode 与 description")
+    void shouldTrimTemplateCodeAndDescriptionOnUpdate() {
+        Report existing = report(1L, USER_ID, 1);
+        existing.setTemplateCode("old_template");
+        existing.setDescription("旧描述");
+        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(templateMapper.selectOne(any())).thenReturn(templateWithBlocks("full_analysis"));
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+
+        UpdateReportRequest req = new UpdateReportRequest();
+        req.setTemplateCode("  full_analysis  ");
+        req.setDescription("  新描述  ");
+
+        service.update(USER_ID, 1L, req);
+
+        assertThat(existing.getTemplateCode()).isEqualTo("full_analysis");
+        assertThat(existing.getDescription()).isEqualTo("新描述");
+    }
+
+    @Test
+    @DisplayName("更新时 description 空白清空")
+    void shouldClearDescriptionWhenBlankOnUpdate() {
+        Report existing = report(1L, USER_ID, 1);
+        existing.setDescription("旧描述");
+        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+
+        UpdateReportRequest req = new UpdateReportRequest();
+        req.setDescription("   ");
+
+        service.update(USER_ID, 1L, req);
+
+        assertThat(existing.getDescription()).isNull();
+    }
+
+    @Test
+    @DisplayName("更新他人报告返回 7002")
+    void shouldRejectUpdateForAnotherUser() {
+        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+
+        UpdateReportRequest req = new UpdateReportRequest();
+        req.setTitle("恶意修改");
+
+        assertThatThrownBy(() -> service.update(OTHER_USER_ID, 1L, req))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 7002);
+
+        verify(reportMapper, never()).updateById(any());
     }
 
     @Test
@@ -261,6 +351,33 @@ class ReportServiceImplTest {
     }
 
     @Test
+    @DisplayName("归档时刷新 updatedAt")
+    void shouldRefreshUpdatedAtOnArchive() {
+        Report existing = report(1L, USER_ID, 3);
+        existing.setStatus("draft");
+        LocalDateTime old = LocalDateTime.of(2020, 1, 1, 0, 0);
+        existing.setUpdatedAt(old);
+        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+
+        service.archive(USER_ID, 1L);
+
+        assertThat(existing.getUpdatedAt()).isAfter(old);
+    }
+
+    @Test
+    @DisplayName("归档他人报告返回 7002")
+    void shouldRejectArchiveForAnotherUser() {
+        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+
+        assertThatThrownBy(() -> service.archive(OTHER_USER_ID, 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 7002);
+
+        verify(reportMapper, never()).updateById(any());
+    }
+
+    @Test
     @DisplayName("归档已归档报告是幂等的")
     void shouldArchiveIdempotently() {
         Report existing = report(1L, USER_ID, 3);
@@ -323,6 +440,24 @@ class ReportServiceImplTest {
         assertThat(result.getRecords()).hasSize(1);
         assertThat(result.getRecords().get(0).getId()).isEqualTo(1L);
         assertThat(result.getRecords().get(0).getTitle()).isEqualTo("报告");
+    }
+
+    @Test
+    @DisplayName("可清空字段的更新策略必须为 ALWAYS")
+    void shouldMarkClearableFieldsUpdateAlways() {
+        // 防止 MyBatis-Plus 默认 NOT_NULL 策略导致 null 清空不落库
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(Report.class);
+        assertThat(tableInfo).isNotNull();
+        assertThat(updateStrategyOf(tableInfo, "description")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "templateCode")).isEqualTo(FieldStrategy.ALWAYS);
+    }
+
+    private FieldStrategy updateStrategyOf(TableInfo tableInfo, String property) {
+        return tableInfo.getFieldList().stream()
+                .filter(field -> property.equals(field.getProperty()))
+                .map(TableFieldInfo::getUpdateStrategy)
+                .findFirst()
+                .orElseThrow();
     }
 
     private Project project(Long id, Long userId) {
