@@ -2,12 +2,14 @@ package com.marketai.backend.ai.datasource;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.marketai.backend.ai.datasource.event.SyncLogCreatedEvent;
 import com.marketai.backend.entity.DataSyncLog;
 import com.marketai.backend.mapper.DataSyncLogMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
 import lombok.Builder;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -22,11 +24,26 @@ import java.util.List;
  * 同步开始时仅记录上下文, 结束时一次性写入完整的 data_sync_logs 行。
  */
 @Component
-@RequiredArgsConstructor
 public class SyncLogger {
 
     private final DataSyncLogMapper logMapper;
     private final TrendDataMapper trendDataMapper;
+    private final ApplicationEventPublisher publisher;
+
+    @Autowired
+    public SyncLogger(DataSyncLogMapper logMapper, TrendDataMapper trendDataMapper,
+                      ApplicationEventPublisher publisher) {
+        this.logMapper = logMapper;
+        this.trendDataMapper = trendDataMapper;
+        this.publisher = publisher;
+    }
+
+    /**
+     * 兼容仅需落库与统计的调用场景, 不发布 WebSocket 推送事件。
+     */
+    public SyncLogger(DataSyncLogMapper logMapper, TrendDataMapper trendDataMapper) {
+        this(logMapper, trendDataMapper, event -> { });
+    }
 
     /**
      * 记录同步开始时间, 不落库。
@@ -54,6 +71,8 @@ public class SyncLogger {
                 .completedAt(completedAt)
                 .build();
         logMapper.insert(log);
+        // 落库成功后发布事件, 由 SyncLogWebSocketHandler 推送给管理员连接
+        publisher.publishEvent(new SyncLogCreatedEvent(log));
     }
 
     /**

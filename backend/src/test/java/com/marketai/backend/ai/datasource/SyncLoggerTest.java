@@ -1,6 +1,7 @@
 package com.marketai.backend.ai.datasource;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.marketai.backend.ai.datasource.event.SyncLogCreatedEvent;
 import com.marketai.backend.entity.DataSyncLog;
 import com.marketai.backend.mapper.DataSyncLogMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -20,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -34,11 +37,14 @@ class SyncLoggerTest {
     @Mock
     private TrendDataMapper trendDataMapper;
 
+    @Mock
+    private ApplicationEventPublisher publisher;
+
     private SyncLogger logger;
 
     @BeforeEach
     void setUp() {
-        logger = new SyncLogger(logMapper, trendDataMapper);
+        logger = new SyncLogger(logMapper, trendDataMapper, publisher);
     }
 
     @Test
@@ -59,6 +65,29 @@ class SyncLoggerTest {
         assertThat(log.getStartedAt()).isNotNull();
         assertThat(log.getCompletedAt()).isNotNull();
         assertThat(log.getErrorMessage()).isNull();
+    }
+
+    @Test
+    @DisplayName("写库成功后发布同步日志事件，事件携带已落库的日志")
+    void shouldPublishSyncLogCreatedEventAfterInsert() {
+        doAnswer(invocation -> {
+            DataSyncLog inserted = invocation.getArgument(0);
+            inserted.setId(101L);
+            return 1;
+        }).when(logMapper).insert(any(DataSyncLog.class));
+
+        SyncLogger.SyncContext ctx = logger.start(7L, 100L, "manual");
+        logger.finish(ctx, 12, "success", null);
+
+        ArgumentCaptor<SyncLogCreatedEvent> captor = ArgumentCaptor.forClass(SyncLogCreatedEvent.class);
+        verify(publisher).publishEvent(captor.capture());
+        DataSyncLog published = captor.getValue().getLog();
+        assertThat(published.getId()).isEqualTo(101L);
+        assertThat(published.getSourceId()).isEqualTo(7L);
+        assertThat(published.getProjectId()).isEqualTo(100L);
+        assertThat(published.getSyncType()).isEqualTo("manual");
+        assertThat(published.getStatus()).isEqualTo("success");
+        assertThat(published.getRecordsCount()).isEqualTo(12);
     }
 
     @Test
