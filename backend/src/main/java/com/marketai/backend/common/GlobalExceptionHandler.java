@@ -4,6 +4,7 @@ import com.marketai.backend.ai.llm.exception.InsufficientBalanceException;
 import com.marketai.backend.ai.llm.exception.TooManyRequestsException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -43,6 +44,11 @@ public class GlobalExceptionHandler {
                 .map(FieldError::getDefaultMessage)
                 .collect(Collectors.joining(", "));
         return Result.fail(ResultCode.PARAM_ERROR.getCode(), msg);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public Result<Void> handleNotReadable(HttpMessageNotReadableException e) {
+        return Result.fail(ResultCode.PARAM_ERROR.getCode(), "请求体格式错误");
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)

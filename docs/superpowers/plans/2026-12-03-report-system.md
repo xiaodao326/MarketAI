@@ -873,7 +873,7 @@ git commit -m "feat(report): 增加报告 CRUD 接口" \
 - [ ] **Step 4: 全量验证**
 
 Run: `cd backend && mvn test`
-Expected: 现有 234 个测试 + 新增测试全部通过，0 failures/0 errors。
+Expected: 现有测试 + 新增测试全部通过，0 failures/0 errors。
 
 Run: `cd backend && mvn -q -DskipTests compile`
 Expected: BUILD SUCCESS。

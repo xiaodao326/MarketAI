@@ -142,6 +142,15 @@ class ReportBlockValidatorTest {
     }
 
     @Test
+    @DisplayName("空白 brandColor 归一化为 null")
+    void shouldNormalizeBlankBrandColor() {
+        CoverConfig cover = new CoverConfig();
+        cover.setBrandColor("   ");
+
+        assertThat(validator.writeCoverConfig(cover)).isEqualTo("{}");
+    }
+
+    @Test
     @DisplayName("writeBlocks 后再 parseBlocks — 字段保持一致")
     void shouldRoundTripBlocks() {
         ReportBlock b = block("b1", "rich_text", 0);

@@ -16,6 +16,6 @@ public class CoverConfig {
     @Size(max = 500, message = "品牌 Logo URL 最长500个字符")
     private String brandLogo;
 
-    @Pattern(regexp = "^$|^#[0-9A-Fa-f]{6}$", message = "brandColor 必须为 #RRGGBB")
+    @Pattern(regexp = "^\\s*$|^#[0-9A-Fa-f]{6}$", message = "brandColor 必须为 #RRGGBB")
     private String brandColor;
 }

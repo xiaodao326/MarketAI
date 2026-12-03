@@ -1,5 +1,12 @@
 package com.marketai.backend.service.impl;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.dto.report.CreateReportTemplateRequest;
@@ -10,6 +17,8 @@ import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.ReportTemplateMapper;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.report.ReportTemplateVO;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -51,6 +60,15 @@ class ReportTemplateServiceImplTest {
 
     @InjectMocks
     private ReportTemplateServiceImpl service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        // 手动初始化 ReportTemplate 的 TableInfo，供更新策略断言使用
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        GlobalConfigUtils.setGlobalConfig(configuration,
+                new GlobalConfig().setDbConfig(new GlobalConfig.DbConfig()));
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), ReportTemplate.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -170,6 +188,66 @@ class ReportTemplateServiceImplTest {
         service.deleteTemplate(2L);
 
         verify(templateMapper).deleteById(2L);
+    }
+
+    @Test
+    @DisplayName("创建模板时 trim name 与 code")
+    void shouldTrimNameAndCodeOnCreate() {
+        when(templateMapper.selectCount(any())).thenReturn(0L);
+        when(templateMapper.insert(any(ReportTemplate.class))).thenReturn(1);
+        CreateReportTemplateRequest req = createRequest("my_template");
+        req.setCode("  my_template  ");
+        req.setName("  周报摘要  ");
+
+        service.createTemplate(req);
+
+        ArgumentCaptor<ReportTemplate> captor = ArgumentCaptor.forClass(ReportTemplate.class);
+        verify(templateMapper).insert(captor.capture());
+        assertThat(captor.getValue().getCode()).isEqualTo("my_template");
+        assertThat(captor.getValue().getName()).isEqualTo("周报摘要");
+    }
+
+    @Test
+    @DisplayName("创建模板时名称为空白返回 400")
+    void shouldRejectBlankNameOnCreate() {
+        CreateReportTemplateRequest req = createRequest("my_template");
+        req.setName("   ");
+
+        assertThatThrownBy(() -> service.createTemplate(req))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 400);
+
+        verify(templateMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("更新模板时 trim name")
+    void shouldTrimNameOnUpdate() {
+        when(templateMapper.selectById(1L)).thenReturn(template(1L, "custom_template"));
+        when(templateMapper.updateById(any(ReportTemplate.class))).thenReturn(1);
+
+        UpdateReportTemplateRequest req = new UpdateReportTemplateRequest();
+        req.setName("  新名称  ");
+
+        service.updateTemplate(1L, req);
+
+        ArgumentCaptor<ReportTemplate> captor = ArgumentCaptor.forClass(ReportTemplate.class);
+        verify(templateMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("新名称");
+    }
+
+    @Test
+    @DisplayName("updatedAt 必须由数据库维护，不参与 UPDATE")
+    void shouldMarkUpdatedAtUpdateNever() {
+        // 避免 JVM 时区与 MySQL 不一致导致 updated_at 偏移
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(ReportTemplate.class);
+        assertThat(tableInfo).isNotNull();
+        FieldStrategy strategy = tableInfo.getFieldList().stream()
+                .filter(field -> "updatedAt".equals(field.getProperty()))
+                .map(TableFieldInfo::getUpdateStrategy)
+                .findFirst()
+                .orElseThrow();
+        assertThat(strategy).isEqualTo(FieldStrategy.NEVER);
     }
 
     private CreateReportTemplateRequest createRequest(String code) {

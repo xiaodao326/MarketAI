@@ -1,6 +1,6 @@
 # 报告系统数据模型与 CRUD 设计
 
-> 状态：待确认 | 日期：2026-12-03 | 范围：后端（`/api/v1`）
+> 状态：已确认 / 已实现 | 日期：2026-12-03 | 范围：后端（`/api/v1`）
 
 ## 1. 意图与目标
 
@@ -82,6 +82,8 @@
 - `idx_reports_status (status)`
 - `fk_reports_user_id → users(id) ON DELETE CASCADE`
 - `fk_reports_project_id → projects(id) ON DELETE CASCADE`
+
+`updated_at` 完全由数据库 `ON UPDATE CURRENT_TIMESTAMP` 维护：实体字段标注 `@TableField(updateStrategy = FieldStrategy.NEVER)`，Java 代码不再调用 `LocalDateTime.now()` 写入，避免 JVM 时区（容器 UTC）与数据库（+08:00）不一致导致时间偏移。`report_templates.updated_at` 同样处理。
 
 ### 4.2 `report_versions`
 

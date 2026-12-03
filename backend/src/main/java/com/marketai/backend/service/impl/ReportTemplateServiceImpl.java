@@ -49,15 +49,22 @@ public class ReportTemplateServiceImpl extends ServiceImpl<ReportTemplateMapper,
 
     @Override
     public ReportTemplateVO createTemplate(CreateReportTemplateRequest request) {
+        // 防御性 trim：@Pattern 已在 Controller 层拒绝带空白的编码，此处仅做归一化
+        String code = request.getCode() == null ? null : request.getCode().trim();
+        String name = request.getName() == null ? null : request.getName().trim();
+        if (name == null || name.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "模板名称不能为空");
+        }
+
         long existing = count(new LambdaQueryWrapper<ReportTemplate>()
-                .eq(ReportTemplate::getCode, request.getCode()));
+                .eq(ReportTemplate::getCode, code));
         if (existing > 0) {
             throw new BusinessException(ResultCode.REPORT_TEMPLATE_CODE_EXISTS);
         }
 
         ReportTemplate template = ReportTemplate.builder()
-                .code(request.getCode())
-                .name(request.getName())
+                .code(code)
+                .name(name)
                 .description(request.getDescription())
                 .pageCount(request.getPageCount() != null ? request.getPageCount() : 1)
                 .defaultBlocks(validator.writeBlocks(request.getDefaultBlocks()))
@@ -73,10 +80,11 @@ public class ReportTemplateServiceImpl extends ServiceImpl<ReportTemplateMapper,
         ReportTemplate template = getExisting(id);
         // code 不可修改，更新请求也不包含该字段
         if (request.getName() != null) {
-            if (request.getName().isBlank()) {
+            String name = request.getName().trim();
+            if (name.isEmpty()) {
                 throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "模板名称不能为空");
             }
-            template.setName(request.getName());
+            template.setName(name);
         }
         if (request.getDescription() != null) {
             template.setDescription(request.getDescription());

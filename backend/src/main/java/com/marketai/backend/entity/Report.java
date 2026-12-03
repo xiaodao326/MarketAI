@@ -60,5 +60,7 @@ public class Report {
 
     private LocalDateTime createdAt;
 
+    /** 更新时间由数据库 ON UPDATE CURRENT_TIMESTAMP 维护，避免 JVM 时区与数据库不一致 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 }

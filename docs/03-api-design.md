@@ -568,6 +568,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 - `blocks`：缺省/null 不修改；传数组则整体替换，`[]` 清空。
 - `status`：缺省/null 不修改。
 - 每次成功更新 `version += 1`；**归档不改变 `version`**。无乐观锁，并发更新为最后写入者获胜。
+- `updated_at` 完全由数据库 `ON UPDATE CURRENT_TIMESTAMP` 维护（实体 `updateStrategy=NEVER`），不依赖 JVM 时区。
 
 **列表**
 
@@ -594,17 +595,16 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
     "blocks": [{ "id": "cover", "type": "cover", "order": 0, "config": {}, "data": {} }],
     "settings": { "showDataSources": true, "showCharts": true, "showLogo": true },
     "status": "draft",
-    "shareToken": null,
     "sharePermission": "view",
     "hasSharePassword": false,
     "version": 1,
-    "createdAt": "2026-12-03 10:00:00",
-    "updatedAt": "2026-12-03 10:00:00"
+    "createdAt": "2026-12-03T10:00:00",
+    "updatedAt": "2026-12-03T10:00:00"
   }
 }
 ```
 
-`share_password` 哈希**永不返回**，只通过 `hasSharePassword` 表示是否设置；分享字段本阶段只读。
+`share_password` 哈希**永不返回**，只通过 `hasSharePassword` 表示是否设置；分享字段本阶段只读。全局 `spring.jackson.default-property-inclusion: non_null` 会省略值为 null 的字段，因此未设置分享 token 时响应中不会出现 `"shareToken": null`。
 
 **blocks 合约**
 
@@ -644,8 +644,8 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 ```
 
 - `code`：新建必填，`^[a-z][a-z0-9_]{1,49}$`，全局唯一（重复返回 `7004`），创建后不可修改。
-- `name` 必填 ≤ 100；`pageCount` 1–1000，默认 1；`defaultBlocks` 必填并通过与报告相同的 blocks 校验；`thumbnailUrl` ≤ 500；`isPremium` 默认 false。
-- 更新为部分更新，请求体不包含 `code`。
+- `name` 创建时必填 ≤ 100，两端空白会被 trim；`pageCount` 1–1000，默认 1；`defaultBlocks` **仅在创建时必填**（更新时可省略，传入则整体替换）并通过与报告相同的 blocks 校验；`thumbnailUrl` ≤ 500；`isPremium` 默认 false。
+- 更新为部分更新，请求体不包含 `code`；`name` 传入时同样会 trim，空白名称返回 `400`。
 - 内置编码 `full_analysis`、`investor_brief`、`competitor_quickview` 允许修改，但不可删除（`7005`）。
 - 仍被任一报告 `templateCode` 引用时不可删除（`7006`）。
 - 模板不存在（读/改/删）返回 `7003`。

@@ -1,5 +1,6 @@
 package com.marketai.backend.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -39,5 +40,7 @@ public class ReportTemplate {
 
     private LocalDateTime createdAt;
 
+    /** 更新时间由数据库 ON UPDATE CURRENT_TIMESTAMP 维护，避免 JVM 时区与数据库不一致 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 }

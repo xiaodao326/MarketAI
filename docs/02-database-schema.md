@@ -255,7 +255,7 @@ erDiagram
 | title | VARCHAR(200) | NOT NULL | 报告标题 |
 | template_code | VARCHAR(50) | NULL | 来源模板编码，非外键；空字符串可清空 |
 | description | TEXT | NULL | 报告描述 |
-| cover_config | JSON | NULL | `{subtitle,brandLogo,brandColor}`，未传存 `{}` |
+| cover_config | JSON | NULL | `{subtitle,brandLogo,brandColor}`，未传存 `{}`，空白字符串归一化为 `null` |
 | blocks | JSON | NOT NULL | 报告内容块数组，服务端经 `ReportBlockValidator` 校验后序列化 |
 | settings | JSON | NULL | `{showDataSources,showCharts,showLogo}`，缺失布尔项补 `true` |
 | status | VARCHAR(20) | NOT NULL DEFAULT 'draft' | `draft` / `published` / `archived`；删除即归档 |
@@ -354,7 +354,7 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `data_sources.config` / `data_source_user_config.custom_config` — 敏感键（`api_key`、`access_key`、`secret`、`token`、`password`）以 AES-256-GCM 加密存储，值为 `enc:v1:<Base64(IV‖密文)>`；不带前缀的历史明文仍可读取
 - `trend_data.raw_data` — 命中的原始条目 JSON 备份
 - `reports.blocks` / `report_templates.default_blocks` — 内容块数组，元素为 `{id,type,order,config,data}`；`type` 限定 13 种，最多 200 个、序列化后不超过 1 MiB
-- `reports.cover_config` — `{"subtitle":"","brandLogo":"","brandColor":"#RRGGBB"}`
+- `reports.cover_config` — `{"subtitle":null,"brandLogo":null,"brandColor":"#RRGGBB"}`；空白字符串在写入前归一化为 `null`，三个字段都为空时存 `{}`
 - `reports.settings` — `{"showDataSources":true,"showCharts":true,"showLogo":true}`
 - `report_schedules.notification_channels` / `notification_targets` — 预留的通知渠道与目标列表
 

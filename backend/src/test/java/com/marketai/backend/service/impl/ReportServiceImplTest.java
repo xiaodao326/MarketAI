@@ -33,7 +33,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -216,23 +215,6 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("更新时刷新 updatedAt")
-    void shouldRefreshUpdatedAtOnUpdate() {
-        Report existing = report(1L, USER_ID, 3);
-        LocalDateTime old = LocalDateTime.of(2020, 1, 1, 0, 0);
-        existing.setUpdatedAt(old);
-        when(reportMapper.selectById(1L)).thenReturn(existing);
-        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
-
-        UpdateReportRequest req = new UpdateReportRequest();
-        req.setStatus("published");
-
-        service.update(USER_ID, 1L, req);
-
-        assertThat(existing.getUpdatedAt()).isAfter(old);
-    }
-
-    @Test
     @DisplayName("更新时 trim templateCode 与 description")
     void shouldTrimTemplateCodeAndDescriptionOnUpdate() {
         Report existing = report(1L, USER_ID, 1);
@@ -351,21 +333,6 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("归档时刷新 updatedAt")
-    void shouldRefreshUpdatedAtOnArchive() {
-        Report existing = report(1L, USER_ID, 3);
-        existing.setStatus("draft");
-        LocalDateTime old = LocalDateTime.of(2020, 1, 1, 0, 0);
-        existing.setUpdatedAt(old);
-        when(reportMapper.selectById(1L)).thenReturn(existing);
-        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
-
-        service.archive(USER_ID, 1L);
-
-        assertThat(existing.getUpdatedAt()).isAfter(old);
-    }
-
-    @Test
     @DisplayName("归档他人报告返回 7002")
     void shouldRejectArchiveForAnotherUser() {
         when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
@@ -450,6 +417,15 @@ class ReportServiceImplTest {
         assertThat(tableInfo).isNotNull();
         assertThat(updateStrategyOf(tableInfo, "description")).isEqualTo(FieldStrategy.ALWAYS);
         assertThat(updateStrategyOf(tableInfo, "templateCode")).isEqualTo(FieldStrategy.ALWAYS);
+    }
+
+    @Test
+    @DisplayName("updatedAt 必须由数据库维护，不参与 UPDATE")
+    void shouldMarkUpdatedAtUpdateNever() {
+        // JVM 与 MySQL 时区不一致时，Java 写入的墙上时间会偏移；交给数据库 ON UPDATE 维护
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(Report.class);
+        assertThat(tableInfo).isNotNull();
+        assertThat(updateStrategyOf(tableInfo, "updatedAt")).isEqualTo(FieldStrategy.NEVER);
     }
 
     private FieldStrategy updateStrategyOf(TableInfo tableInfo, String property) {
