@@ -1,6 +1,6 @@
 # 02 — 数据库 Schema 设计
 
-> 状态: Phase 1 骨架 | 最后更新: 2026-05-14
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 3 报告 | 最后更新: 2026-12-03
 
 ## ER 图
 
@@ -19,6 +19,10 @@ erDiagram
     data_sources ||--o{ data_sync_logs : logs
     projects ||--o{ data_sync_logs : logs
     data_sources ||--o{ trend_data : sources
+    users ||--o{ reports : owns
+    projects ||--o{ reports : has
+    reports ||--o{ report_versions : versions
+    reports ||--o{ report_schedules : schedules
 
     users {
         bigint id PK
@@ -159,6 +163,62 @@ erDiagram
         json input_params
         datetime completed_at
     }
+
+    reports {
+        bigint id PK
+        bigint user_id FK
+        bigint project_id FK
+        varchar title
+        varchar template_code
+        text description
+        json cover_config
+        json blocks
+        json settings
+        varchar status
+        varchar share_token UK
+        varchar share_password
+        varchar share_permission
+        int version
+        datetime created_at
+        datetime updated_at
+    }
+
+    report_versions {
+        bigint id PK
+        bigint report_id FK
+        int version
+        json blocks
+        varchar changed_by
+        text change_description
+        bigint created_by_user_id FK
+        datetime created_at
+    }
+
+    report_schedules {
+        bigint id PK
+        bigint report_id FK
+        tinyint enabled
+        varchar cron_expression
+        datetime last_run_at
+        datetime next_run_at
+        json notification_channels
+        json notification_targets
+        datetime created_at
+        datetime updated_at
+    }
+
+    report_templates {
+        bigint id PK
+        varchar code UK
+        varchar name
+        text description
+        int page_count
+        json default_blocks
+        varchar thumbnail_url
+        tinyint is_premium
+        datetime created_at
+        datetime updated_at
+    }
 ```
 
 ## 表汇总
@@ -176,6 +236,84 @@ erDiagram
 | `data_sources` | ~10 | 全局数据源配置与健康状态 |
 | `data_source_user_config` | ~100K | 用户级数据源开关与凭据 |
 | `data_sync_logs` | ~1M | 每次同步的日志与统计 |
+| `reports` | ~100K | 用户报告内容与封面/分享配置 |
+| `report_versions` | ~500K | 报告版本快照（预留，尚无写入接口） |
+| `report_schedules` | ~50K | 报告定时生成配置（预留，尚无调度接口） |
+| `report_templates` | ~100 | 系统级报告模板与内置模板 |
+
+## 报告系统表（Phase 3）
+
+报告模块共四张表。`report_templates` 是**系统级模板**（没有 `user_id`，所有登录用户可读、管理员可写）；`report_versions`、`report_schedules` 以及 `reports` 的分享字段目前是**预留能力**，本阶段只建表，尚无对应接口（分享密码哈希也永不返回）。
+
+### `reports`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 报告主键 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 报告所有者，接口按此隔离 |
+| project_id | BIGINT | NOT NULL, FK → `projects(id)` ON DELETE CASCADE | 关联项目，创建后不可修改 |
+| title | VARCHAR(200) | NOT NULL | 报告标题 |
+| template_code | VARCHAR(50) | NULL | 来源模板编码，非外键；空字符串可清空 |
+| description | TEXT | NULL | 报告描述 |
+| cover_config | JSON | NULL | `{subtitle,brandLogo,brandColor}`，未传存 `{}` |
+| blocks | JSON | NOT NULL | 报告内容块数组，服务端经 `ReportBlockValidator` 校验后序列化 |
+| settings | JSON | NULL | `{showDataSources,showCharts,showLogo}`，缺失布尔项补 `true` |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'draft' | `draft` / `published` / `archived`；删除即归档 |
+| share_token | VARCHAR(64) | NULL, UNIQUE | 预留分享 token |
+| share_password | VARCHAR(255) | NULL | 预留，BCrypt 哈希 |
+| share_permission | VARCHAR(20) | NOT NULL DEFAULT 'view' | `view` / `comment` / `edit` |
+| version | INT | NOT NULL DEFAULT 1 | 编辑版本号；每次 PUT +1，归档不变 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+| updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP | |
+
+索引/外键：`uk_reports_share_token (share_token)`、`idx_reports_user_updated (user_id, updated_at)`、`idx_reports_project (project_id)`、`idx_reports_status (status)`；`fk_reports_user_id`、`fk_reports_project_id`。
+
+### `report_versions`（预留）
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | |
+| report_id | BIGINT | NOT NULL, FK → `reports(id)` ON DELETE CASCADE | |
+| version | INT | NOT NULL | 对应报告版本号 |
+| blocks | JSON | NOT NULL | 该版本完整 blocks 快照 |
+| changed_by | VARCHAR(20) | NOT NULL | `manual` / `ai` / `scheduled` |
+| change_description | TEXT | NULL | 变更说明 |
+| created_by_user_id | BIGINT | NULL, FK → `users(id)` ON DELETE SET NULL | AI/定时任务可能无用户 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+
+唯一索引 `uk_report_versions_report_version (report_id, version)`。
+
+### `report_schedules`（预留）
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | |
+| report_id | BIGINT | NOT NULL, UNIQUE, FK → `reports(id)` ON DELETE CASCADE | 一个报告一条配置 |
+| enabled | TINYINT(1) | NOT NULL DEFAULT 1 | |
+| cron_expression | VARCHAR(100) | NOT NULL | Spring cron |
+| last_run_at | DATETIME | NULL | |
+| next_run_at | DATETIME | NULL | |
+| notification_channels | JSON | NULL | `["email","slack","wechat_work"]` |
+| notification_targets | JSON | NULL | 邮箱/webhook URL 列表 |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+
+唯一索引 `uk_report_schedules_report_id (report_id)`。
+
+### `report_templates`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | |
+| code | VARCHAR(50) | NOT NULL, UNIQUE | 模板编码，创建后不可修改 |
+| name | VARCHAR(100) | NOT NULL | |
+| description | TEXT | NULL | |
+| page_count | INT | NOT NULL DEFAULT 1 | 页数 1–1000 |
+| default_blocks | JSON | NOT NULL | 默认 blocks，与报告使用同一套校验 |
+| thumbnail_url | VARCHAR(500) | NULL | |
+| is_premium | TINYINT(1) | NOT NULL DEFAULT 0 | |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 管理员维护所需审计时间 |
+
+内置模板通过 `INSERT IGNORE` 写入：`full_analysis`（完整市场分析）、`investor_brief`（投资人简报）、`competitor_quickview`（竞品速览）。内置模板允许管理员修改，但不可删除。
 
 ## 关键索引策略
 
@@ -189,10 +327,18 @@ erDiagram
 | `projects` | `idx_user_id` + `idx_status` | 用户项目列表筛选 |
 | `analysis_tasks` | `idx_task_type_status` | 轮询 pending 任务 |
 | `insight_reports` | `idx_project_id` + `idx_status` | 项目报告列表 |
+| `reports` | `idx_reports_user_updated` | 按用户报告列表（`updated_at DESC`） |
+| `reports` | `idx_reports_project` + `idx_reports_status` | 按项目/状态筛选 |
+| `reports` | `uk_reports_share_token` | 预留分享 token 唯一 |
+| `report_versions` | `uk_report_versions_report_version` | 版本快照唯一 |
+| `report_schedules` | `uk_report_schedules_report_id` | 每报告一条定时配置 |
+| `report_templates` | `uk_report_templates_code` | 模板编码唯一 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
 >
 > `projects.competitor_apps` 与 weibo `base_url` 修正见 `db/migrations/2026-12-02-real-connectors.sql`；已有数据库必须手动执行（生产环境关闭了 `spring.sql.init`）。
+>
+> 报告系统四张表与内置模板种子见 `db/migrations/2026-12-03-report-system.sql`（`CREATE TABLE IF NOT EXISTS` + `INSERT IGNORE`，可重复执行）；已有数据库同样需手动执行。
 
 ## JSON 列说明
 
@@ -207,6 +353,10 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `personas.decision_params` — `{"payment_willingness": "high", ...}`
 - `data_sources.config` / `data_source_user_config.custom_config` — 敏感键（`api_key`、`access_key`、`secret`、`token`、`password`）以 AES-256-GCM 加密存储，值为 `enc:v1:<Base64(IV‖密文)>`；不带前缀的历史明文仍可读取
 - `trend_data.raw_data` — 命中的原始条目 JSON 备份
+- `reports.blocks` / `report_templates.default_blocks` — 内容块数组，元素为 `{id,type,order,config,data}`；`type` 限定 13 种，最多 200 个、序列化后不超过 1 MiB
+- `reports.cover_config` — `{"subtitle":"","brandLogo":"","brandColor":"#RRGGBB"}`
+- `reports.settings` — `{"showDataSources":true,"showCharts":true,"showLogo":true}`
+- `report_schedules.notification_channels` / `notification_targets` — 预留的通知渠道与目标列表
 
 **注意**: 使用 MyBatis-Plus 的 `JacksonTypeHandler` 序列化 JSON 列时, Mapper 必须配置 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = JacksonTypeHandler.class)`, 否则 SELECT 查询中 JSON 字段返回 null。
 

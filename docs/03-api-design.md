@@ -1,6 +1,6 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 | 最后更新: 2026-12-03
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 + Phase 3 报告 | 最后更新: 2026-12-03
 
 ## 基础约定
 
@@ -41,7 +41,7 @@
 
 ### 业务错误码 (ResultCode)
 
-错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源。
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告。
 
 ```java
 // com.marketai.backend.common.ResultCode
@@ -69,6 +69,7 @@ KEYWORD_LIMIT(2003, "项目关键词总数不能超过20个"),
 
 // 洞察分析模块 3xxx / 用户画像模块 4xxx / 竞品分析模块 5xxx 见 ResultCode
 // 数据源模块 6xxx 见「多数据源管理 (/api/v2/datasources)」小节
+// 报告模块 7xxx 见「报告与模板」小节
 ```
 
 ## 接口列表 (Phase 1)
@@ -521,6 +522,149 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 | GET | `/usage` | 是 | Token 消耗查询 |
 | POST | `/switch` | 是+管理员 | 切换 LLM 提供商 |
 | GET | `/providers` | 是 | 可用 Provider 列表 |
+
+### 报告与模板 (`/api/v1/reports`、`/api/v1/report-templates`) — Phase 3
+
+基础路径 `/api/v1/reports` 与 `/api/v1/report-templates`，统一返回 `Result<T>`，成功 `code=0`。报告接口按**当前登录用户**隔离（只能读写自己的报告）；模板读接口要求登录，写接口要求管理员（`marketai.admin.emails`，非管理员返回 `403`）。
+
+#### 报告接口
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| POST | `/reports` | 登录用户 | 创建报告，可套用模板 |
+| GET | `/reports` | 登录用户 | 当前用户报告分页列表 |
+| GET | `/reports/{id}` | 报告所有者 | 报告详情 |
+| PUT | `/reports/{id}` | 报告所有者 | 部分更新 |
+| DELETE | `/reports/{id}` | 报告所有者 | 归档报告（`status=archived`） |
+
+**创建请求**
+
+```json
+{
+  "projectId": 12,
+  "title": "AI 客服市场分析",
+  "templateCode": "full_analysis",
+  "description": "2026 Q4 市场扫描",
+  "coverConfig": { "subtitle": "2026 Q4", "brandLogo": "https://example.com/logo.png", "brandColor": "#4F46E5" },
+  "settings": { "showDataSources": true, "showCharts": true, "showLogo": true },
+  "status": "draft",
+  "blocks": null
+}
+```
+
+- `projectId`、`title` 必填，`title` ≤ 200；项目不存在返回 `2001`，不属于当前用户返回 `2002`。
+- `templateCode` 可空；非空时必须存在，否则 `7003`。
+- `blocks` 为 `null`/缺省且指定了模板时，复制模板的 `defaultBlocks`；显式传 `[]` 则不复制。
+- `status` 缺省 `draft`，只允许 `draft` / `published` / `archived`；创建后 `version=1`。
+
+**更新语义（部分更新）**
+
+- `projectId` 不可修改：请求体不包含该字段，即使出现也被忽略。
+- `title`：传入时不能为空白，否则 `400`。
+- `description`：缺省/null 不修改；空字符串表示清空。
+- `templateCode`：缺省/null 不修改；空字符串表示移除模板；其他值必须存在（否则 `7003`）。修改模板不会自动改写已有 blocks。
+- `coverConfig`：缺省/null 不修改；传对象则整体替换，未提供的子字段为 null。
+- `settings`：缺省/null 不修改；传对象则按默认值补齐缺失布尔项后整体替换（`{}` 等价于全默认）。
+- `blocks`：缺省/null 不修改；传数组则整体替换，`[]` 清空。
+- `status`：缺省/null 不修改。
+- 每次成功更新 `version += 1`；**归档不改变 `version`**。无乐观锁，并发更新为最后写入者获胜。
+
+**列表**
+
+`GET /api/v1/reports?page=1&size=12&projectId=&status=&keyword=&templateCode=`
+
+- 默认排除 `archived`；显式传 `status` 时按该状态过滤。
+- `keyword` 模糊匹配 title/description；`size` 限制 1–100，默认 12；按 `updated_at DESC`。
+- 返回 `records/total/page/size/pages`，记录为摘要（不含 blocks）。
+
+**详情响应（关键字段）**
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": 1,
+    "userId": 2,
+    "projectId": 12,
+    "title": "AI 客服市场分析",
+    "templateCode": "full_analysis",
+    "description": "2026 Q4 市场扫描",
+    "coverConfig": { "subtitle": "2026 Q4", "brandLogo": "...", "brandColor": "#4F46E5" },
+    "blocks": [{ "id": "cover", "type": "cover", "order": 0, "config": {}, "data": {} }],
+    "settings": { "showDataSources": true, "showCharts": true, "showLogo": true },
+    "status": "draft",
+    "shareToken": null,
+    "sharePermission": "view",
+    "hasSharePassword": false,
+    "version": 1,
+    "createdAt": "2026-12-03 10:00:00",
+    "updatedAt": "2026-12-03 10:00:00"
+  }
+}
+```
+
+`share_password` 哈希**永不返回**，只通过 `hasSharePassword` 表示是否设置；分享字段本阶段只读。
+
+**blocks 合约**
+
+```json
+{ "id": "block_uuid_1", "type": "cover", "order": 0, "config": {}, "data": {} }
+```
+
+- 最多 **200** 个块，序列化后 UTF-8 最大 **1 MiB**；`id` 非空 ≤ 64 字符且唯一，`order` ≥ 0 且唯一。
+- `type` 限定 13 种：`cover,score,trend_chart,bar_chart,pie_chart,radar,table,persona,pain_points,opportunity_grid,ai_insight,rich_text,page_break`。
+- `config`/`data` 必须是对象，`null` 归一化为 `{}`；不校验各 type 的 config 内部结构。
+- 校验失败统一返回 `7007`，消息指出第几个块/哪个字段。
+
+**删除**：`DELETE /reports/{id}` 将 `status` 置为 `archived`，幂等，不做物理删除。
+
+#### 模板接口
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| GET | `/report-templates` | 登录用户 | 全部模板，按 id 升序 |
+| GET | `/report-templates/{id}` | 登录用户 | 模板详情 |
+| POST | `/report-templates` | 管理员 | 新建自定义模板 |
+| PUT | `/report-templates/{id}` | 管理员 | 修改模板（`code` 不可修改） |
+| DELETE | `/report-templates/{id}` | 管理员 | 删除自定义模板 |
+
+创建/更新请求：
+
+```json
+{
+  "code": "weekly_digest",
+  "name": "周报摘要",
+  "description": "每周市场变化摘要",
+  "pageCount": 3,
+  "defaultBlocks": [{ "id": "cover", "type": "cover", "order": 0, "config": {}, "data": {} }],
+  "thumbnailUrl": null,
+  "isPremium": false
+}
+```
+
+- `code`：新建必填，`^[a-z][a-z0-9_]{1,49}$`，全局唯一（重复返回 `7004`），创建后不可修改。
+- `name` 必填 ≤ 100；`pageCount` 1–1000，默认 1；`defaultBlocks` 必填并通过与报告相同的 blocks 校验；`thumbnailUrl` ≤ 500；`isPremium` 默认 false。
+- 更新为部分更新，请求体不包含 `code`。
+- 内置编码 `full_analysis`、`investor_brief`、`competitor_quickview` 允许修改，但不可删除（`7005`）。
+- 仍被任一报告 `templateCode` 引用时不可删除（`7006`）。
+- 模板不存在（读/改/删）返回 `7003`。
+
+#### 报告错误码 (7xxx)
+
+| 码 | 含义 |
+|---|---|
+| 7001 | 报告不存在 |
+| 7002 | 无权操作该报告 |
+| 7003 | 报告模板不存在 |
+| 7004 | 模板编码已存在 |
+| 7005 | 内置模板不可删除 |
+| 7006 | 模板仍被报告使用，无法删除 |
+| 7007 | 报告内容块不合法 |
+
+创建报告时还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
+
+> 版本快照（`report_versions`）、定时生成（`report_schedules`）与分享访问（`share_token` / `share_password`）本阶段**仅建表/保留字段，尚无 HTTP 接口**。
 
 ## 分页规范
 

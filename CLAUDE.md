@@ -126,6 +126,17 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - `syncIntervalHours=0` 表示**仅手动**：调度器跳过 0，但 `enabled` 仍为 true，手动同步接口可用；合法范围 0–168。
 - 自定义上传成功后由 `CustomDataSourceServiceImpl` 调用 `SyncLogger` 写一条 `sync_type=manual`、`source=custom_upload`、`recordsCount=importedRows` 的日志（success/partial/failed），因此会计入今日数据量、统计和实时日志。上传向导只加载当前管理员自己的非归档项目（`status != 2`）。
 
+### 报告模块（Phase 3）
+
+- 四张表分工：`reports` 存报告正文（blocks/封面/设置/分享字段）、`report_versions` 存版本快照、`report_schedules` 存定时生成配置、`report_templates` 存**系统级**模板（无 `user_id`）。接口在 `/api/v1/reports` 与 `/api/v1/report-templates`。
+- `blocks`、`cover_config`、`settings`、`default_blocks` 在实体里都是 `String`，统一经 `service/report/ReportBlockValidator` 用 Jackson 解析、校验、序列化；不要改成 TypeHandler。对外 VO 返回结构化对象/数组。
+- blocks 限制：最多 200 个、序列化后 ≤ 1 MiB、13 种 type（`cover,score,trend_chart,bar_chart,pie_chart,radar,table,persona,pain_points,opportunity_grid,ai_insight,rich_text,page_break`）；`id`/`order` 在报告内唯一，`config`/`data` 为 null 时归一化为 `{}`。**不校验各 type 的 config 内部结构。**
+- 报告按 `user_id` 隔离：创建时校验项目归属，详情/更新/归档先校验报告 `user_id`。删除是归档 `status=archived`（幂等、不物理删除）；列表默认排除 archived，显式传 `status` 才按该状态过滤。
+- `version` 每次 PUT 成功 +1，归档不变；没有乐观锁，并发更新最后写入者获胜。更新语义：缺省/null 不修改，`templateCode`/`description` 空字符串清空，`blocks` 传 `[]` 清空，`coverConfig`/`settings` 整体替换，`projectId` 不可修改。
+- 模板全局可读、仅有管理员可写（`AdminChecker`）；内置模板 `full_analysis`、`investor_brief`、`competitor_quickview` 可改不可删；被任一报告引用的模板不可删。`share_password` 哈希永不返回，只返回 `hasSharePassword`。
+- 版本/定时/分享**仅建表与保留字段，尚无 HTTP 接口**；`shareToken`/`sharePermission` 本阶段只读。
+- 已有数据库必须手动执行 `db/migrations/2026-12-03-report-system.sql`（四张表 + 内置模板种子，幂等）；全新环境由 `db/init.sql` 建表。
+
 ### 持久化约定与坑
 
 - MyBatis-Plus：`MyBatisPlusConfig` 只注册了分页插件；`@MapperScan` 扫描 `com.marketai.backend.mapper`。
