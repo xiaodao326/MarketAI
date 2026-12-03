@@ -1,5 +1,6 @@
 package com.marketai.backend.ai.datasource.ws;
 
+import com.marketai.backend.common.AdminChecker;
 import com.marketai.backend.common.Constants;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.UserMapper;
@@ -32,9 +33,13 @@ public class WebSocketAuthInterceptor implements HandshakeInterceptor {
     /** 握手成功后写入会话属性的用户 ID key */
     public static final String ATTR_USER_ID = "userId";
 
+    /** 握手成功后写入会话属性的管理员标识 key */
+    public static final String ATTR_IS_ADMIN = "isAdmin";
+
     private final JwtUtils jwtUtils;
     private final RedisTemplate<String, Object> redisTemplate;
     private final UserMapper userMapper;
+    private final AdminChecker adminChecker;
 
     @Override
     public boolean beforeHandshake(ServerHttpRequest request,
@@ -68,6 +73,7 @@ public class WebSocketAuthInterceptor implements HandshakeInterceptor {
                 return false;
             }
             attributes.put(ATTR_USER_ID, userId);
+            attributes.put(ATTR_IS_ADMIN, adminChecker.isAdmin(user));
             return true;
         } catch (Exception e) {
             // 认证异常一律拒绝握手, 不记录 token 原文

@@ -1,5 +1,6 @@
 package com.marketai.backend.ai.datasource.ws;
 
+import com.marketai.backend.common.AdminChecker;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.security.JwtUtils;
@@ -44,21 +45,27 @@ class WebSocketAuthInterceptorTest {
     @Mock
     private UserMapper userMapper;
 
+    @Mock
+    private AdminChecker adminChecker;
+
     private WebSocketAuthInterceptor interceptor;
 
     @BeforeEach
     void setUp() {
-        interceptor = new WebSocketAuthInterceptor(jwtUtils, redisTemplate, userMapper);
+        interceptor = new WebSocketAuthInterceptor(jwtUtils, redisTemplate, userMapper, adminChecker);
     }
 
     @Test
-    @DisplayName("合法 token 握手成功并写入 userId")
-    void shouldAcceptValidToken() {
+    @DisplayName("合法管理员 token 握手成功并写入 userId 与 isAdmin=true")
+    void shouldAcceptValidAdminToken() {
+        User user = userWithStatus(1);
+        user.setEmail("admin@x.com");
         when(jwtUtils.validateToken("abc")).thenReturn(true);
         when(jwtUtils.getUserIdFromToken("abc")).thenReturn(1L);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get("marketai:token:1")).thenReturn("abc");
-        when(userMapper.selectById(1L)).thenReturn(userWithStatus(1));
+        when(userMapper.selectById(1L)).thenReturn(user);
+        when(adminChecker.isAdmin(user)).thenReturn(true);
 
         Map<String, Object> attributes = new HashMap<>();
         boolean accepted = interceptor.beforeHandshake(
@@ -66,6 +73,28 @@ class WebSocketAuthInterceptorTest {
 
         assertThat(accepted).isTrue();
         assertThat(attributes).containsEntry("userId", 1L);
+        assertThat(attributes).containsEntry(WebSocketAuthInterceptor.ATTR_IS_ADMIN, true);
+    }
+
+    @Test
+    @DisplayName("合法普通用户握手成功且 isAdmin=false")
+    void shouldAcceptValidNormalUser() {
+        User user = userWithStatus(1);
+        user.setEmail("user@x.com");
+        when(jwtUtils.validateToken("abc")).thenReturn(true);
+        when(jwtUtils.getUserIdFromToken("abc")).thenReturn(1L);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get("marketai:token:1")).thenReturn("abc");
+        when(userMapper.selectById(1L)).thenReturn(user);
+        when(adminChecker.isAdmin(user)).thenReturn(false);
+
+        Map<String, Object> attributes = new HashMap<>();
+        boolean accepted = interceptor.beforeHandshake(
+                requestWithToken("abc"), newResponse(), mock(WebSocketHandler.class), attributes);
+
+        assertThat(accepted).isTrue();
+        assertThat(attributes).containsEntry("userId", 1L);
+        assertThat(attributes).containsEntry(WebSocketAuthInterceptor.ATTR_IS_ADMIN, false);
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.ai.datasource.CollectorService;
 import com.marketai.backend.ai.datasource.DataSourceManagementService;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.common.AdminChecker;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
@@ -19,7 +20,6 @@ import com.marketai.backend.vo.datasource.UserDataSourceVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,14 +48,13 @@ public class DataSourceV2Controller {
 
     private final DataSourceManagementService managementService;
     private final CollectorService collectorService;
-
-    @Value("${marketai.admin.emails:demo@marketai.com}")
-    private String adminEmails;
+    private final AdminChecker adminChecker;
 
     @GetMapping
-    @Operation(summary = "所有数据源", description = "查询全部数据源及状态，配置已脱敏")
+    @Operation(summary = "所有数据源 (仅管理员)", description = "查询全部数据源及状态，配置已脱敏")
     public Result<List<DataSourceVO>> listAll(@AuthenticationPrincipal User user) {
         checkAuth(user);
+        checkAdmin(user);
         return Result.success(managementService.listAll());
     }
 
@@ -147,7 +145,7 @@ public class DataSourceV2Controller {
         int safePage = Math.max(1, page);
         int safeSize = Math.min(100, Math.max(1, size));
         Page<SyncLogVO> result = managementService.listLogs(
-                user.getId(), isAdmin(user), safePage, safeSize, sourceId, projectId, status);
+                user.getId(), adminChecker.isAdmin(user), safePage, safeSize, sourceId, projectId, status);
         return Result.success(Map.of(
                 "records", result.getRecords(),
                 "total", result.getTotal(),
@@ -158,10 +156,11 @@ public class DataSourceV2Controller {
     }
 
     @GetMapping("/stats")
-    @Operation(summary = "数据源统计", description = "统计今日同步、近 N 天成功率与逐源明细")
+    @Operation(summary = "数据源统计 (仅管理员)", description = "统计今日同步、近 N 天成功率与逐源明细")
     public Result<DataSourceStatsVO> stats(@AuthenticationPrincipal User user,
                                            @RequestParam(defaultValue = "7") int days) {
         checkAuth(user);
+        checkAdmin(user);
         if (days < 1 || days > 365) {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
@@ -180,23 +179,10 @@ public class DataSourceV2Controller {
     }
 
     /**
-     * 判断当前用户是否管理员：邮箱在 marketai.admin.emails 逗号列表中，区分大小写。
-     */
-    private boolean isAdmin(User user) {
-        if (user == null || user.getEmail() == null) {
-            return false;
-        }
-        String email = user.getEmail().trim();
-        return Arrays.stream(adminEmails.split(","))
-                .map(String::trim)
-                .anyMatch(email::equals);
-    }
-
-    /**
      * 要求当前用户为管理员。
      */
     private void checkAdmin(User user) {
-        if (!isAdmin(user)) {
+        if (!adminChecker.isAdmin(user)) {
             throw new BusinessException(ResultCode.FORBIDDEN);
         }
     }

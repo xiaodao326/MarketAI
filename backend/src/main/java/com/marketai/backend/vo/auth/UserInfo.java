@@ -17,5 +17,6 @@ public class UserInfo {
     private String email;
     private String nickname;
     private String avatarUrl;
+    private Boolean isAdmin;
     private LocalDateTime createdAt;
 }

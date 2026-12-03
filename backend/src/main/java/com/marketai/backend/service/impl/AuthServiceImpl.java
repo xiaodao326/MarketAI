@@ -1,5 +1,6 @@
 package com.marketai.backend.service.impl;
 
+import com.marketai.backend.common.AdminChecker;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Constants;
 import com.marketai.backend.common.ResultCode;
@@ -28,6 +29,7 @@ public class AuthServiceImpl implements AuthService {
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final AdminChecker adminChecker;
 
     @Override
     public Map<String, Object> register(RegisterRequest request) {
@@ -51,6 +53,7 @@ public class AuthServiceImpl implements AuthService {
                 .email(user.getEmail())
                 .nickname(user.getNickname())
                 .avatarUrl(user.getAvatarUrl())
+                .isAdmin(adminChecker.isAdmin(user))
                 .token(token)
                 .build();
     }
@@ -89,6 +92,7 @@ public class AuthServiceImpl implements AuthService {
                 .email(user.getEmail())
                 .nickname(user.getNickname())
                 .avatarUrl(user.getAvatarUrl())
+                .isAdmin(adminChecker.isAdmin(user))
                 .createdAt(user.getCreatedAt())
                 .build();
     }
