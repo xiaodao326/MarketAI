@@ -153,10 +153,11 @@ async function loadProjects(current: number): Promise<void> {
   projectsLoading.value = true
   projectsError.value = ''
   try {
-    // 只加载当前管理员的活跃项目，后端会按 token 过滤归属
-    const page = await projectApi.list({ page: 1, size: 100, status: 1 })
+    // 加载当前管理员的全部项目，再排除归档项目（status=2）
+    // 后端创建项目默认是草稿（status=0），不能只查 status=1，否则没有可选项目
+    const page = await projectApi.list({ page: 1, size: 100 })
     if (current !== runId) return
-    projects.value = page.records ?? []
+    projects.value = (page.records ?? []).filter((project) => project.status !== 2)
     if (projects.value.length > 0) {
       const stillExists = projects.value.some((project) => project.id === selectedProjectId.value)
       selectedProjectId.value = stillExists ? selectedProjectId.value : projects.value[0].id
@@ -537,7 +538,7 @@ async function handleUpload(): Promise<void> {
                               请先创建项目后再上传自定义数据。
                             </p>
                             <p v-else class="text-xs text-neutral-400 mt-1.5">
-                              仅列出你本人创建的活跃项目。
+                              仅列出你本人创建的非归档项目（草稿与活跃项目）。
                             </p>
                           </template>
                         </div>
