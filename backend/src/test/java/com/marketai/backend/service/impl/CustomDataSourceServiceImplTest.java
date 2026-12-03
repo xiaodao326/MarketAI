@@ -1,6 +1,7 @@
 package com.marketai.backend.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.SyncLogger;
 import com.marketai.backend.ai.datasource.custom.CsvFileParser;
 import com.marketai.backend.ai.datasource.custom.ExcelFileParser;
 import com.marketai.backend.ai.datasource.custom.JsonFileParser;
@@ -26,6 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -60,6 +62,9 @@ class CustomDataSourceServiceImplTest {
     @Mock
     private TrendDataMapper trendDataMapper;
 
+    @Mock
+    private SyncLogger syncLogger;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private CustomDataSourceServiceImpl service;
 
@@ -70,7 +75,8 @@ class CustomDataSourceServiceImplTest {
                 dataSourceMapper,
                 trendDataMapper,
                 objectMapper,
-                List.of(new CsvFileParser(), new ExcelFileParser(), new JsonFileParser()));
+                List.of(new CsvFileParser(), new ExcelFileParser(), new JsonFileParser()),
+                syncLogger);
     }
 
     @Test
@@ -333,6 +339,99 @@ class CustomDataSourceServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
                 .isEqualTo(6003);
+    }
+
+    @Test
+    @DisplayName("全部导入成功时写入 success 同步日志")
+    void shouldWriteSuccessSyncLog() throws Exception {
+        stubProjectAndSource();
+        when(trendDataMapper.insertIgnoreBatch(anyList())).thenReturn(2);
+        SyncLogger.SyncContext ctx = syncContext();
+        when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
+
+        service.upload(OWNER_ID, PROJECT_ID,
+                csvFile("keyword,value,date\nA,1,2026-12-01\nB,2,2026-12-02\n"),
+                mapping("keyword", "value", "date"));
+
+        verify(syncLogger).start(SOURCE_ID, PROJECT_ID, "manual");
+        verify(syncLogger).finish(ctx, 2, "success", null);
+    }
+
+    @Test
+    @DisplayName("部分行非法时写入 partial 同步日志")
+    void shouldWritePartialSyncLogForInvalidRows() throws Exception {
+        stubProjectAndSource();
+        when(trendDataMapper.insertIgnoreBatch(anyList())).thenReturn(1);
+        SyncLogger.SyncContext ctx = syncContext();
+        when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
+
+        service.upload(OWNER_ID, PROJECT_ID,
+                csvFile("keyword,value,date\nA,1,2026-12-01\nB,abc,2026-12-02\n"),
+                mapping("keyword", "value", "date"));
+
+        verify(syncLogger).finish(ctx, 1, "partial", "value 不是有效数字或超出范围");
+    }
+
+    @Test
+    @DisplayName("重复行被跳过时写入 partial 同步日志")
+    void shouldWritePartialSyncLogForSkippedRows() throws Exception {
+        stubProjectAndSource();
+        when(trendDataMapper.insertIgnoreBatch(anyList())).thenReturn(1);
+        SyncLogger.SyncContext ctx = syncContext();
+        when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
+
+        service.upload(OWNER_ID, PROJECT_ID,
+                csvFile("keyword,value,date\nA,1,2026-12-01\nA,1,2026-12-01\n"),
+                mapping("keyword", "value", "date"));
+
+        verify(syncLogger).finish(ctx, 1, "partial", "1 行重复被跳过");
+    }
+
+    @Test
+    @DisplayName("全部行非法时写入 failed 同步日志")
+    void shouldWriteFailedSyncLogWhenAllRowsInvalid() throws Exception {
+        stubProjectAndSource();
+        SyncLogger.SyncContext ctx = syncContext();
+        when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
+
+        service.upload(OWNER_ID, PROJECT_ID,
+                csvFile("keyword,value,date\nA,abc,2026-12-01\nB,30,not-a-date\n"),
+                mapping("keyword", "value", "date"));
+
+        verify(syncLogger).finish(ctx, 0, "failed", "value 不是有效数字或超出范围");
+    }
+
+    @Test
+    @DisplayName("空文件写入 0 条记录的 success 同步日志")
+    void shouldWriteSuccessSyncLogForEmptyFile() throws Exception {
+        stubProjectAndSource();
+        SyncLogger.SyncContext ctx = syncContext();
+        when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
+
+        CustomUploadResultVO result = service.upload(OWNER_ID, PROJECT_ID,
+                csvFile("keyword,value,date\n"), mapping("keyword", "value", "date"));
+
+        assertThat(result.getTotalRows()).isZero();
+        verify(syncLogger).finish(ctx, 0, "success", null);
+    }
+
+    @Test
+    @DisplayName("列映射校验失败时不写同步日志")
+    void shouldNotWriteSyncLogWhenMappingInvalid() throws Exception {
+        stubProjectAndSource();
+
+        assertThatThrownBy(() -> service.upload(
+                OWNER_ID, PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
+                mapping("keyword", "value", "missing")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code")
+                .isEqualTo(6003);
+
+        verifyNoInteractions(syncLogger);
+    }
+
+    private SyncLogger.SyncContext syncContext() {
+        return new SyncLogger.SyncContext(SOURCE_ID, PROJECT_ID, "manual", LocalDateTime.now());
     }
 
     private void stubProjectAndSource() {

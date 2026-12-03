@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.ai.datasource.SyncLogger;
 import com.marketai.backend.ai.datasource.custom.CustomFileParser;
 import com.marketai.backend.ai.datasource.custom.ParsedFile;
 import com.marketai.backend.common.BusinessException;
@@ -76,6 +77,7 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
     private final TrendDataMapper trendDataMapper;
     private final ObjectMapper objectMapper;
     private final List<CustomFileParser> parsers;
+    private final SyncLogger syncLogger;
 
     @Override
     public CustomParseResultVO parse(MultipartFile file) {
@@ -116,6 +118,9 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
         ParsedFile parsed = parseFile(file);
         Map<String, String> mapping = request.getColumnMapping();
         assertMappedColumnsExist(parsed.getColumns(), mapping);
+
+        // 解析与列映射均已通过, 从这里开始记录一条同步日志
+        SyncLogger.SyncContext syncContext = syncLogger.start(source.getId(), projectId, "manual");
 
         List<Map<String, String>> rows = parsed.getRows() == null ? List.of() : parsed.getRows();
         List<CustomUploadResultVO.RowError> errors = new ArrayList<>();
@@ -173,6 +178,20 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
 
         int totalRows = parsed.getTotalRows();
         int skippedRows = Math.max(0, totalRows - importedRows - invalidRows);
+
+        String status;
+        if (importedRows == totalRows) {
+            // 空文件也属于全部导入成功
+            status = "success";
+        } else if (importedRows > 0) {
+            status = "partial";
+        } else {
+            status = "failed";
+        }
+        String errorMessage = "success".equals(status)
+                ? null
+                : resolveErrorMessage(errors, invalidRows, skippedRows);
+        syncLogger.finish(syncContext, importedRows, status, errorMessage);
 
         CustomUploadResultVO vo = new CustomUploadResultVO();
         vo.setTotalRows(totalRows);
@@ -322,6 +341,23 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
         if (errors.size() < MAX_ERRORS) {
             errors.add(new CustomUploadResultVO.RowError(row, message));
         }
+    }
+
+    /**
+     * 同步日志错误摘要：优先取首条行错误，否则按非法/重复行数生成摘要。
+     */
+    private static String resolveErrorMessage(List<CustomUploadResultVO.RowError> errors,
+                                              int invalidRows, int skippedRows) {
+        if (!errors.isEmpty()) {
+            return errors.get(0).getMessage();
+        }
+        if (invalidRows > 0) {
+            return invalidRows + " 行非法";
+        }
+        if (skippedRows > 0) {
+            return skippedRows + " 行重复被跳过";
+        }
+        return null;
     }
 
     /** 原始行序列化为 JSON；序列化失败时保留 null，不影响导入 */
