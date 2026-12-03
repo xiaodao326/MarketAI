@@ -50,7 +50,16 @@ public enum ResultCode {
     DATASOURCE_CONFIG_INVALID(6003, "数据源配置不合法"),
     DATASOURCE_SYNC_RUNNING(6004, "该数据源正在同步中"),
     DATASOURCE_CRYPTO_ERROR(6005, "数据源配置加解密失败"),
-    DATASOURCE_DISABLED(6006, "数据源已禁用");
+    DATASOURCE_DISABLED(6006, "数据源已禁用"),
+
+    // 报告模块 7xxx
+    REPORT_NOT_FOUND(7001, "报告不存在"),
+    REPORT_FORBIDDEN(7002, "无权操作该报告"),
+    REPORT_TEMPLATE_NOT_FOUND(7003, "报告模板不存在"),
+    REPORT_TEMPLATE_CODE_EXISTS(7004, "模板编码已存在"),
+    REPORT_TEMPLATE_BUILTIN_DELETE(7005, "内置模板不可删除"),
+    REPORT_TEMPLATE_IN_USE(7006, "模板仍被报告使用，无法删除"),
+    REPORT_BLOCK_INVALID(7007, "报告内容块不合法");
 
     private final int code;
     private final String message;

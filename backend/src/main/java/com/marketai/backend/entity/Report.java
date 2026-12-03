@@ -1,0 +1,58 @@
+package com.marketai.backend.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.time.LocalDateTime;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+@TableName("reports")
+public class Report {
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    private Long userId;
+
+    private Long projectId;
+
+    private String title;
+
+    private String templateCode;
+
+    private String description;
+
+    /** 封面配置: {subtitle,brandLogo,brandColor} */
+    private String coverConfig;
+
+    /** 报告内容块数组 JSON */
+    private String blocks;
+
+    /** 报告设置: {showDataSources,showCharts,showLogo} */
+    private String settings;
+
+    /** draft/published/archived */
+    private String status;
+
+    private String shareToken;
+
+    /** 分享密码 BCrypt 哈希 */
+    private String sharePassword;
+
+    /** view/comment/edit */
+    private String sharePermission;
+
+    private Integer version;
+
+    private LocalDateTime createdAt;
+
+    private LocalDateTime updatedAt;
+}
