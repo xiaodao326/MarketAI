@@ -77,8 +77,9 @@ public class ChartImageGenerator {
                 default -> null;
             };
         } catch (Exception e) {
-            // 单个图表失败不影响整份报告，模板会显示“暂无图表”
-            log.warn("[ChartImageGenerator] 图表生成失败, blockId={}, type={}",
+            // 单个图表失败不影响整份报告，模板会显示“暂无图表”；
+            // 但缺失 AWT/fontconfig 等环境问题必须留下 ERROR 日志，避免静默导出无图报告
+            log.error("[ChartImageGenerator] 图表生成失败, blockId={}, type={}",
                     block.getId(), block.getType(), e);
             return null;
         }

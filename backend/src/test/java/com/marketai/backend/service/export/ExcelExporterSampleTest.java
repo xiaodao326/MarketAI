@@ -6,6 +6,8 @@ import com.marketai.backend.dto.report.CoverConfig;
 import com.marketai.backend.dto.report.ReportBlock;
 import com.marketai.backend.dto.report.ReportSettings;
 import com.marketai.backend.vo.export.ReportRenderVO;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.DisplayName;
@@ -57,7 +59,53 @@ class ExcelExporterSampleTest {
             assertThat(workbook.getSheet("趋势数据").getLastRowNum()).isGreaterThan(0);
             assertThat(workbook.getSheet("表格数据").getLastRowNum()).isGreaterThan(0);
             assertThat(workbook.getSheet("用户画像").getLastRowNum()).isGreaterThan(0);
+            // showDataSources=true 时图表/表格数据下方应出现来源脚注
+            assertThat(sheetContains(workbook.getSheet("趋势数据"), "数据来源：MarketAI 聚合数据")).isTrue();
+            assertThat(sheetContains(workbook.getSheet("表格数据"), "数据来源：MarketAI 聚合数据")).isTrue();
         }
+    }
+
+    @Test
+    @DisplayName("原始数据附录应截断超过 Excel 单元格上限的内容")
+    void shouldTruncateOversizedRawCell() throws Exception {
+        ExcelExporter exporter = new ExcelExporter(new ObjectMapper());
+        String longText = "长".repeat(40000);
+        ReportRenderVO report = ReportRenderVO.builder()
+                .id(1L)
+                .projectId(1L)
+                .title("超长内容报告")
+                .blocks(List.of(block("rich_text", 0, Map.of("html", longText), Map.of())))
+                .build();
+        ReportExportOptions options = ReportExportOptions.fromSettings(report.getSettings());
+        options.setIncludeRawAppendix(true);
+
+        Path target = Path.of("target", "export-samples", "raw-truncate.xlsx");
+        Files.createDirectories(target.getParent());
+        exporter.export(report, options, target, percent -> { });
+
+        try (InputStream in = Files.newInputStream(target);
+             XSSFWorkbook workbook = new XSSFWorkbook(in)) {
+            Sheet raw = workbook.getSheet("原始数据");
+            assertThat(raw).isNotNull();
+            Cell configCell = raw.getRow(1).getCell(2);
+            assertThat(configCell.getStringCellValue().length()).isLessThanOrEqualTo(32767);
+            assertThat(configCell.getStringCellValue()).endsWith("…");
+        }
+    }
+
+    private boolean sheetContains(Sheet sheet, String text) {
+        for (int rowIndex = sheet.getFirstRowNum(); rowIndex <= sheet.getLastRowNum(); rowIndex++) {
+            Row row = sheet.getRow(rowIndex);
+            if (row == null) {
+                continue;
+            }
+            for (Cell cell : row) {
+                if (cell.toString().contains(text)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private ReportRenderVO buildSampleReport() {

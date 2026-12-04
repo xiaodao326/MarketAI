@@ -3,6 +3,7 @@ package com.marketai.backend.service.export;
 import com.marketai.backend.dto.export.ReportExportOptions;
 import com.marketai.backend.dto.report.CoverConfig;
 import com.marketai.backend.dto.report.ReportBlock;
+import com.marketai.backend.dto.report.ReportSettings;
 import com.marketai.backend.util.ChartImageGenerator;
 import com.marketai.backend.vo.export.ReportRenderVO;
 import lombok.extern.slf4j.Slf4j;
@@ -74,6 +75,8 @@ public class PptExporter implements ReportExporter {
     private static final String DEFAULT_BRAND_COLOR = "#6366F1";
     private static final String NO_DATA = "暂无数据";
     private static final String DEFAULT_TABLE_COLUMNS = "指标,数值,变化";
+    /** 开启 showDataSources 时追加的来源脚注，与 PDF 模板保持一致 */
+    private static final String DATA_SOURCE_NOTE = "数据来源：MarketAI 聚合数据";
 
     /** 表格最多展示的数据行数，避免单页溢出 */
     private static final int MAX_TABLE_ROWS = 12;
@@ -109,6 +112,9 @@ public class PptExporter implements ReportExporter {
             new Rectangle2D.Double(MARGIN, 92, CONTENT_WIDTH, SLIDE_HEIGHT - 132);
     private static final Rectangle2D BODY_RECT =
             new Rectangle2D.Double(MARGIN, 92, CONTENT_WIDTH, SLIDE_HEIGHT - 132);
+    /** 来源脚注放在右下角，与左侧“仅展示前 N 行”提示共享底部区域 */
+    private static final Rectangle2D DATA_SOURCE_RECT =
+            new Rectangle2D.Double(MARGIN + CONTENT_WIDTH / 2, SLIDE_HEIGHT - 36, CONTENT_WIDTH / 2, 24);
 
     private static final DateTimeFormatter COVER_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy年M月d日");
 
@@ -134,6 +140,7 @@ public class PptExporter implements ReportExporter {
     public void export(ReportRenderVO report, ReportExportOptions options,
                        Path target, ProgressCallback progress) throws Exception {
         Color brand = parseBrandColor(report != null ? report.getCoverConfig() : null);
+        boolean showDataSources = resolveShowDataSources(report, options);
         progress.update(30);
 
         Path parent = target.toAbsolutePath().getParent();
@@ -143,7 +150,7 @@ public class PptExporter implements ReportExporter {
 
         try (XMLSlideShow slideShow = new XMLSlideShow()) {
             slideShow.setPageSize(new Dimension(SLIDE_WIDTH, SLIDE_HEIGHT));
-            buildSlides(slideShow, report, brand);
+            buildSlides(slideShow, report, brand, showDataSources);
             progress.update(60);
 
             try (OutputStream out = Files.newOutputStream(target)) {
@@ -165,7 +172,8 @@ public class PptExporter implements ReportExporter {
     /**
      * 逐 block 生成幻灯片；cover 生成标题页，page_break 生成空白分隔页。
      */
-    private void buildSlides(XMLSlideShow slideShow, ReportRenderVO report, Color brand) {
+    private void buildSlides(XMLSlideShow slideShow, ReportRenderVO report, Color brand,
+                             boolean showDataSources) {
         if (report == null || report.getBlocks() == null || report.getBlocks().isEmpty()) {
             createCoverSlide(slideShow, report, brand);
             return;
@@ -179,8 +187,8 @@ public class PptExporter implements ReportExporter {
                 case "cover" -> createCoverSlide(slideShow, report, brand);
                 case "page_break" -> slideShow.createSlide();
                 case "trend_chart", "bar_chart", "pie_chart", "radar" ->
-                        createChartSlide(slideShow, block, brand);
-                case "table" -> createTableSlide(slideShow, block, brand);
+                        createChartSlide(slideShow, block, brand, showDataSources);
+                case "table" -> createTableSlide(slideShow, block, brand, showDataSources);
                 default -> createTextSlide(slideShow, block);
             }
         }
@@ -221,7 +229,8 @@ public class PptExporter implements ReportExporter {
                 14, false, brand, TextAlign.LEFT);
     }
 
-    private void createChartSlide(XMLSlideShow slideShow, ReportBlock block, Color brand) {
+    private void createChartSlide(XMLSlideShow slideShow, ReportBlock block, Color brand,
+                                  boolean showDataSources) {
         XSLFSlide slide = slideShow.createSlide();
         String title = blockTitle(block, "数据图表");
         addTitle(slide, title, brand);
@@ -230,9 +239,11 @@ public class PptExporter implements ReportExporter {
             addEmptyHint(slide);
             return;
         }
-        if (!plotNativeChart(slideShow, slide, block, title, brand)) {
-            // 原生图表失败时回退为服务端生成的 PNG
-            addChartImage(slideShow, slide, block, brand);
+        // 原生图表失败时回退为服务端生成的 PNG
+        boolean rendered = plotNativeChart(slideShow, slide, block, title, brand)
+                || addChartImage(slideShow, slide, block, brand);
+        if (rendered && showDataSources) {
+            addDataSourceNote(slide);
         }
     }
 
@@ -327,18 +338,20 @@ public class PptExporter implements ReportExporter {
         chart.plot(data);
     }
 
-    private void addChartImage(XMLSlideShow slideShow, XSLFSlide slide, ReportBlock block, Color brand) {
+    private boolean addChartImage(XMLSlideShow slideShow, XSLFSlide slide, ReportBlock block, Color brand) {
         byte[] png = chartImageGenerator.render(block, toHex(brand));
         if (png == null || png.length == 0) {
             addEmptyHint(slide);
-            return;
+            return false;
         }
         XSLFPictureData pictureData = slideShow.addPicture(png, PictureData.PictureType.PNG);
         XSLFPictureShape picture = slide.createPicture(pictureData);
         picture.setAnchor(CHART_RECT);
+        return true;
     }
 
-    private void createTableSlide(XMLSlideShow slideShow, ReportBlock block, Color brand) {
+    private void createTableSlide(XMLSlideShow slideShow, ReportBlock block, Color brand,
+                                  boolean showDataSources) {
         XSLFSlide slide = slideShow.createSlide();
         addTitle(slide, blockTitle(block, "数据表格"), brand);
 
@@ -375,9 +388,17 @@ public class PptExporter implements ReportExporter {
         }
         if (rows.size() > MAX_TABLE_ROWS) {
             addText(slide, "仅展示前 " + MAX_TABLE_ROWS + " 行，完整数据请导出 Excel。",
-                    new Rectangle2D.Double(MARGIN, SLIDE_HEIGHT - 36, CONTENT_WIDTH, 24),
+                    new Rectangle2D.Double(MARGIN, SLIDE_HEIGHT - 36, CONTENT_WIDTH / 2, 24),
                     11, false, SUBTLE_COLOR, TextAlign.LEFT);
         }
+        if (showDataSources) {
+            addDataSourceNote(slide);
+        }
+    }
+
+    /** 在图表/表格底部追加数据来源脚注。 */
+    private void addDataSourceNote(XSLFSlide slide) {
+        addText(slide, DATA_SOURCE_NOTE, DATA_SOURCE_RECT, 10, false, SUBTLE_COLOR, TextAlign.RIGHT);
     }
 
     /**
@@ -635,6 +656,18 @@ public class PptExporter implements ReportExporter {
             }
         }
         return 0d;
+    }
+
+    /**
+     * 解析是否展示数据来源：显式导出选项优先，其次报告设置，缺省视为 true。
+     */
+    private boolean resolveShowDataSources(ReportRenderVO report, ReportExportOptions options) {
+        if (options != null && options.getShowDataSources() != null) {
+            return options.getShowDataSources();
+        }
+        ReportSettings settings = report != null ? report.getSettings() : null;
+        Boolean value = settings != null ? settings.getShowDataSources() : null;
+        return value == null || value;
     }
 
     private Color parseBrandColor(CoverConfig cover) {

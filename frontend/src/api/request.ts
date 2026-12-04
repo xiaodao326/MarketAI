@@ -27,7 +27,8 @@ function createClient(baseURL: string): AxiosInstance {
     (response: AxiosResponse<ApiResponse>) => {
       const { code, message } = response.data
       if (code !== 0) {
-        return Promise.reject(new Error(message || '请求失败'))
+        // 保留业务错误码，调用方可据此区分任务不存在(7011)/下载过期(7012)等状态
+        return Promise.reject(Object.assign(new Error(message || '请求失败'), { code }))
       }
       return response
     },

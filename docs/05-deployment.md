@@ -101,19 +101,21 @@ docker compose -f docker/docker-compose.yml ps
 ### 4. 验证部署
 
 ```bash
-# 检查后端健康
-curl http://localhost:8080/actuator/health
+# 检查后端健康（默认 compose 不发布 8080，通过前端 Nginx 的 /actuator 代理访问）
+curl http://localhost/actuator/health
 # {"status":"UP","components":{"db":{"status":"UP"},"redis":{"status":"UP"},"aiProvider":{"status":"UP"}}}
 
 # 检查前端
 curl http://localhost:80/
 # 返回 index.html
 
-# 注册管理员账户
-curl -X POST http://localhost:8080/api/v1/auth/register \
+# 注册管理员账户（同样走前端 Nginx 的 /api 代理）
+curl -X POST http://localhost/api/v1/auth/register \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@your-domain.com","password":"your-password","nickname":"Admin"}'
 ```
+
+> 默认生产 compose **不把后端 8080 发布到宿主机**，只在 `marketai-net` 容器网络内提供 `backend:8080`。需要直接调试后端时，可执行 `docker compose -f docker/docker-compose.yml exec backend curl http://localhost:8080/actuator/health`，或临时为 backend 增加端口映射；调试结束后必须移除映射。
 
 ### 5. 配置反向代理 (可选)
 
@@ -161,7 +163,7 @@ server {
 }
 ```
 
-**不要将后端 8080 直接暴露到公网**——否则客户端可以伪造 `X-Real-IP` 绕过按 IP 的密码尝试限流并污染访问日志。当前 `docker/docker-compose.yml` 仍发布后端 `8080`、MySQL `13306`、Redis `6379`；生产环境应通过防火墙/安全组限制这些端口（或删除对应 `ports` 映射），只对外暴露前端 80/443。
+**不要将后端 8080 直接暴露到公网**——否则客户端可以伪造 `X-Real-IP` 绕过按 IP 的密码尝试限流并污染访问日志。默认 `docker/docker-compose.yml` **已不再发布后端 `8080`**，只通过 `marketai-net` 内的 `backend:8080`（前端 Nginx）访问；MySQL `13306`、Redis `6379` 仍发布到宿主机，生产环境应通过防火墙/安全组限制这些端口（或删除对应 `ports` 映射），只对外暴露前端 80/443。如果为本地调试临时发布 8080，调试结束后必须移除映射。
 
 ## 数据备份
 

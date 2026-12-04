@@ -20,8 +20,8 @@ RUN mvn package -DskipTests -B -q
 # ── 阶段2: 运行 ──────────────────────────────────
 FROM eclipse-temurin:21-jre-alpine
 
-# 安装 curl 用于健康检查
-RUN apk add --no-cache curl
+# 安装 curl 用于健康检查；fontconfig 供 JFreeChart/AWT 在 Alpine JRE 中正常渲染图表
+RUN apk add --no-cache curl fontconfig
 
 RUN addgroup -S marketai && adduser -S marketai -G marketai
 # 导出文件目录必须由运行用户可写；使用命名卷时会继承该目录的属主

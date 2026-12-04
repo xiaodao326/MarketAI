@@ -58,8 +58,8 @@ services:
       dockerfile: Dockerfile
     container_name: marketai-backend
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+    # 不发布 8080：仅由前端 Nginx 通过 marketai-net 访问 backend:8080，
+    # 避免客户端绕过代理伪造 X-Real-IP，绕过分享密码按 IP 限流。
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/marketai?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
       SPRING_DATA_REDIS_HOST: redis

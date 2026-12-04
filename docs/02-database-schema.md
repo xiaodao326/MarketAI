@@ -433,7 +433,7 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `projects.keywords` — `["关键词1", "关键词2"]`
 - `projects.competitors` — `["竞品1", "竞品2"]`
 - `projects.competitor_apps` — `[{"name": "微信", "appId": "414478124"}]`（App Store 竞品 app 映射，name 同时作为采集 keyword）
-- `insight_reports.dimensions` — `{"demand_strength": 85, ...}`
+- `insight_reports.dimensions` — `{"demandStrength": 85, "competitionSaturation": 60, "growthPotential": 78, "entryBarrier": 45}`（camelCase，与 `InsightResult`/前端契约一致）
 - `insight_reports.pain_points` — `[{"title":"...", "severity":"high", "desc":"..."}]`
 - `competitors.features` — `{"feature_a": "yes", "feature_b": "partial"}`
 - `personas.decision_params` — `{"payment_willingness": "high", ...}`

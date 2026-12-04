@@ -220,8 +220,8 @@ vim docker/.env   # 修改所有密码和 API Key
 # 2. 构建并启动全部服务
 docker compose -f docker/docker-compose.yml up -d
 
-# 3. 验证
-curl http://localhost:8080/actuator/health
+# 3. 验证（后端 8080 不发布，走前端 Nginx 代理）
+curl http://localhost/actuator/health
 curl http://localhost:80/
 ```
 
@@ -232,7 +232,7 @@ curl http://localhost:80/
 | 服务 | 端口 |
 |------|------|
 | 前端 (Nginx) | 80 |
-| 后端 (Spring Boot) | 8080 |
+| 后端 (Spring Boot) | 8080（生产 compose 仅容器网络内，不发布到宿主机） |
 | MySQL | 3306 |
 | Redis | 6379 |
 

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.dto.export.ReportExportOptions;
 import com.marketai.backend.dto.report.CoverConfig;
 import com.marketai.backend.dto.report.ReportBlock;
+import com.marketai.backend.dto.report.ReportSettings;
 import com.marketai.backend.vo.export.ReportRenderVO;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.BorderStyle;
@@ -44,7 +45,11 @@ public class ExcelExporter implements ReportExporter {
 
     private static final String DEFAULT_BRAND_COLOR = "#6366F1";
     private static final String NO_DATA = "暂无数据";
+    private static final String DATA_SOURCE_NOTE = "数据来源：MarketAI 聚合数据";
     private static final List<String> DEFAULT_TABLE_COLUMNS = List.of("指标", "数值", "变化");
+
+    /** Excel 单个单元格的字符上限，超出会抛 IllegalArgumentException */
+    private static final int MAX_CELL_CHARS = 32767;
 
     private static final Set<String> CHART_TYPES =
             Set.of("trend_chart", "bar_chart", "pie_chart", "radar");
@@ -77,6 +82,7 @@ public class ExcelExporter implements ReportExporter {
     public void export(ReportRenderVO report, ReportExportOptions options,
                        Path target, ProgressCallback progress) throws Exception {
         Color brand = parseBrandColor(report != null ? report.getCoverConfig() : null);
+        boolean showDataSources = resolveShowDataSources(report, options);
         progress.update(30);
 
         Path parent = target.toAbsolutePath().getParent();
@@ -90,10 +96,10 @@ public class ExcelExporter implements ReportExporter {
 
             writeOverview(workbook, styles, report, blocks);
             if (blocks.stream().anyMatch(block -> CHART_TYPES.contains(block.getType()))) {
-                writeTrendSheet(workbook, styles, blocks);
+                writeTrendSheet(workbook, styles, blocks, showDataSources);
             }
             if (blocks.stream().anyMatch(block -> "table".equals(block.getType()))) {
-                writeTableSheet(workbook, styles, blocks);
+                writeTableSheet(workbook, styles, blocks, showDataSources);
             }
             if (blocks.stream().anyMatch(block -> "persona".equals(block.getType()))) {
                 writePersonaSheet(workbook, styles, blocks);
@@ -166,7 +172,8 @@ public class ExcelExporter implements ReportExporter {
     /**
      * 趋势数据 sheet：trend/bar 展开分类 + 多系列，pie 展开名称/数值，radar 展开指标/系列值。
      */
-    private void writeTrendSheet(XSSFWorkbook workbook, Styles styles, List<ReportBlock> blocks) {
+    private void writeTrendSheet(XSSFWorkbook workbook, Styles styles, List<ReportBlock> blocks,
+                                 boolean showDataSources) {
         Sheet sheet = workbook.createSheet("趋势数据");
         int rowIndex = 0;
         for (ReportBlock block : blocks) {
@@ -179,6 +186,9 @@ public class ExcelExporter implements ReportExporter {
                 case "radar" -> writeCategorySeries(sheet, rowIndex, block, "指标", styles);
                 default -> writeCategorySeries(sheet, rowIndex, block, "分类", styles);
             };
+            if (showDataSources) {
+                rowIndex = writeSourceNote(sheet, rowIndex, styles);
+            }
             rowIndex++; // 块之间留一行
         }
         autoSizeColumns(sheet);
@@ -235,7 +245,8 @@ public class ExcelExporter implements ReportExporter {
     /**
      * 表格数据 sheet：按每个表格块的 config.columns 展开 rows。
      */
-    private void writeTableSheet(XSSFWorkbook workbook, Styles styles, List<ReportBlock> blocks) {
+    private void writeTableSheet(XSSFWorkbook workbook, Styles styles, List<ReportBlock> blocks,
+                                 boolean showDataSources) {
         Sheet sheet = workbook.createSheet("表格数据");
         int rowIndex = 0;
         for (ReportBlock block : blocks) {
@@ -260,9 +271,21 @@ public class ExcelExporter implements ReportExporter {
                     }
                 }
             }
+            if (showDataSources) {
+                rowIndex = writeSourceNote(sheet, rowIndex, styles);
+            }
             rowIndex++;
         }
         autoSizeColumns(sheet);
+    }
+
+    /** 在图表/表格数据后追加数据来源脚注行。 */
+    private int writeSourceNote(Sheet sheet, int rowIndex, Styles styles) {
+        Row row = sheet.createRow(rowIndex);
+        Cell cell = row.createCell(0);
+        cell.setCellValue(DATA_SOURCE_NOTE);
+        cell.setCellStyle(styles.source);
+        return rowIndex + 1;
     }
 
     /**
@@ -306,8 +329,8 @@ public class ExcelExporter implements ReportExporter {
             Row row = sheet.createRow(rowIndex++);
             writeNumber(row, 0, i + 1, styles.body);
             writeString(row, 1, block.getType(), styles.body);
-            writeString(row, 2, toJson(block.getConfig()), styles.wrap);
-            writeString(row, 3, toJson(block.getData()), styles.wrap);
+            writeString(row, 2, truncateCell(toJson(block.getConfig())), styles.wrap);
+            writeString(row, 3, truncateCell(toJson(block.getData())), styles.wrap);
         }
         autoSizeColumns(sheet);
     }
@@ -433,6 +456,32 @@ public class ExcelExporter implements ReportExporter {
         return report == null ? null : report.getShareUrl();
     }
 
+    /**
+     * 截断超长单元格：Excel 单格上限 32767 字符，超出会抛 IllegalArgumentException。
+     */
+    private String truncateCell(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.length() <= MAX_CELL_CHARS) {
+            return value;
+        }
+        log.warn("[ExcelExporter] 单元格内容超过 Excel 上限，已截断: length={}", value.length());
+        return value.substring(0, MAX_CELL_CHARS - 1) + "…";
+    }
+
+    /**
+     * 解析是否展示数据来源：显式导出选项优先，其次报告设置，缺省视为 true。
+     */
+    private boolean resolveShowDataSources(ReportRenderVO report, ReportExportOptions options) {
+        if (options != null && options.getShowDataSources() != null) {
+            return options.getShowDataSources();
+        }
+        ReportSettings settings = report != null ? report.getSettings() : null;
+        Boolean value = settings != null ? settings.getShowDataSources() : null;
+        return value == null || value;
+    }
+
     private String toJson(Object value) {
         if (value == null) {
             return "{}";
@@ -518,6 +567,7 @@ public class ExcelExporter implements ReportExporter {
         private final XSSFCellStyle header;
         private final XSSFCellStyle body;
         private final XSSFCellStyle wrap;
+        private final XSSFCellStyle source;
 
         private Styles(XSSFWorkbook workbook, Color brand) {
             title = workbook.createCellStyle();
@@ -543,6 +593,9 @@ public class ExcelExporter implements ReportExporter {
             wrap = workbook.createCellStyle();
             wrap.setFont(font(workbook, 11, false, IndexedColors.BLACK.getIndex()));
             wrap.setWrapText(true);
+
+            source = workbook.createCellStyle();
+            source.setFont(font(workbook, 9, false, IndexedColors.GREY_50_PERCENT.getIndex()));
         }
 
         private static Font font(XSSFWorkbook workbook, int size, boolean bold, short colorIndex) {

@@ -10,11 +10,13 @@ import com.marketai.backend.vo.export.ReportRenderVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +47,12 @@ class PptExporterSampleTest {
         try (ZipFile zip = new ZipFile(target.toFile())) {
             assertThat(zip.getEntry("ppt/slides/slide1.xml")).isNotNull();
             assertThat(zip.getEntry("ppt/charts/chart1.xml")).isNotNull();
+            // showDataSources=true 时图表页底部应有来源脚注
+            ZipEntry chartSlide = zip.getEntry("ppt/slides/slide2.xml");
+            assertThat(chartSlide).isNotNull();
+            String chartSlideXml = new String(zip.getInputStream(chartSlide).readAllBytes(),
+                    StandardCharsets.UTF_8);
+            assertThat(chartSlideXml).contains("数据来源：MarketAI 聚合数据");
         }
     }
 
