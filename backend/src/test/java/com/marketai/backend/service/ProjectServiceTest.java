@@ -1,16 +1,27 @@
 package com.marketai.backend.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.project.AddKeywordsRequest;
 import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
 import com.marketai.backend.entity.CompetitorApp;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.impl.ProjectServiceImpl;
 import com.marketai.backend.vo.project.ProjectVO;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -29,7 +40,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,21 +49,40 @@ class ProjectServiceTest {
     @Mock
     private ProjectMapper projectMapper;
 
+    @Mock
+    private TeamAccessService teamAccessService;
+
     @InjectMocks
     private ProjectServiceImpl projectService;
 
     private static final Long USER_ID = 1L;
-    private static final Long OTHER_USER_ID = 2L;
+    private static final Long TEAM_ID = 10L;
     private static final Long PROJECT_ID = 100L;
+
+    @BeforeAll
+    static void initTableInfo() {
+        // LambdaQueryWrapper.getSqlSegment 需要实体列缓存，这里手动初始化 Project 的 TableInfo
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        GlobalConfigUtils.setGlobalConfig(configuration,
+                new GlobalConfig().setDbConfig(new GlobalConfig.DbConfig()));
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), Project.class);
+    }
 
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(projectService, "baseMapper", projectMapper);
+        // 默认以团队管理员身份执行, 各用例按需覆盖角色
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TeamContextHolder.clear();
     }
 
     private Project buildProject(Long id, Long userId, String name, Integer status) {
         return Project.builder()
-                .id(id).userId(userId).name(name)
+                .id(id).userId(userId).teamId(TEAM_ID).name(name)
                 .description("描述").industry("企业服务").targetMarket("中国")
                 .keywords(new ArrayList<>(List.of("AI客服")))
                 .competitors(new ArrayList<>(List.of("竞品A")))
@@ -67,7 +96,7 @@ class ProjectServiceTest {
     class Create {
 
         @Test
-        @DisplayName("正常创建 — 状态为草稿(0), 返回完整 ProjectVO")
+        @DisplayName("正常创建 — 归属当前团队, 状态为草稿(0), 返回完整 ProjectVO")
         void shouldCreateProject() {
             when(projectMapper.insert(any(Project.class))).thenReturn(1);
 
@@ -82,13 +111,34 @@ class ProjectServiceTest {
             ProjectVO vo = projectService.create(USER_ID, req);
 
             assertThat(vo.getUserId()).isEqualTo(USER_ID);
+            assertThat(vo.getTeamId()).isEqualTo(TEAM_ID);
             assertThat(vo.getName()).isEqualTo("AI客服市场分析");
             assertThat(vo.getStatus()).isEqualTo(0);
             assertThat(vo.getKeywords()).containsExactly("智能客服", "AI客服");
 
             ArgumentCaptor<Project> captor = ArgumentCaptor.forClass(Project.class);
             verify(projectMapper).insert(captor.capture());
+            assertThat(captor.getValue().getTeamId()).isEqualTo(TEAM_ID);
+            assertThat(captor.getValue().getUserId()).isEqualTo(USER_ID);
             assertThat(captor.getValue().getStatus()).isEqualTo(0);
+        }
+
+        @Test
+        @DisplayName("viewer 不能创建项目 — 抛出 TEAM_ROLE_FORBIDDEN(8004)")
+        void shouldRejectViewerCreate() {
+            TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.VIEWER));
+
+            CreateProjectRequest req = new CreateProjectRequest();
+            req.setName("越权创建");
+            req.setIndustry("企业服务");
+            req.setTargetMarket("中国");
+
+            assertThatThrownBy(() -> projectService.create(USER_ID, req))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(ResultCode.TEAM_ROLE_FORBIDDEN.getCode());
+
+            verify(projectMapper, never()).insert(any(Project.class));
         }
 
         @Test
@@ -112,7 +162,7 @@ class ProjectServiceTest {
     class ListProjects {
 
         @Test
-        @DisplayName("分页查询 — 仅返回当前用户的项目")
+        @DisplayName("分页查询 — 仅返回当前团队的项目")
         void shouldReturnPagedProjects() {
             Project p1 = buildProject(1L, USER_ID, "项目A", 0);
             Project p2 = buildProject(2L, USER_ID, "项目B", 1);
@@ -126,8 +176,15 @@ class ProjectServiceTest {
 
             assertThat(result.getTotal()).isEqualTo(2);
             assertThat(result.getRecords()).hasSize(2);
-            assertThat(result.getRecords().get(0).getUserId()).isEqualTo(USER_ID);
-            assertThat(result.getRecords().get(1).getUserId()).isEqualTo(USER_ID);
+            assertThat(result.getRecords()).extracting(ProjectVO::getTeamId).containsOnly(TEAM_ID);
+
+            ArgumentCaptor<LambdaQueryWrapper<Project>> wrapperCaptor =
+                    ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+            verify(projectMapper).selectPage(any(Page.class), wrapperCaptor.capture());
+            assertThat(wrapperCaptor.getValue().getSqlSegment()).contains("team_id");
+            assertThat(wrapperCaptor.getValue().getParamNameValuePairs().values())
+                    .contains(TEAM_ID)
+                    .doesNotContain(USER_ID);
         }
 
         @Test
@@ -149,20 +206,23 @@ class ProjectServiceTest {
     class GetDetail {
 
         @Test
-        @DisplayName("正常查询 — 用户是所有者")
+        @DisplayName("正常查询 — 团队成员可查看")
         void shouldReturnProjectDetail() {
             Project project = buildProject(PROJECT_ID, USER_ID, "我的项目", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER)).thenReturn(project);
 
             ProjectVO vo = projectService.getDetail(USER_ID, PROJECT_ID);
             assertThat(vo.getId()).isEqualTo(PROJECT_ID);
             assertThat(vo.getName()).isEqualTo("我的项目");
+            assertThat(vo.getTeamId()).isEqualTo(TEAM_ID);
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.VIEWER);
         }
 
         @Test
         @DisplayName("项目不存在 — 抛出 PROJECT_NOT_FOUND(2001)")
         void shouldThrowWhenNotFound() {
-            when(projectMapper.selectById(999L)).thenReturn(null);
+            when(teamAccessService.requireProject(999L, Role.VIEWER))
+                    .thenThrow(new BusinessException(ResultCode.PROJECT_NOT_FOUND));
 
             assertThatThrownBy(() -> projectService.getDetail(USER_ID, 999L))
                     .isInstanceOf(BusinessException.class)
@@ -171,15 +231,15 @@ class ProjectServiceTest {
         }
 
         @Test
-        @DisplayName("非所有者访问 — 抛出 PROJECT_FORBIDDEN(2002)")
-        void shouldThrowWhenNotOwner() {
-            Project project = buildProject(PROJECT_ID, USER_ID, "别人的项目", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+        @DisplayName("跨团队项目 — 抛出 TEAM_FORBIDDEN(8002)")
+        void shouldThrowWhenProjectFromOtherTeam() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
-            assertThatThrownBy(() -> projectService.getDetail(OTHER_USER_ID, PROJECT_ID))
+            assertThatThrownBy(() -> projectService.getDetail(USER_ID, PROJECT_ID))
                     .isInstanceOf(BusinessException.class)
                     .extracting("code")
-                    .isEqualTo(2002);
+                    .isEqualTo(8002);
         }
     }
 
@@ -191,8 +251,9 @@ class ProjectServiceTest {
         @DisplayName("部分更新 — 只更新传入的字段")
         void shouldPartialUpdate() {
             Project project = buildProject(PROJECT_ID, USER_ID, "旧名称", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
 
             UpdateProjectRequest req = new UpdateProjectRequest();
             req.setName("新名称");
@@ -202,21 +263,22 @@ class ProjectServiceTest {
             assertThat(vo.getName()).isEqualTo("新名称");
             assertThat(vo.getDescription()).isEqualTo("新描述");
             assertThat(vo.getIndustry()).isEqualTo("企业服务"); // 未变更
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.EDITOR);
         }
 
         @Test
-        @DisplayName("非所有者更新 — 抛出 PROJECT_FORBIDDEN(2002)")
-        void shouldThrowWhenNotOwner() {
-            Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+        @DisplayName("viewer 不能更新 — 抛出 TEAM_ROLE_FORBIDDEN(8004)")
+        void shouldRejectViewerUpdate() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
 
             UpdateProjectRequest req = new UpdateProjectRequest();
             req.setName("恶意修改");
 
-            assertThatThrownBy(() -> projectService.update(OTHER_USER_ID, PROJECT_ID, req))
+            assertThatThrownBy(() -> projectService.update(USER_ID, PROJECT_ID, req))
                     .isInstanceOf(BusinessException.class)
                     .extracting("code")
-                    .isEqualTo(2002);
+                    .isEqualTo(8004);
 
             verify(projectMapper, never()).updateById(any());
         }
@@ -230,25 +292,28 @@ class ProjectServiceTest {
         @DisplayName("归档 — status 设为 2")
         void shouldArchiveProject() {
             Project project = buildProject(PROJECT_ID, USER_ID, "待归档", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.ADMIN)).thenReturn(project);
             when(projectMapper.updateById(any(Project.class))).thenReturn(1);
 
             projectService.softDelete(USER_ID, PROJECT_ID);
 
             assertThat(project.getStatus()).isEqualTo(2);
             verify(projectMapper).updateById(project);
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.ADMIN);
         }
 
         @Test
-        @DisplayName("非所有者归档 — 抛出 PROJECT_FORBIDDEN(2002)")
-        void shouldThrowWhenNotOwner() {
-            Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+        @DisplayName("editor 不能归档 — 抛出 TEAM_ROLE_FORBIDDEN(8004)")
+        void shouldRejectEditorDelete() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.ADMIN))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
 
-            assertThatThrownBy(() -> projectService.softDelete(OTHER_USER_ID, PROJECT_ID))
+            assertThatThrownBy(() -> projectService.softDelete(USER_ID, PROJECT_ID))
                     .isInstanceOf(BusinessException.class)
                     .extracting("code")
-                    .isEqualTo(2002);
+                    .isEqualTo(8004);
+
+            verify(projectMapper, never()).updateById(any());
         }
     }
 
@@ -287,7 +352,7 @@ class ProjectServiceTest {
         void shouldReturnCompetitorAppsInDetail() {
             Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
             project.setCompetitorApps(List.of(new CompetitorApp("微信", "414478124")));
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER)).thenReturn(project);
 
             ProjectVO vo = projectService.getDetail(USER_ID, PROJECT_ID);
             assertThat(vo.getCompetitorApps())
@@ -298,8 +363,9 @@ class ProjectServiceTest {
         @DisplayName("更新项目 — 只修改 competitorApps")
         void shouldUpdateOnlyCompetitorApps() {
             Project project = buildProject(PROJECT_ID, USER_ID, "原名称", 1);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
 
             UpdateProjectRequest req = new UpdateProjectRequest();
             req.setCompetitorApps(List.of(new CompetitorApp("小红书", "741292507")));
@@ -445,8 +511,9 @@ class ProjectServiceTest {
         void shouldAddKeywords() {
             Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
             project.setKeywords(new ArrayList<>(List.of("AI客服", "智能客服")));
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
 
             AddKeywordsRequest req = new AddKeywordsRequest();
             req.setKeywords(List.of("AI客服", "大模型", "NLP")); // "AI客服" 已存在, 应去重
@@ -462,7 +529,7 @@ class ProjectServiceTest {
             List<String> almostFull = new ArrayList<>();
             for (int i = 0; i < 18; i++) almostFull.add("keyword_" + i);
             project.setKeywords(almostFull);
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
 
             AddKeywordsRequest req = new AddKeywordsRequest();
             req.setKeywords(List.of("new1", "new2", "new3")); // 18 + 3 = 21 > 20
@@ -480,8 +547,9 @@ class ProjectServiceTest {
         void shouldRemoveKeyword() {
             Project project = buildProject(PROJECT_ID, USER_ID, "项目", 1);
             project.setKeywords(new ArrayList<>(List.of("AI客服", "智能客服", "大模型")));
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
 
             ProjectVO vo = projectService.removeKeyword(USER_ID, PROJECT_ID, "智能客服");
             assertThat(vo.getKeywords()).containsExactly("AI客服", "大模型");

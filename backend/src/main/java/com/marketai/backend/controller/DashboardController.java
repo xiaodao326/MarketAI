@@ -3,9 +3,9 @@ package com.marketai.backend.controller;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
-import com.marketai.backend.entity.Project;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.User;
-import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.DashboardService;
 import com.marketai.backend.vo.dashboard.AnomalyVO;
 import com.marketai.backend.vo.dashboard.KeywordRankVO;
@@ -31,7 +31,7 @@ import java.util.Set;
 public class DashboardController {
 
     private final DashboardService dashboardService;
-    private final ProjectMapper    projectMapper;
+    private final TeamAccessService teamAccessService;
 
     private static final Set<String> VALID_RANGES     = Set.of("7d", "30d", "90d");
     private static final Set<String> VALID_SEVERITIES = Set.of("critical", "warning", "opportunity");
@@ -87,9 +87,8 @@ public class DashboardController {
 
     private void checkAccess(Long projectId, User user) {
         if (user == null) throw new BusinessException(ResultCode.UNAUTHORIZED);
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 项目归属与角色校验统一交给团队访问服务, 任何团队成员均可查看
+        teamAccessService.requireProject(projectId, Role.VIEWER);
     }
 
     private void checkTimeRange(String timeRange) {

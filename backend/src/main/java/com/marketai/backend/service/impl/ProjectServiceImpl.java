@@ -5,14 +5,18 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.project.AddKeywordsRequest;
 import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
 import com.marketai.backend.entity.CompetitorApp;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.ProjectService;
 import com.marketai.backend.vo.project.ProjectVO;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -22,7 +26,10 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
+@RequiredArgsConstructor
 public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> implements ProjectService {
+
+    private final TeamAccessService teamAccessService;
 
     /** 项目关键词上限 */
     private static final int MAX_KEYWORDS = 20;
@@ -35,8 +42,15 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     @Override
     public ProjectVO create(Long userId, CreateProjectRequest request) {
+        // 项目归属当前团队, 创建者 userId 仅作为审计信息保留
+        Long teamId = TeamContextHolder.currentTeamId();
+        // 创建属于写操作, Service 层再校验一次编辑者角色
+        if (!TeamContextHolder.currentRole().atLeast(Role.EDITOR)) {
+            throw new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN);
+        }
         Project project = Project.builder()
                 .userId(userId)
+                .teamId(teamId)
                 .name(request.getName())
                 .description(request.getDescription())
                 .industry(request.getIndustry())
@@ -52,8 +66,9 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     @Override
     public Page<ProjectVO> listProjects(Long userId, int page, int size, Integer status, String keyword) {
+        // 项目按当前团队隔离, 不再按创建者过滤
         LambdaQueryWrapper<Project> wrapper = new LambdaQueryWrapper<Project>()
-                .eq(Project::getUserId, userId)
+                .eq(Project::getTeamId, TeamContextHolder.currentTeamId())
                 .eq(status != null, Project::getStatus, status)
                 .and(keyword != null && !keyword.isBlank(), w -> w
                         .like(Project::getName, keyword)
@@ -71,13 +86,13 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     @Override
     public ProjectVO getDetail(Long userId, Long projectId) {
-        Project project = getAndCheckOwnership(userId, projectId);
+        Project project = teamAccessService.requireProject(projectId, Role.VIEWER);
         return toVO(project);
     }
 
     @Override
     public ProjectVO update(Long userId, Long projectId, UpdateProjectRequest request) {
-        Project project = getAndCheckOwnership(userId, projectId);
+        Project project = teamAccessService.requireProject(projectId, Role.EDITOR);
 
         if (request.getName() != null) project.setName(request.getName());
         if (request.getDescription() != null) project.setDescription(request.getDescription());
@@ -95,14 +110,15 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     @Override
     public void softDelete(Long userId, Long projectId) {
-        Project project = getAndCheckOwnership(userId, projectId);
+        // 归档属于管理操作, 需要管理员角色
+        Project project = teamAccessService.requireProject(projectId, Role.ADMIN);
         project.setStatus(2); // 归档
         updateById(project);
     }
 
     @Override
     public ProjectVO addKeywords(Long userId, Long projectId, AddKeywordsRequest request) {
-        Project project = getAndCheckOwnership(userId, projectId);
+        Project project = teamAccessService.requireProject(projectId, Role.EDITOR);
 
         List<String> existing = project.getKeywords() != null ? project.getKeywords() : new ArrayList<>();
         for (String kw : request.getKeywords()) {
@@ -120,25 +136,13 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
 
     @Override
     public ProjectVO removeKeyword(Long userId, Long projectId, String keyword) {
-        Project project = getAndCheckOwnership(userId, projectId);
+        Project project = teamAccessService.requireProject(projectId, Role.EDITOR);
 
         List<String> existing = project.getKeywords() != null ? new ArrayList<>(project.getKeywords()) : new ArrayList<>();
         existing.remove(keyword);
         project.setKeywords(existing);
         updateById(project);
         return toVO(getById(projectId));
-    }
-
-    /** 查询项目并校验所有权 */
-    private Project getAndCheckOwnership(Long userId, Long projectId) {
-        Project project = getById(projectId);
-        if (project == null) {
-            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        }
-        if (!project.getUserId().equals(userId)) {
-            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
-        }
-        return project;
     }
 
     /**
@@ -187,6 +191,7 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         return ProjectVO.builder()
                 .id(project.getId())
                 .userId(project.getUserId())
+                .teamId(project.getTeamId())
                 .name(project.getName())
                 .description(project.getDescription())
                 .industry(project.getIndustry())

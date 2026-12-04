@@ -17,6 +17,7 @@ public class ProjectVO {
 
     private Long id;
     private Long userId;
+    private Long teamId;
     private String name;
     private String description;
     private String industry;

@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.project.AddKeywordsRequest;
 import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.ProjectService;
 import com.marketai.backend.vo.project.ProjectVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,6 +30,7 @@ public class ProjectController {
     private final ProjectService projectService;
 
     @PostMapping
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "创建项目")
     public Result<ProjectVO> create(@AuthenticationPrincipal User user,
                                     @Valid @RequestBody CreateProjectRequest request) {
@@ -62,6 +65,7 @@ public class ProjectController {
     }
 
     @PutMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "更新项目")
     public Result<ProjectVO> update(@AuthenticationPrincipal User user,
                                      @PathVariable Long id,
@@ -71,6 +75,7 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{id}")
+    @RequireRole(Role.ADMIN)
     @Operation(summary = "归档项目", description = "软删除,将项目状态设为归档(2)")
     public Result<Void> delete(@AuthenticationPrincipal User user,
                                 @PathVariable Long id) {
@@ -80,6 +85,7 @@ public class ProjectController {
     }
 
     @PostMapping("/{id}/keywords")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "追加关键词")
     public Result<ProjectVO> addKeywords(@AuthenticationPrincipal User user,
                                           @PathVariable Long id,
@@ -89,6 +95,7 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{id}/keywords/{keyword}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "移除关键词")
     public Result<ProjectVO> removeKeyword(@AuthenticationPrincipal User user,
                                             @PathVariable Long id,
