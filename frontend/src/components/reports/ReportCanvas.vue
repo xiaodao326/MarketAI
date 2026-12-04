@@ -1,14 +1,33 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { VueDraggable } from 'vue-draggable-plus'
-import type { CoverConfig, ReportBlock } from '@/types/report'
+import type { CoverConfig, ReportBlock, ReportBlockType, ReportSettings } from '@/types/report'
 import BlockRenderer from './BlockRenderer.vue'
 
-defineProps<{
+const props = defineProps<{
   editable: boolean
   preview: boolean
   reportTitle?: string
   coverConfig?: CoverConfig
+  settings?: ReportSettings
 }>()
+
+/** 预览模式下受 showCharts 开关控制的图表类 block */
+const CHART_TYPES: ReportBlockType[] = ['trend_chart', 'bar_chart', 'pie_chart', 'radar']
+
+/**
+ * 编辑模式始终渲染全部 block；预览模式在 showCharts=false 时隐藏图表。
+ */
+const visibleBlocks = computed(() => {
+  if (!props.preview || props.settings?.showCharts !== false) return blocks.value
+  return blocks.value.filter((block) => !CHART_TYPES.includes(block.type))
+})
+
+/** 仅预览模式应用 showLogo/showDataSources 开关，编辑模式始终展示 */
+const showLogo = computed(() => !props.preview || props.settings?.showLogo !== false)
+const showDataSources = computed(
+  () => !props.preview || props.settings?.showDataSources !== false,
+)
 
 const emit = defineEmits<{
   'drag-start': []
@@ -51,13 +70,15 @@ function handleUpdate(id: string, patch: Partial<Pick<ReportBlock, 'config' | 'd
           @add="handleChange"
         >
           <BlockRenderer
-            v-for="block in blocks"
+            v-for="block in visibleBlocks"
             :key="block.id"
             class="report-block-item"
             :block="block"
             :editable="editable"
             :report-title="reportTitle"
             :cover-config="coverConfig"
+            :show-logo="showLogo"
+            :show-data-sources="showDataSources"
             @configure="emit('configure', $event)"
             @remove="emit('remove', $event)"
             @update="handleUpdate"

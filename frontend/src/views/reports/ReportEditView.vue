@@ -60,7 +60,7 @@ const {
 // 移动端（<1024px）只读；预览模式同样不可编辑
 const isMobile = useMediaQuery('(max-width: 1023px)')
 const previewing = ref(false)
-const editable = computed(() => !previewing.value && !isMobile.value)
+const editable = computed(() => !previewing.value && !isMobile.value && !loading.value)
 
 // 配置面板：当前选中的 block id 为 null 时关闭
 const configBlockId = ref<string | null>(null)
@@ -198,7 +198,7 @@ onBeforeRouteLeave(async () => {
         type="text"
         maxlength="200"
         placeholder="未命名报告"
-        :readonly="isMobile || previewing"
+        :readonly="!editable"
         class="min-w-0 max-w-[280px] flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-medium text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-200 focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-500/15 read-only:cursor-default dark:text-neutral-100 dark:hover:border-neutral-700 dark:focus:bg-neutral-800"
         @input="updateTitle(($event.target as HTMLInputElement).value)"
       >
@@ -300,9 +300,9 @@ onBeforeRouteLeave(async () => {
       当前为移动端只读预览，请使用桌面端编辑报告。
     </div>
 
-    <!-- AI 指令栏：移动端与预览模式隐藏 -->
+    <!-- AI 指令栏：移动端、预览模式与加载中隐藏 -->
     <div
-      v-if="!isMobile && !previewing"
+      v-if="!isMobile && !previewing && !loading"
       class="flex flex-shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-[color:var(--color-surface)]"
     >
       <SparklesIcon class="h-4 w-4 flex-shrink-0 text-brand-500 dark:text-brand-400" />
@@ -325,7 +325,7 @@ onBeforeRouteLeave(async () => {
     <!-- 主体：组件面板 / 画布 / 导出设置 -->
     <div class="flex min-h-0 flex-1">
       <BlockPalette
-        v-if="!isMobile && !previewing"
+        v-if="!isMobile && !previewing && !loading"
         class="border-r border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-[color:var(--color-surface)]"
         @drag-start="beginHistory"
         @add="addBlock"
@@ -345,6 +345,7 @@ onBeforeRouteLeave(async () => {
           :preview="previewing"
           :report-title="title"
           :cover-config="coverConfig"
+          :settings="settings"
           @drag-start="beginHistory"
           @change="commitBlocks"
           @configure="configBlockId = $event"
@@ -354,7 +355,7 @@ onBeforeRouteLeave(async () => {
       </div>
 
       <ExportPanel
-        v-if="!isMobile && !previewing"
+        v-if="!isMobile && !previewing && !loading"
         :cover-config="coverConfig"
         :settings="settings"
         @update:cover-config="updateCover"

@@ -3,6 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 import { useDebounceFn, useNow } from '@vueuse/core'
 import { reportApi } from '@/api/report'
 import { useReportStore } from '@/stores/report'
+import { toast } from '@/utils/feedback'
 import type {
   CoverConfig,
   ReportBlock,
@@ -137,26 +138,28 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   }
 
   /**
-   * 记录当前状态快照。提供 key 时，500ms 内同 key 的连续调用只替换栈顶，
-   * 避免连续输入/一次拖拽产生大量重复快照。
+   * 记录当前状态快照。所有调用方都在修改前调用，因此快照即「编辑前状态」。
+   * 提供 key 时，500ms 内同 key 的连续调用只保留第一次的编辑前快照，
+   * 避免连续输入/一次拖拽产生大量重复快照，同时保证撤销能回到编辑前的值。
    */
   function pushHistory(key?: string): void {
     const nowMs = Date.now()
-    const snapshot = takeSnapshot()
     const shouldMerge =
       key !== undefined &&
       lastPushKey === key &&
       undoStack.value.length > 0 &&
       nowMs - lastPushAt < HISTORY_MERGE_WINDOW_MS
     if (shouldMerge) {
-      undoStack.value[undoStack.value.length - 1] = snapshot
-    } else {
-      undoStack.value.push(snapshot)
-      if (undoStack.value.length > HISTORY_LIMIT) {
-        undoStack.value.shift()
-      }
-      redoStack.value = []
+      // 合并窗口内保留栈顶的编辑前快照，仅刷新合并状态；不清空重做栈
+      lastPushKey = key ?? null
+      lastPushAt = nowMs
+      return
     }
+    undoStack.value.push(takeSnapshot())
+    if (undoStack.value.length > HISTORY_LIMIT) {
+      undoStack.value.shift()
+    }
+    redoStack.value = []
     lastPushKey = key ?? null
     lastPushAt = nowMs
   }
@@ -175,6 +178,10 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   }
 
   function addBlock(type: ReportBlockType, index?: number): void {
+    if (blocks.value.length >= MAX_BLOCKS) {
+      toast.warning(`报告最多 ${MAX_BLOCKS} 个内容块`)
+      return
+    }
     pushHistory()
     const position =
       index === undefined ? blocks.value.length : Math.max(0, Math.min(index, blocks.value.length))
@@ -290,8 +297,12 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   async function load(): Promise<void> {
     loading.value = true
     error.value = ''
+    // 取消挂起的自动保存，避免加载期间用尚未初始化的空状态覆盖服务器内容
+    scheduleSave.cancel()
     try {
       const report = await reportApi.detail(reportId.value)
+      // 应用服务器快照前再次取消，防止 GET 期间新调度的保存与加载竞态
+      scheduleSave.cancel()
       reportStore.setReport(report)
       title.value = report.title
       coverConfig.value = cloneJSON(report.coverConfig ?? {})
@@ -309,16 +320,22 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   }
 
   async function saveReport(): Promise<boolean> {
+    // 加载未完成时绝不保存，避免用空 blocks/标题覆盖服务器上的报告
+    if (loading.value) return false
     if (!reportStore.isDirty) return true
     if (reportStore.isSaving) return savePromise ?? true
 
     // 前端预检：避免把后端必然拒绝的内容发出去
     if (blocks.value.length > MAX_BLOCKS) {
-      reportStore.setSaveError(`报告最多支持 ${MAX_BLOCKS} 个内容块`)
+      const message = `报告最多支持 ${MAX_BLOCKS} 个内容块`
+      reportStore.setSaveError(message)
+      toast.error(message)
       return false
     }
     if (estimateBlocksBytes(blocks.value) > MAX_BLOCKS_BYTES) {
-      reportStore.setSaveError('报告内容超过 1 MiB，请精简后再保存')
+      const message = '报告内容超过 1 MiB，请精简后再保存'
+      reportStore.setSaveError(message)
+      toast.error(message)
       return false
     }
 

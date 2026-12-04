@@ -13,9 +13,10 @@ export const useReportStore = defineStore('report', () => {
   const lastSavedAt = ref<number | null>(null)
   const saveError = ref<string | null>(null)
 
-  /** 载入报告时写入，视为干净状态 */
+  /** 载入报告时写入，视为已保存的干净状态 */
   function setReport(report: Report): void {
     currentReport.value = report
+    lastSavedAt.value = Date.now()
     isDirty.value = false
     saveError.value = null
   }

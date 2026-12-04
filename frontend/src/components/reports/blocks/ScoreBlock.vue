@@ -6,11 +6,16 @@ interface ScoreItem {
   value: number
 }
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    /** 预览模式下由设置项控制；编辑模式始终显示 */
+    showDataSources?: boolean
+  }>(),
+  { showDataSources: true },
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -62,7 +67,7 @@ const dashOffset = computed(() => CIRCUMFERENCE * (1 - score.value / 100))
     <div class="flex items-center justify-between gap-3">
       <p class="text-sm font-medium text-neutral-700">综合评分</p>
       <span
-        v-if="dataSourceId"
+        v-if="dataSourceId && showDataSources"
         class="flex-shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand-600 dark:bg-brand-500/10 dark:text-brand-300"
       >
         数据源 #{{ dataSourceId }}

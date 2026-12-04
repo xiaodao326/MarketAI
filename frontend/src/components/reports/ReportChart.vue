@@ -123,6 +123,17 @@ function parseRadar(data: Record<string, unknown>): RadarData {
   return { indicators, series }
 }
 
+/** 时间范围枚举值映射为中文展示，未知值原样回退 */
+const TIME_RANGE_LABELS: Record<string, string> = {
+  '7d': '近 7 天',
+  '30d': '近 30 天',
+  '90d': '近 90 天',
+}
+
+function formatTimeRange(value: string): string {
+  return TIME_RANGE_LABELS[value] ?? value
+}
+
 function isDark() {
   return document.documentElement.classList.contains('dark')
 }
@@ -136,7 +147,7 @@ function buildOption(): EChartsCoreOption {
   const textColor = dark ? '#FAFAFA' : '#27272A'
   const timeRange =
     typeof props.config.timeRange === 'string' && props.config.timeRange !== ''
-      ? props.config.timeRange
+      ? formatTimeRange(props.config.timeRange)
       : ''
 
   const tooltip = {

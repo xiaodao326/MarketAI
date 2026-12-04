@@ -2,13 +2,18 @@
 import { computed } from 'vue'
 import type { CoverConfig } from '@/types/report'
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-  reportTitle?: string
-  coverConfig?: CoverConfig
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    reportTitle?: string
+    coverConfig?: CoverConfig
+    /** 预览模式下由设置项控制；编辑模式始终显示 */
+    showLogo?: boolean
+  }>(),
+  { showLogo: true },
+)
 
 const DEFAULT_BRAND_COLOR = '#6366F1'
 
@@ -55,7 +60,7 @@ const logoGradient = computed(() => `linear-gradient(135deg, ${brandColor.value}
         <p class="mt-8 text-xs text-neutral-400">MarketAI · 市场需求分析平台</p>
       </div>
 
-      <div class="relative flex-shrink-0">
+      <div v-if="showLogo" class="relative flex-shrink-0">
         <img
           v-if="brandLogo"
           :src="brandLogo"

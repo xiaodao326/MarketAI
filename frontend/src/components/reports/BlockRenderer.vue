@@ -18,12 +18,22 @@ import AIInsightBlock from './blocks/AIInsightBlock.vue'
 import RichTextBlock from './blocks/RichTextBlock.vue'
 import PageBreakBlock from './blocks/PageBreakBlock.vue'
 
-const props = defineProps<{
-  block: ReportBlock
-  editable: boolean
-  reportTitle?: string
-  coverConfig?: CoverConfig
-}>()
+const props = withDefaults(
+  defineProps<{
+    block: ReportBlock
+    editable: boolean
+    reportTitle?: string
+    coverConfig?: CoverConfig
+    /** 预览模式下的封面 Logo 开关；编辑模式由画布传 true */
+    showLogo?: boolean
+    /** 预览模式下的数据来源注释开关；编辑模式由画布传 true */
+    showDataSources?: boolean
+  }>(),
+  {
+    showLogo: true,
+    showDataSources: true,
+  },
+)
 
 const emit = defineEmits<{
   configure: [id: string]
@@ -58,12 +68,20 @@ const blockComponent = computed(() => resolveComponent(props.block.type))
 /** block.data 为空时由注册表生成稳定示例数据 */
 const resolvedData = computed(() => getPreviewData(props.block))
 
-/** CoverBlock 额外接收报告级标题与封面配置，其他 block 只接收 config/data/editable */
-const coverProps = computed(() =>
-  props.block.type === 'cover'
-    ? { reportTitle: props.reportTitle, coverConfig: props.coverConfig }
-    : {},
-)
+/** 封面/评分 block 额外接收展示开关，其他 block 只接收 config/data/editable */
+const extraProps = computed(() => {
+  if (props.block.type === 'cover') {
+    return {
+      reportTitle: props.reportTitle,
+      coverConfig: props.coverConfig,
+      showLogo: props.showLogo,
+    }
+  }
+  if (props.block.type === 'score') {
+    return { showDataSources: props.showDataSources }
+  }
+  return {}
+})
 
 /** 富文本等子组件更新 config 时合并回块配置，再由页面统一保存 */
 function handleConfigUpdate(patch: Record<string, unknown>): void {
@@ -81,7 +99,7 @@ function handleConfigUpdate(patch: Record<string, unknown>): void {
       :config="block.config"
       :data="resolvedData"
       :editable="editable"
-      v-bind="coverProps"
+      v-bind="extraProps"
       @update:config="handleConfigUpdate"
     />
     <div
