@@ -60,8 +60,6 @@ application-local.properties
 # Docker
 # ==================================
 docker-compose.override.yml
-# 生产 compose 挂载到宿主机的运行时数据（报告导出文件等）
-docker/data/
 
 # ==================================
 # Misc

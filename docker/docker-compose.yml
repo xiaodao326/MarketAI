@@ -74,13 +74,18 @@ services:
       GOOGLE_TRENDS_API_KEY: ${GOOGLE_TRENDS_API_KEY:-}
       TWITTER_API_KEY: ${TWITTER_API_KEY:-}
       G2_API_KEY: ${G2_API_KEY:-}
-      # 导出文件目录挂载到宿主机，容器重启/重建后文件仍可下载
+      # 导出文件目录使用命名卷持久化，容器重启/重建后文件仍可下载
       MARKETAI_EXPORT_STORAGE_DIR: /app/exports
+      MARKETAI_EXPORT_RETENTION_DAYS: ${MARKETAI_EXPORT_RETENTION_DAYS:-7}
+      MARKETAI_EXPORT_FONT_PATH: ${MARKETAI_EXPORT_FONT_PATH:-classpath:fonts/NotoSansSC-Regular.ttf}
+      MARKETAI_EXPORT_FONT_FAMILY: ${MARKETAI_EXPORT_FONT_FAMILY:-Noto Sans SC}
       # 分享链接使用的前端地址；生产必须设置为实际域名（如 https://your-domain.com）
       MARKETAI_SHARE_BASE_URL: ${MARKETAI_SHARE_BASE_URL:-http://localhost:5173}
+      MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS: ${MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS:-10}
+      MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES: ${MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES:-15}
       SPRING_PROFILES_ACTIVE: prod
     volumes:
-      - ./data/exports:/app/exports
+      - export_data:/app/exports
     depends_on:
       mysql:
         condition: service_healthy
@@ -105,6 +110,7 @@ services:
 volumes:
   mysql_data:
   redis_data:
+  export_data:
 
 networks:
   marketai-net:

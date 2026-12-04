@@ -1,6 +1,6 @@
 # 报告导出与在线分享设计
 
-> 状态：待确认 | 日期：2026-12-04 | 范围：后端 + 前端
+> 状态：已实现 | 日期：2026-12-04 | 范围：后端 + 前端
 
 ## 1. 意图与目标
 
@@ -476,7 +476,7 @@ backend/src/main/resources/fonts/NotoSansSC-Regular.ttf   # OFL，必需资产
 
 - 已有库手动执行 `db/migrations/2026-12-04-report-export-share.sql`。
 - Docker：
-  - backend 增加 volume `./data/exports:/app/exports`（宿主机目录 `docker/data/exports`，已加入 `.gitignore`），env `MARKETAI_EXPORT_STORAGE_DIR=/app/exports`；
+  - backend 使用命名卷 `export_data:/app/exports` 持久化导出文件（刻意不用宿主机 bind mount，避免目录属主导致非 root 用户写入失败），env `MARKETAI_EXPORT_STORAGE_DIR=/app/exports`；镜像构建时由 root 创建 `/app/exports` 并 chown 给 `marketai`；
   - 字体文件随 jar 打包（`resources/fonts`），无需系统字体；若改为外部字体，设置 `MARKETAI_EXPORT_FONT_PATH`。
 - Nginx `/api/` 与 `/ws/` 已代理（含 WebSocket Upgrade）；下载走同一路径；`client_max_body_size` 与超时保持现有 12m/300s。后端 8080 不应直接暴露，分享限流依赖可信代理写入的 `X-Real-IP`。
 - 文档更新：`docs/03-api-design.md`、`docs/02-database-schema.md`、`CLAUDE.md`、部署说明。

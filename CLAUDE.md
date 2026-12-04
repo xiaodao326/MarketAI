@@ -148,7 +148,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 客户端 IP 解析：`SharePublicController.resolveIp` 优先 `X-Real-IP`，其次 `X-Forwarded-For` 最后一跳（可信代理追加），最后 `remoteAddr`，并截断 45 字符。不要改回“XFF 首个值”，首值可被客户端伪造从而绕过密码限流。
 - 公开路由仅 `SecurityConfig` 中的 `/api/v2/share/**`、`/api/v2/reports/exports/*/download` 与 `/ws/**`；其余仍需认证。
 - 前端：`components/reports/ExportPanel.vue` 导出前先 `saveNow()`；`ShareDialog.vue` 管理链接/密码/关闭并显示最近访问日志；`/share/:token` 为公开路由（`layout: 'public'`），`ShareView.vue` 只读渲染并传 `useDemoData=false`，按 `showCharts` 过滤图表。导出/分享管理用 `v2post/v2put/v2del/v2get`，公开分享用 `request.ts` 的 `publicGet`（不触发登录跳转）。
-- 配置默认值在 `ReportExportProperties` / `ShareLinkProperties`（`application.yml` 未写这些节点），实际环境变量为 `MARKETAI_EXPORT_STORAGE_DIR`、`MARKETAI_EXPORT_RETENTION_DAYS`、`MARKETAI_EXPORT_FONT_PATH`、`MARKETAI_EXPORT_FONT_FAMILY`、`MARKETAI_SHARE_BASE_URL`、`MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS`、`MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES`；生产 compose 把宿主机 `docker/data/exports` 挂到容器 `/app/exports`。不要写成 `REPORT_EXPORT_*` / `SHARE_BASE_URL`（不会绑定）。
+- 配置默认值在 `ReportExportProperties` / `ShareLinkProperties`（`application.yml` 未写这些节点），实际环境变量为 `MARKETAI_EXPORT_STORAGE_DIR`、`MARKETAI_EXPORT_RETENTION_DAYS`、`MARKETAI_EXPORT_FONT_PATH`、`MARKETAI_EXPORT_FONT_FAMILY`、`MARKETAI_SHARE_BASE_URL`、`MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS`、`MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES`；生产 compose 用命名卷 `export_data` 挂到容器 `/app/exports`（Dockerfile 已创建目录并 chown 给 `marketai`，不要改回宿主机 bind mount）。不要写成 `REPORT_EXPORT_*` / `SHARE_BASE_URL`（不会绑定）。
 - 已有数据库必须手动执行 `db/migrations/2026-12-04-report-export-share.sql`（新增导出任务与分享访问日志两张表，幂等）。
 
 ### 持久化约定与坑

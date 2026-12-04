@@ -61,7 +61,7 @@ vim docker/.env
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `MARKETAI_EXPORT_STORAGE_DIR` | `/tmp/marketai-exports` | 导出文件目录；生产 compose 固定为容器内 `/app/exports` |
+| `MARKETAI_EXPORT_STORAGE_DIR` | `/tmp/marketai-exports` | 导出文件目录；生产 compose 固定为容器内 `/app/exports`，由命名卷 `export_data` 持久化 |
 | `MARKETAI_EXPORT_RETENTION_DAYS` | `7` | 导出任务与文件保留天数，每天 03:00 清理过期任务 |
 | `MARKETAI_EXPORT_FONT_PATH` | `classpath:fonts/NotoSansSC-Regular.ttf` | PDF/图表中文字体；默认使用 jar 内置字体 |
 | `MARKETAI_EXPORT_FONT_FAMILY` | `Noto Sans SC` | PDF CSS 使用的字体族名 |
@@ -69,7 +69,19 @@ vim docker/.env
 | `MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS` | `10` | 密码错误尝试上限（同一 token + IP，窗口内） |
 | `MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES` | `15` | 密码错误计数窗口（分钟） |
 
-生产 compose 已把 `MARKETAI_EXPORT_STORAGE_DIR` 设为 `/app/exports`，并将宿主机 `docker/data/exports` 挂载到该目录；容器重启或重建后导出文件仍然保留。该目录已加入 `.gitignore`，建议一并纳入磁盘监控与备份策略（文件默认 7 天后自动清理）。
+生产 compose 使用命名卷 `export_data` 挂载到容器 `/app/exports`（`MARKETAI_EXPORT_STORAGE_DIR=/app/exports`），容器重启或重建后导出文件仍然保留。镜像构建时已创建该目录并把属主改为非 root 的 `marketai` 用户；这是对最初宿主机 bind mount（`./data/exports:/app/exports`）方案的**刻意调整**，避免宿主机目录通常由 root/宿主 UID 拥有而导致容器内写入时报 `AccessDeniedException`。
+
+查看或备份导出文件无需接触宿主机目录：
+
+```bash
+# 查看容器内导出文件
+docker compose -f docker/docker-compose.yml exec backend ls -lh /app/exports
+
+# 复制单个文件到宿主机当前目录
+docker cp marketai-backend:/app/exports/<taskId>.pdf ./
+```
+
+文件默认 7 天后自动清理，请按需备份；命名卷会随 `docker compose down` 保留，只有显式 `docker compose down -v` 才会删除。
 
 中文字体 `NotoSansSC-Regular.ttf`（SIL OFL 授权）随 jar 打包在 `backend/src/main/resources/fonts/`，运行镜像不需要安装系统字体。如果改用外部 TTF，请把文件挂载进容器并将 `MARKETAI_EXPORT_FONT_PATH` 指向容器内路径；字体缺失时导出任务会失败并返回明确错误，而不是生成乱码 PDF。
 
@@ -105,7 +117,31 @@ curl -X POST http://localhost:8080/api/v1/auth/register \
 
 ### 5. 配置反向代理 (可选)
 
-Nginx 配置示例 (宿主机 Nginx 反代到 Docker):
+**推荐的安全拓扑是单层代理：前端容器内的 Nginx 直接作为入口。** 当前 `frontend/nginx.conf` 会无条件写入 `X-Real-IP $remote_addr`，只有它直接面向客户端时，分享访问日志和密码限流才能拿到真实客户端 IP。后端读取顺序为：`X-Real-IP` → `X-Forwarded-For` 最后一跳 → `remoteAddr`。
+
+如果在前端容器之前再加宿主机 Nginx 或 CDN（双层代理），外层代理必须保留可信的客户端 IP，并且**必须同步修改 `frontend/nginx.conf`**，让它信任并透传该值，而不是继续用 `$remote_addr` 覆盖。例如：
+
+```nginx
+# frontend/nginx.conf
+# 仅在外层代理可信时使用；否则客户端可伪造 X-Real-IP
+map $http_x_real_ip $client_ip {
+    default $http_x_real_ip;
+    ""      $remote_addr;
+}
+
+location /api/ {
+    proxy_pass http://backend:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $client_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 300s;
+}
+```
+
+只允许可信来源（CDN 回源网段 / 内网代理）访问前端容器，才能接受 `X-Real-IP`。如果只加外层 Nginx 而不改前端 Nginx，所有访客都会被记成同一个代理 IP，**10 次错误密码会锁住全部访客**，访问日志也无法区分用户。
+
+宿主机 Nginx 示例（外层代理；仍需按上面的说明修改前端 Nginx）：
 
 ```nginx
 server {
@@ -122,12 +158,10 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
     }
-
-    # 生产 compose 的前端 Nginx 已转发 /ws/ 并处理 Upgrade；如果跳过前端容器直接代理后端，需要自行补上
 }
 ```
 
-分享访问日志和密码限流依赖可信的客户端 IP：后端优先读取 `X-Real-IP`，其次取 `X-Forwarded-For` 的最后一跳，最后回退 `remoteAddr`。**不要将后端 8080 直接暴露到公网**——否则客户端可以伪造 `X-Real-IP` 绕过按 IP 的密码尝试限流并污染访问日志。生产环境请只暴露前端 80/443，由前端容器内的 Nginx 写入 `X-Real-IP`；如在前面再加 CDN 或负载均衡，需要确保该代理可信并正确覆盖该请求头。
+**不要将后端 8080 直接暴露到公网**——否则客户端可以伪造 `X-Real-IP` 绕过按 IP 的密码尝试限流并污染访问日志。当前 `docker/docker-compose.yml` 仍发布后端 `8080`、MySQL `13306`、Redis `6379`；生产环境应通过防火墙/安全组限制这些端口（或删除对应 `ports` 映射），只对外暴露前端 80/443。
 
 ## 数据备份
 
@@ -208,16 +242,13 @@ docker exec marketai-mysql mysqldump -u root -p marketai > backup_before_export_
 docker exec -i marketai-mysql mysql -u root -p marketai \
   < backend/src/main/resources/db/migrations/2026-12-04-report-export-share.sql
 
-# 3. 确保导出目录存在并可由容器写入
-mkdir -p docker/data/exports
+# 3. 在 docker/.env 中设置 MARKETAI_SHARE_BASE_URL 为实际前端域名
 
-# 4. 在 docker/.env 中设置 MARKETAI_SHARE_BASE_URL 为实际前端域名
-
-# 5. 再启动新版后端
+# 4. 再启动新版后端（导出文件目录由命名卷 export_data 自动创建，无需宿主机 mkdir/chown）
 docker compose -f docker/docker-compose.yml up -d --build
 ```
 
-未执行迁移时，创建导出任务或访问分享接口会因缺表报错。`docker/data/exports` 已加入 `.gitignore`；如需调整文件保留期，用 `MARKETAI_EXPORT_RETENTION_DAYS` 覆盖（默认 7 天，每天 03:00 清理）。
+未执行迁移时，创建导出任务或访问分享接口会因缺表报错。如需调整文件保留期，用 `MARKETAI_EXPORT_RETENTION_DAYS` 覆盖（默认 7 天，每天 03:00 清理）；导出文件位于命名卷 `export_data` 的容器内路径 `/app/exports`。
 
 ### 常规升级
 

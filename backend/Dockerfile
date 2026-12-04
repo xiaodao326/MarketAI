@@ -24,6 +24,8 @@ FROM eclipse-temurin:21-jre-alpine
 RUN apk add --no-cache curl
 
 RUN addgroup -S marketai && adduser -S marketai -G marketai
+# 导出文件目录必须由运行用户可写；使用命名卷时会继承该目录的属主
+RUN mkdir -p /app/exports && chown marketai:marketai /app/exports
 USER marketai
 
 WORKDIR /app

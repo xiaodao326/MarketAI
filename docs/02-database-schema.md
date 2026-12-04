@@ -408,7 +408,7 @@ erDiagram
 | `insight_reports` | `idx_project_id` + `idx_status` | 项目报告列表 |
 | `reports` | `idx_reports_user_updated` | 按用户报告列表（`updated_at DESC`） |
 | `reports` | `idx_reports_project` + `idx_reports_status` | 按项目/状态筛选 |
-| `reports` | `uk_reports_share_token` | 预留分享 token 唯一 |
+| `reports` | `uk_reports_share_token` | 分享 token 唯一（公开分享按此查找） |
 | `report_versions` | `uk_report_versions_report_version` | 版本快照唯一 |
 | `report_schedules` | `uk_report_schedules_report_id` | 每报告一条定时配置 |
 | `report_templates` | `uk_report_templates_code` | 模板编码唯一 |

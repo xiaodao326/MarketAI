@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **实现后注记（2026-12-04）：** 本计划中的 `REPORT_EXPORT_*` / `SHARE_BASE_URL` 环境变量与“一次性 token”措辞已被实际实现取代——使用 `MARKETAI_*` 环境变量与 7 天可重复下载 token，详见 `docs/05-deployment.md` 与设计 spec。
+
 **Goal:** 为 MarketAI 报告增加 PDF/PPT/Excel 异步导出、只读在线分享、访问日志和公开分享页，导出与分享共用后端真实数据渲染。
 
 **Architecture:** `ReportRenderService` 按报告快照解析真实项目数据；`PdfExporter`/`PptExporter`/`ExcelExporter` 共用 `ReportExporter` 接口；导出任务落 `report_export_tasks`，虚拟线程执行，WebSocket 推进度，一次性 token 下载；`ShareLinkService` 管理 token/BCrypt 密码/访问日志，公开接口只返回 `ShareRenderVO`。
