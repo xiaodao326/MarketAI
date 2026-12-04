@@ -11,7 +11,7 @@ MarketAI 是 AI 驱动的市场需求分析平台（LLM 生成市场洞察、用
 - `docker/` — 本地基础设施与生产编排
 - `docs/` — 架构 / 数据库 / API / Prompt / 部署 / 排障文档（部分内容已过时，见文末）
 
-**当前代码全部是 Phase 1（`/api/v1`）实现。** 旧版 CLAUDE.md 提到的 Phase 2 依赖（POI、iText、XSLF、XXL-JOB、WebSocket、Jsoup、@vueuse/core、vue-draggable-plus、tiptap、html2canvas、jspdf）**尚未加入** `pom.xml` / `package.json`，不要假设它们可用。
+当前代码已包含 Phase 1（`/api/v1` 基础能力）、Phase 2/2.1/2.2（多数据源、真实连接器、数据源管理页）、Phase 3（报告/导出/分享）与团队协作。`/api/v2` 用于数据源、报告导出/分享与团队接口；新增同类能力时先复用现有模块，不要假设未在 `pom.xml` / `package.json` 中声明的依赖可用。
 
 ## 常用命令
 
@@ -63,13 +63,13 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 - 所有接口返回 `Result<T>`：成功时 **`code=0`**（不是 200），另有 `message`、`data`。
 - 业务异常由 `GlobalExceptionHandler` 转成 HTTP 200 + 非 0 `code`；只有 Spring Security 的未认证/无权限会走真正的 HTTP 401/403。
-- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品；通用码 400/401/403/404/429/500。
+- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告、8xxx 团队协作；通用码 400/401/403/404/429/500。
 - 新增业务错误应加到 `ResultCode`，通过 `BusinessException` 抛出，不要在 Controller 里手拼错误响应。
 
 ### 认证
 
 - `JwtAuthenticationFilter`：校验 `Authorization: Bearer <token>`，签名通过后还要与 Redis `token:{userId}` 中的 token 比对（支持主动失效），再从 DB 加载 `User` 作为 Principal。
-- Controller 用 `@AuthenticationPrincipal User user` 取当前用户；需要鉴权的方法自行校验登录态和项目 `userId` 归属。
+- Controller 用 `@AuthenticationPrincipal User user` 取当前用户；团队化后资源和角色校验统一交给 `TeamAccessService`，不要再用项目/报告 `userId` 做归属判断。
 - 放行路径见 `SecurityConfig`：`/api/v1/auth/register|login`、Swagger、`/actuator/**`。
 - `/api/v1/llm/**` 中的写操作额外校验 `marketai.admin.emails` 管理员邮箱。
 
@@ -104,7 +104,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 ### 多数据源管理（Phase 2）
 
 - 三张表分工：`data_sources` 存全局数据源配置（编码、分类、启用、基础同步间隔、AES 加密后的 `config`、健康状态）；`data_source_user_config` 存用户级开关与 `custom_config`；`data_sync_logs` 每次同步写一条完整日志（`sync_type`、`status`、条数、耗时、失败原因）。
-- 定时/手动采集按**项目所有者**解析用户配置：有效启用 = 全局启用且该用户未配置或配置为启用；有效配置 = 解密后的全局 `config` 浅合并用户 `custom_config`（用户值覆盖同名键），无用户行时回退全局。
+- 定时/手动采集按**项目所属团队 owner**（`teams.owner_user_id`）解析用户配置：有效启用 = 全局启用且该 owner 未配置或配置为启用；有效配置 = 解密后的全局 `config` 浅合并 owner 的 `custom_config`（用户值覆盖同名键），无用户行时回退全局。不再使用项目创建者，创建者被移出团队后采集仍继续。
 - `CollectorScheduler` 不再用 cron，而是 `@Scheduled(fixedDelay = 60_000)` 每 60 秒 tick，按 `last_sync_at + 有效间隔` 判断到期；`HealthChecker` 每 5 分钟检查一次，连续失败自动降频（`sync_interval_hours × 2^档位`，24 小时封顶，不修改数据库值），恢复后自动回到基础间隔。
 - 敏感配置用 AES-256-GCM 加密（密文 `enc:v1:` 前缀），密钥来自环境变量 `DATASOURCE_ENCRYPTION_KEY`（Base64 编码 32 字节；prod 缺失则启动失败，非 prod 使用开发密钥并 WARN），接口返回一律脱敏。
 - 新增数据源只需实现 `DataSourceConnector`（`getSourceName()` + `fetch(...)` / `healthCheck(...)`），`DataSourceRegistry` 会自动收集连接器并按 `application.yml` 的 `marketai.datasource.sources` 补齐缺失行，无需改注册中心或 Factory。
@@ -131,7 +131,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 四张表分工：`reports` 存报告正文（blocks/封面/设置/分享字段）、`report_versions` 存版本快照、`report_schedules` 存定时生成配置、`report_templates` 存**系统级**模板（无 `user_id`）。接口在 `/api/v1/reports` 与 `/api/v1/report-templates`。
 - `blocks`、`cover_config`、`settings`、`default_blocks` 在实体里都是 `String`，统一经 `service/report/ReportBlockValidator` 用 Jackson 解析、校验、序列化；不要改成 TypeHandler。对外 VO 返回结构化对象/数组。
 - blocks 限制：最多 200 个、序列化后 ≤ 1 MiB、13 种 type（`cover,score,trend_chart,bar_chart,pie_chart,radar,table,persona,pain_points,opportunity_grid,ai_insight,rich_text,page_break`）；`id`/`order` 在报告内唯一，`config`/`data` 为 null 时归一化为 `{}`。**不校验各 type 的 config 内部结构。**
-- 报告按 `user_id` 隔离：创建时校验项目归属，详情/更新/归档先校验报告 `user_id`。删除是归档 `status=archived`（幂等、不物理删除）；列表默认排除 archived，显式传 `status` 才按该状态过滤。
+- 报告按 `team_id` 隔离（`user_id` 仅保留创建者审计）：创建时校验项目属于当前团队且角色 ≥ editor；详情/列表 viewer，更新/归档 editor。删除是归档 `status=archived`（幂等、不物理删除）；列表默认排除 archived，显式传 `status` 才按该状态过滤。
 - `version` 每次 PUT 成功 +1，归档不变；没有乐观锁，并发更新最后写入者获胜。更新语义：缺省/null 不修改，`templateCode`/`description` 空字符串清空，`blocks` 传 `[]` 清空，`coverConfig`/`settings` 整体替换，`projectId` 不可修改。
 - 模板全局可读、仅有管理员可写（`AdminChecker`）；内置模板 `full_analysis`、`investor_brief`、`competitor_quickview` 可改不可删；被任一报告引用的模板不可删。`share_password` 哈希永不返回，只返回 `hasSharePassword`。
 - 版本/定时**仅建表与保留字段，尚无 HTTP 接口**；分享已由 `/api/v2/reports/{id}/share` 管理。
@@ -151,6 +151,20 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 配置默认值在 `ReportExportProperties` / `ShareLinkProperties`（`application.yml` 未写这些节点），实际环境变量为 `MARKETAI_EXPORT_STORAGE_DIR`、`MARKETAI_EXPORT_RETENTION_DAYS`、`MARKETAI_EXPORT_FONT_PATH`、`MARKETAI_EXPORT_FONT_FAMILY`、`MARKETAI_SHARE_BASE_URL`、`MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS`、`MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES`；生产 compose 用命名卷 `export_data` 挂到容器 `/app/exports`（Dockerfile 已创建目录并 chown 给 `marketai`，不要改回宿主机 bind mount）。不要写成 `REPORT_EXPORT_*` / `SHARE_BASE_URL`（不会绑定）。
 - 已有数据库必须手动执行 `db/migrations/2026-12-04-report-export-share.sql`（新增导出任务与分享访问日志两张表，幂等）。
 
+### 团队协作（2026-12-04）
+
+- 三张表：`teams`（owner、plan、brand_config）、`team_members`（`role=admin/editor/viewer`，`status=active/invited/removed`，`(team_id,user_id)` 唯一）、`team_invitations`（邮箱邀请，43 字符 token，7 天有效，`pending/accepted/expired/revoked`）。`projects` / `reports` 的 `team_id` 是唯一归属；`user_id` 仅保留为创建者审计。
+- 团队上下文：`TeamSecurityFilter` 位于 `JwtAuthenticationFilter` 之后，解析顺序 `X-Team-Id` → Redis `active_team:{userId}` → 用户首个 active 团队；Header 存在但不是 active 成员时**不回退**，直接 8002。`/api/v2/teams/{id}/**` 按路径 teamId 校验成员。团队失败统一 HTTP 200 + `Result.fail(8xxx)`，不要写真实 403（前端会当登录失效清 token）。
+- `TeamContextHolder`（ThreadLocal）保存 `{userId, teamId, role}`，Filter `finally` 清理；`TeamAccessService.requireProject/requireReport/requireTeamRole` 是 Service 层第二道防线；Controller 用 `@RequireRole(Role.ADMIN/EDITOR)` 表达入口权限。项目不存在 2001、报告不存在 7001；跨团队资源统一 8002；角色不足 8004；无团队上下文 8010。
+- 角色能力：viewer 只读 + 导出 + 查看分享访问日志；editor 可创建/编辑项目、关键词、报告、AI 任务、自定义上传、手动采集、管理分享；admin 额外可归档项目、管理团队/成员/邀请。`owner_user_id` 始终 admin，不可降级/移除/退出（8005/8012）；非 owner 的 admin 不能操作其他 admin。
+- 默认团队：注册时 `AuthServiceImpl` 调用 `ensureDefaultTeam`；`GET /api/v2/teams` 也兜底调用，历史用户无需手工迁移。团队名 `{昵称或邮箱}的团队`，创建者 owner/admin active，并写 Redis 激活团队。
+- 8xxx 错误码：8001 团队不存在、8002 无权访问、8003 成员不存在、8004 角色不足、8005 owner 不能退出、8006–8009 邀请不存在/过期/邮箱不匹配/已使用、8010 请先选择团队、8011 已是成员、8012 owner 不可修改、8013 请使用退出接口。
+- 数据源边界：`/api/v2/datasources` 全局管理、`/my`、`/stats`、无 `projectId` 的 `sync-logs` 保持全局/用户语义；`/custom/parse|upload`、带 `projectId` 的 `sync`/`sync-logs`、`/api/v1/datasource/collect/{projectId}` 纳入团队过滤并校验 editor/viewer。全局管理员（`marketai.admin.emails`）不等于团队 admin。
+- 采集：`CollectorService` / `DataSourceManagementService` 按项目所属团队 owner 解析数据源配置；项目级 WebSocket 进度按 `teamId` 推送给 active 成员；源级聚合事件仍广播。
+- 前端：`stores/team.ts` 持久化 `marketai_team` / `marketai_team_id`，`request.ts` 给所有 v1/v2 请求附加 `X-Team-Id`；`/team/settings` 与 `/invitation/accept` 路由；切换团队先 confirm，调用 `/switch` 后若在 `/projects/:id` 或 `/reports/:id` 跳 `/dashboard`，否则 `window.location.reload()`（URL 不变）。请求返回 8002/8010 时清团队 localStorage 并回工作台。
+- 邀请配置：`TeamProperties` 默认值，环境变量为 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS`；SMTP 走标准 `SPRING_MAIL_*`，未配置时 `InvitationMailService` 只记日志、不阻塞邀请。
+- 已有库必须先执行 `db/migrations/2026-12-04-team-collaboration.sql`（顺序：建表 → nullable team_id → 默认团队/回填 → NOT NULL → 索引外键；幂等）。`alert_rules` 表不存在，本阶段不创建；品牌配置只存不用；团队删除/所有权转让、viewer 评论未实现。
+
 ### 持久化约定与坑
 
 - MyBatis-Plus：`MyBatisPlusConfig` 只注册了分页插件；`@MapperScan` 扫描 `com.marketai.backend.mapper`。
@@ -163,7 +177,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 ### 配置注意
 
-- 环境变量：`MYSQL_PASSWORD`、`REDIS_PASSWORD`、`JWT_SECRET`、`DEEPSEEK_API_KEY`、`QWEN_API_KEY`、`GLM_API_KEY`、`CORS_ALLOWED_ORIGINS`。
+- 环境变量：`MYSQL_PASSWORD`、`REDIS_PASSWORD`、`JWT_SECRET`、`DEEPSEEK_API_KEY`、`QWEN_API_KEY`、`GLM_API_KEY`、`CORS_ALLOWED_ORIGINS`；团队协作可选 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS` 与 `SPRING_MAIL_*`。
 - `marketai.ai.provider` 在 `application.yml` 中写死为 `deepseek`；docker-compose 传入的 `AI_PROVIDER` 并未被读取。切换 Provider 要么改配置，要么调用管理员接口 `/api/v1/llm/switch`。
 - `application.yml` 当前包含一个硬编码的 DeepSeek API Key 默认值。**不要把它复制到文档、提交信息或新文件里**；正确做法是只通过环境变量注入。
 - Actuator 健康检查包含 LLM / 数据源 / Redis 自定义指标（`config/health`）。
@@ -171,10 +185,10 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 ## 前端架构（`frontend/src`）
 
 - Vite alias：`@` → `src`。`unplugin-auto-import` 自动引入 `vue`/`vue-router` 的 API，`unplugin-vue-components` 自动注册 Element Plus 组件（声明生成在 `src/types/auto-imports.d.ts`、`components.d.ts`）——通常不需要手写 `import { ref, computed }`。
-- `api/request.ts` 是唯一的 axios 实例：baseURL `/api/v1`，自动附加 `localStorage['marketai_token']`，响应 **`code !== 0` 即 reject**，HTTP 401/403 清除 token 并跳转 `/login`。业务请求一律使用导出的 `get/post/put/del`，不要另建 axios 实例。
+- `api/request.ts` 是唯一的 axios 封装：v1 实例 baseURL `/api/v1`、v2 实例 `/api/v2`、公开实例 `/api/v2`（不带 JWT）；自动附加 `localStorage['marketai_token']` 与 `X-Team-Id`，响应 **`code !== 0` 即 reject**，HTTP 401/403 清除 token 并跳转 `/login`，业务码 8002/8010 清团队缓存并回 `/dashboard`。业务请求一律使用导出的 `get/post/put/del`、`v2get/v2post/v2put/v2del/v2upload`、`publicGet`，不要另建 axios 实例。
 - `api/*.ts` 按领域封装接口，类型在 `types/*.ts`；前后端字段需要手动保持一致（无代码生成）。
-- Pinia 使用 setup store：`user`（token/userInfo 持久化到 localStorage）、`project`（当前项目 + 列表）、`app`。
-- 路由：`meta.requiresAuth` 控制登录守卫，`meta.layout === 'auth'` 让 `App.vue` 选择 `AuthLayout`，其余使用 `MainLayout`。项目页统一挂在 `/projects/:id/{dashboard,insights,personas,competitors}`。
+- Pinia 使用 setup store：`user`（token/userInfo 持久化到 localStorage）、`project`（当前项目 + 列表）、`team`（团队列表/当前团队/成员，持久化 `marketai_team` 与 `marketai_team_id`）、`app`。
+- 路由：`meta.requiresAuth` 控制登录守卫，`meta.layout === 'auth'` 让 `App.vue` 选择 `AuthLayout`，其余使用 `MainLayout`。项目页统一挂在 `/projects/:id/{dashboard,insights,personas,competitors}`；团队设置为 `/team/settings`，公开邀请接受页 `/invitation/accept`。
 - AI 异步 UI 封装在 `composables/useInsightTask.ts`、`usePersonaTask.ts`、`useCompetitorAnalysis.ts`：创建任务 → 每 2 秒轮询 → 完成后拉结果 → 120 秒超时；组件卸载时停止轮询。
 - 样式：Tailwind 自定义主题（`brand` 靛紫、`neutral` zinc、CSS 变量 `surface`、`darkMode: 'class'`），通用组件在 `components/ui/`，主题切换用 `composables/useTheme.ts`。Element Plus 只负责弹窗/消息等交互组件，样式按需在 `main.ts` 引入。
 - 构建把 `vue/router/pinia`、`echarts`、`element-plus` 拆成独立 vendor chunk。

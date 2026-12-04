@@ -1,6 +1,6 @@
 # 05 — 部署指南
 
-> 状态: Phase 1 骨架 + Phase 2 数据源 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
+> 状态: Phase 1 骨架 + Phase 2 数据源 + Phase 3 报告/导出/分享 + 团队协作 | 最后更新: 2026-12-04
 
 ## 架构
 
@@ -68,6 +68,21 @@ vim docker/.env
 | `MARKETAI_SHARE_BASE_URL` | `http://localhost:5173` | 分享链接的前端地址，**生产必须改为实际域名**，例如 `https://your-domain.com` |
 | `MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS` | `10` | 密码错误尝试上限（同一 token + IP，窗口内） |
 | `MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES` | `15` | 密码错误计数窗口（分钟） |
+
+团队协作相关变量（可选，未配置时使用 `TeamProperties` 默认值；`application.yml` 未写这些节点）：
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `MARKETAI_TEAM_INVITE_BASE_URL` | `http://localhost:5173/invitation/accept` | 邀请链接前端基础地址，实际链接为 `{inviteBaseUrl}?token=...`；**生产必须改为实际前端域名** |
+| `MARKETAI_TEAM_INVITATION_EXPIRY_DAYS` | `7` | 邀请有效期（天） |
+| `MARKETAI_TEAM_FROM_ADDRESS` | `noreply@marketai.local` | 邀请邮件发件人地址 |
+| `SPRING_MAIL_HOST` | 未设置 | SMTP 主机；未设置时不会创建 `JavaMailSender`，邀请邮件只记录 INFO 日志，接口仍返回邀请链接 |
+| `SPRING_MAIL_PORT` | `25`（Spring Boot 默认） | SMTP 端口 |
+| `SPRING_MAIL_USERNAME` / `SPRING_MAIL_PASSWORD` | 未设置 | SMTP 账号与密码 |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` | 未设置 | 需要认证时设为 `true` |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | 未设置 | 使用 STARTTLS 时设为 `true` |
+
+SMTP 是**可选能力**：未配置时邀请创建与接受不受影响，前端始终展示并可复制邀请链接；邮件发送失败只记 WARN，不导致邀请接口失败。
 
 生产 compose 使用命名卷 `export_data` 挂载到容器 `/app/exports`（`MARKETAI_EXPORT_STORAGE_DIR=/app/exports`），容器重启或重建后导出文件仍然保留。镜像构建时已创建该目录并把属主改为非 root 的 `marketai` 用户；这是对最初宿主机 bind mount（`./data/exports:/app/exports`）方案的**刻意调整**，避免宿主机目录通常由 root/宿主 UID 拥有而导致容器内写入时报 `AccessDeniedException`。
 
@@ -252,6 +267,53 @@ docker compose -f docker/docker-compose.yml up -d --build
 
 未执行迁移时，创建导出任务或访问分享接口会因缺表报错。如需调整文件保留期，用 `MARKETAI_EXPORT_RETENTION_DAYS` 覆盖（默认 7 天，每天 03:00 清理）；导出文件位于命名卷 `export_data` 的容器内路径 `/app/exports`。
 
+### 从 Phase 3 升级到团队协作
+
+`2026-12-04-team-collaboration.sql` 新增 `teams` / `team_members` / `team_invitations` 三张表，并给 `projects` / `reports` 增加 `team_id`。**新版代码要求 `team_id` 列存在且为 `NOT NULL`，必须在启动新版后端前执行迁移**；生产环境关闭了 `spring.sql.init`，不会自动建表。
+
+```bash
+# 1. 备份数据库（强烈建议；迁移会写入默认团队并回填 team_id）
+docker exec marketai-mysql mysqldump -u root -p marketai > backup_before_team_collaboration.sql
+
+# 2. 先停止旧后端（team_id 收紧为 NOT NULL 后旧代码写入会失败），
+#    再在低峰期手动执行增量迁移（脚本幂等，可重复执行）
+docker compose -f docker/docker-compose.yml stop backend
+docker exec -i marketai-mysql mysql -u root -p marketai \
+  < backend/src/main/resources/db/migrations/2026-12-04-team-collaboration.sql
+
+# 3. 配置邀请链接与可选 SMTP（见「配置环境变量」）
+#    MARKETAI_TEAM_INVITE_BASE_URL=https://your-domain.com/invitation/accept
+#    SPRING_MAIL_HOST=...（不配置则只记录邀请邮件日志）
+
+# 4. 再启动新版后端
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+迁移脚本执行顺序与语义：
+
+1. `CREATE TABLE IF NOT EXISTS` 创建三张团队表。
+2. 为 `projects` / `reports` 增加 **nullable** 的 `team_id`，便于先回填。
+3. 为每个**没有任何 owner 团队**的用户创建默认团队：名称为 `{昵称或邮箱前 90 字符}的团队`，`plan=free`、`brand_config={}`，并插入 owner 的 `admin/active` 成员关系。
+4. `projects.team_id` 回填为该创建者最早创建的 owner 团队；`reports.team_id` 回填为所属项目的团队，项目缺失时回退到报告创建者的 owner 团队。
+5. 把 `team_id` 收紧为 `NOT NULL`，再补 `idx_projects_team` / `idx_reports_team` 与外键。
+6. 脚本通过 `INFORMATION_SCHEMA` 判断列/索引/外键是否已存在，重复执行安全；默认团队仅当用户没有任何 owner 团队时创建，不会重复生成。
+
+升级后校验（只读，应返回 0 行）：
+
+```sql
+SELECT p.id FROM projects p LEFT JOIN teams t ON t.id = p.team_id WHERE t.id IS NULL;
+SELECT r.id FROM reports r LEFT JOIN teams t ON t.id = r.team_id WHERE t.id IS NULL;
+```
+
+兼容性与已知限制：
+
+- 新用户注册会自动创建默认团队；历史用户首次登录或打开团队列表时也会兜底创建，不需要手工补数据。
+- 旧项目的 `user_id` 保留为创建者审计字段，但访问控制改为 `team_id`；同一团队内成员按角色共享项目/报告。
+- `owner_user_id` 对应成员始终是 admin，**不能退出、被降级、被移除，也不支持所有权转让或团队删除**（本阶段无接口）。
+- 仓库当前没有 `alert_rules` 表，迁移脚本**不创建**；未来新增告警表时必须带 `team_id NOT NULL`。
+- `teams.brand_config` 只存储与展示，暂不应用到报告封面/导出/分享水印；viewer 评论能力未实现。
+- 数据源管理与 LLM 仍是全局/用户级能力，全局管理员与团队 admin 是两套权限，互不自动授予。
+
 ### 常规升级
 
 ```bash
@@ -263,7 +325,7 @@ docker compose -f docker/docker-compose.yml logs backend | grep "Started"
 
 ## 环境变量参考
 
-见 `docker/.env.example` 完整模板。
+见 `docker/.env.example` 完整模板。团队协作相关变量为 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS` 与可选的 `SPRING_MAIL_*`（见上文表格）。
 
 ## 资源估算
 

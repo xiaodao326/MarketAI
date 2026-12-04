@@ -1,6 +1,6 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 + Phase 3 报告/导出/分享 + 团队协作 | 最后更新: 2026-12-04
 
 ## 基础约定
 
@@ -41,7 +41,7 @@
 
 ### 业务错误码 (ResultCode)
 
-错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）。
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）、8xxx 团队协作（8001–8013）。
 
 ```java
 // com.marketai.backend.common.ResultCode
@@ -369,16 +369,16 @@ GET /api/v2/datasources/sync-logs?page=1&size=20&sourceId=1&status=failed
 | 6005 | 数据源配置加解密失败 |
 | 6006 | 数据源已禁用 |
 
-同步接口还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
+带 `projectId` 的同步接口还会返回：项目不存在 `2001`、项目不属于当前团队 `8002`、角色低于 editor `8004`。
 
 #### 自定义数据上传 (`/api/v2/datasources/custom`)
 
-上传 CSV / Excel / JSON，并按列映射把数值导入指定项目的 `trend_data`（`source=custom_upload`、`metric_type=custom_metric`、`confidence=1.00`）。两个接口均为 `multipart/form-data`，需要登录；`/upload` 还要求当前用户是 `projectId` 的所有者。管理员从 `/settings/datasources` 上传向导选择项目时，只会加载其**自己的非归档项目**（草稿 `status=0` + 活跃 `status=1`，排除归档 `status=2`），不放开归属校验。
+上传 CSV / Excel / JSON，并按列映射把数值导入指定项目的 `trend_data`（`source=custom_upload`、`metric_type=custom_metric`、`confidence=1.00`）。两个接口均为 `multipart/form-data`，需要登录；`/upload` 还要求项目属于当前团队且当前角色为 editor/admin。管理员从 `/settings/datasources` 上传向导选择项目时，只会加载当前团队的非归档项目（`projectApi.list` 已按团队过滤；草稿 `status=0` + 活跃 `status=1`，排除归档 `status=2`），上传时后端仍会校验 editor 角色。
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
-| POST | `/parse` | 登录用户 | 解析文件，返回列名、前 10 行预览与总行数，不写库 |
-| POST | `/upload` | 项目所有者 | 按 `columnMapping` 导入数据，返回导入统计与错误明细 |
+| POST | `/parse` | 登录用户（需团队上下文） | 解析文件，返回列名、前 10 行预览与总行数，不写库 |
+| POST | `/upload` | 团队 editor/admin | 按 `columnMapping` 导入数据，返回导入统计与错误明细 |
 
 限制：
 
@@ -456,7 +456,8 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 | 码 | 含义 |
 |---|---|
 | 2001 | 项目不存在 |
-| 2002 | 无权操作该项目（非项目所有者） |
+| 8002 | 项目不属于当前团队 |
+| 8004 | 当前团队角色无权执行上传（低于 editor） |
 | 6001 | 数据源不存在（`custom_upload` 数据源行未初始化） |
 | 6003 | 参数或文件不合法（格式不支持、超过 10MB、超过 50,000 行、超过 200 列、`columnMapping` 缺失或列不存在等） |
 
@@ -482,7 +483,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 
 - `processed` / `total` 的单位是**项目**，不是关键词；采集器按项目调用连接器。
 - `keyword` 始终为 `null`（连接器在内部匹配项目关键词，不再逐关键词上报）。
-- 源级聚合事件（`sync_started` / `sync_completed` / `sync_failed`）广播给所有已认证连接，`projectId` 为 `null`，`message` 只包含通用计数；项目级进度事件只推送给项目所有者，`projectId` 为具体项目。
+- 源级聚合事件（`sync_started` / `sync_completed` / `sync_failed`）广播给所有已认证连接，`projectId` 为 `null`，`message` 只包含通用计数；项目级进度事件推送给项目所属团队的 active 成员，`projectId` 为具体项目。
 
 事件类型：`sync_started` / `sync_progress` / `sync_completed` / `sync_failed`。受浏览器 WebSocket API 限制，token 通过查询串传递，可能进入访问日志。
 
@@ -525,17 +526,17 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 
 ### 报告与模板 (`/api/v1/reports`、`/api/v1/report-templates`) — Phase 3
 
-基础路径 `/api/v1/reports` 与 `/api/v1/report-templates`，统一返回 `Result<T>`，成功 `code=0`。报告接口按**当前登录用户**隔离（只能读写自己的报告）；模板读接口要求登录，写接口要求管理员（`marketai.admin.emails`，非管理员返回 `403`）。
+基础路径 `/api/v1/reports` 与 `/api/v1/report-templates`，统一返回 `Result<T>`，成功 `code=0`。报告接口按**当前团队**隔离（`reports.team_id`），角色要求见「团队协作」；模板读接口要求登录，写接口要求全局管理员（`marketai.admin.emails`，非管理员返回 `403`）。
 
 #### 报告接口
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
-| POST | `/reports` | 登录用户 | 创建报告，可套用模板 |
-| GET | `/reports` | 登录用户 | 当前用户报告分页列表 |
-| GET | `/reports/{id}` | 报告所有者 | 报告详情 |
-| PUT | `/reports/{id}` | 报告所有者 | 部分更新 |
-| DELETE | `/reports/{id}` | 报告所有者 | 归档报告（`status=archived`） |
+| POST | `/reports` | 团队 editor/admin | 创建报告，可套用模板；项目必须属于当前团队 |
+| GET | `/reports` | 团队成员 | 当前团队报告分页列表 |
+| GET | `/reports/{id}` | 团队成员 | 报告详情 |
+| PUT | `/reports/{id}` | 团队 editor/admin | 部分更新 |
+| DELETE | `/reports/{id}` | 团队 editor/admin | 归档报告（`status=archived`） |
 
 **创建请求**
 
@@ -552,7 +553,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 }
 ```
 
-- `projectId`、`title` 必填，`title` ≤ 200；项目不存在返回 `2001`，不属于当前用户返回 `2002`。
+- `projectId`、`title` 必填，`title` ≤ 200；项目不存在返回 `2001`，不属于当前团队返回 `8002`，角色低于 editor 返回 `8004`。
 - `templateCode` 可空；非空时必须存在，否则 `7003`。
 - `blocks` 为 `null`/缺省且指定了模板时，复制模板的 `defaultBlocks`；显式传 `[]` 则不复制。
 - `status` 缺省 `draft`，只允许 `draft` / `published` / `archived`；创建后 `version=1`。
@@ -655,28 +656,28 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 | 码 | 含义 |
 |---|---|
 | 7001 | 报告不存在 |
-| 7002 | 无权操作该报告 |
+| 7002 | 无权操作该报告（保留码；团队化后跨团队资源返回 `8002`） |
 | 7003 | 报告模板不存在 |
 | 7004 | 模板编码已存在 |
 | 7005 | 内置模板不可删除 |
 | 7006 | 模板仍被报告使用，无法删除 |
 | 7007 | 报告内容块不合法 |
 
-创建报告时还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
+创建报告时还会返回：项目不存在 `2001`、项目不属于当前团队 `8002`、角色低于 editor `8004`。
 
 ### 报告导出与分享 (`/api/v2/reports`、`/api/v2/share`) — Phase 3
 
-报告导出 3 个 HTTP 接口、分享 5 个 HTTP 接口，另有 1 个导出进度 WebSocket。导出与分享创建仅报告所有者可调用；公开路径只有 `/api/v2/share/**` 与 `/api/v2/reports/exports/*/download`，其余仍需 JWT。统一返回 `Result<T>`，成功 `code=0`。
+报告导出 3 个 HTTP 接口、分享 5 个 HTTP 接口，另有 1 个导出进度 WebSocket。导出为读取型操作，团队 viewer 及以上角色可用；分享的创建/更新/关闭需要团队 editor/admin；公开路径只有 `/api/v2/share/**` 与 `/api/v2/reports/exports/*/download`，其余仍需 JWT。统一返回 `Result<T>`，成功 `code=0`。
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
-| POST | `/api/v2/reports/{id}/export` | 报告所有者 | 创建异步导出任务（pdf/ppt/excel） |
-| GET | `/api/v2/reports/{id}/exports/{taskId}` | 报告所有者 | 查询导出任务状态（轮询兜底） |
+| POST | `/api/v2/reports/{id}/export` | 团队 viewer+ | 创建异步导出任务（pdf/ppt/excel） |
+| GET | `/api/v2/reports/{id}/exports/{taskId}` | 导出任务所有者 | 查询导出任务状态（轮询兜底） |
 | GET | `/api/v2/reports/exports/{token}/download` | 公开（下载 token） | 下载已完成的导出文件 |
-| POST | `/api/v2/reports/{id}/share` | 报告所有者 | 创建分享；已分享时返回现有设置 |
-| PUT | `/api/v2/reports/{id}/share` | 报告所有者 | 更新分享密码/权限 |
-| DELETE | `/api/v2/reports/{id}/share` | 报告所有者 | 关闭分享（清空 token 与密码） |
-| GET | `/api/v2/reports/{id}/share/access-logs` | 报告所有者 | 分页查询分享访问日志 |
+| POST | `/api/v2/reports/{id}/share` | 团队 editor/admin | 创建分享；已分享时返回现有设置 |
+| PUT | `/api/v2/reports/{id}/share` | 团队 editor/admin | 更新分享密码/权限 |
+| DELETE | `/api/v2/reports/{id}/share` | 团队 editor/admin | 关闭分享（清空 token 与密码） |
+| GET | `/api/v2/reports/{id}/share/access-logs` | 团队 viewer+ | 分页查询分享访问日志 |
 | GET | `/api/v2/share/{token}` | 公开 | 渲染只读分享报告，密码经 `X-Share-Password` 传入 |
 
 #### 创建导出任务
@@ -699,7 +700,7 @@ Content-Type: application/json
 - `format` 必填，仅 `pdf` / `ppt` / `excel`，其他值返回 `7014`；`options` 可省略。
 - `options` 中**显式非 null** 的字段覆盖报告 `settings`；缺省字段回退报告设置；`includeRawAppendix` 默认 `false`。
 - 创建任务时对报告做快照（`projectId/title/description/coverConfig/settings/blocks/version`），worker 只读快照；导出期间的编辑不影响正在生成的文件。前端应在 POST 前先保存报告（`saveNow()`），保存失败不创建任务。
-- 报告不存在返回 `7001`，非所有者返回 `7002`；归档报告仍允许所有者导出。
+- 报告不存在返回 `7001`，不属于当前团队返回 `8002`，角色低于 viewer 返回 `8004`；归档报告仍允许团队成员导出。
 - 接口立即返回 `pending`，文件生成在虚拟线程中异步执行：
 
 ```json
@@ -801,7 +802,7 @@ POST /api/v2/reports/12/share
 GET /api/v2/reports/12/share/access-logs?page=1&size=10
 ```
 
-`page` 默认 1，`size` 默认 10、最大 100；返回 `records/total/page/size/pages`，记录字段为 `id`、`ip`、`userAgent`、`referer`、`status`、`createdAt`，按 `createdAt DESC`。`status` 取值 `success` / `password_required` / `password_invalid`。仅报告所有者可查看（不存在 `7001`、非所有者 `7002`）。
+`page` 默认 1，`size` 默认 10、最大 100；返回 `records/total/page/size/pages`，记录字段为 `id`、`ip`、`userAgent`、`referer`、`status`、`createdAt`，按 `createdAt DESC`。`status` 取值 `success` / `password_required` / `password_invalid`。团队 viewer 及以上角色可查看（不存在 `7001`、不属于当前团队 `8002`）。
 
 #### 公开分享访问
 
@@ -830,9 +831,168 @@ X-Share-Password: optional
 | 7013 | `EXPORT_GENERATION_FAILED` | 报告导出失败 |
 | 7014 | `EXPORT_FORMAT_INVALID` | 不支持的导出格式 |
 
-分享/导出接口还会返回报告模块错误码：报告不存在 `7001`、无权操作该报告 `7002`。
+分享/导出接口还会返回报告模块错误码：报告不存在 `7001`；跨团队访问返回团队错误码 `8002`，角色不足返回 `8004`。
 
 > 版本快照（`report_versions`）与定时生成（`report_schedules`）仍**仅建表/保留字段，尚无 HTTP 接口**。
+
+## 团队协作 (`/api/v2/teams`、`/api/v2/invitations`)
+
+基础路径 `/api/v2/teams` 与 `/api/v2/invitations`，统一返回 `Result<T>`，成功 `code=0`。项目、报告、Dashboard、洞察、画像、竞品、分析任务、报告导出/分享均按**当前团队**隔离；`projects.user_id` / `reports.user_id` 仅保留为创建者审计字段。
+
+### 团队上下文（`X-Team-Id`）
+
+- 前端在所有 `/api/v1`、`/api/v2` 资源请求上附加 `X-Team-Id: <teamId>`。
+- 后端 `TeamSecurityFilter`（位于 `JwtAuthenticationFilter` 之后）解析顺序：`X-Team-Id` → Redis `active_team:{userId}` → 用户首个 active 团队；Header 存在但不是该团队 active 成员时**不回退**，直接 `8002`。
+- 团队鉴权失败统一返回 HTTP 200 + `Result.fail(8xxx, ...)`，不写真实 403，避免前端把 403 当作登录失效清除 token；只有 Spring Security 的未认证仍走 HTTP 401。
+- 无任何 active 团队成员关系返回 `8010`；资源 `team_id` 与当前上下文不一致返回 `8002`（不泄露资源是否存在）；资源不存在仍返回 `2001` / `7001`。
+- 团队路径 `/api/v2/teams/{id}/**` 直接按路径 teamId 校验 active 成员并写入上下文；`POST /teams/{id}/switch`、创建团队、接受邀请会把激活团队写入 Redis。
+- 公开/非团队路径跳过过滤器：`/api/v1/auth/**`、`/api/v2/invitations/**`、`/api/v2/share/**`、`/api/v2/reports/exports/*/download`、`/api/v1/llm/**`、Swagger/Actuator/WS，以及数据源管理中不触达项目的全局/用户级接口。
+
+### 角色与能力矩阵
+
+角色层级 `admin > editor > viewer`；`@RequireRole` AOP 与 `TeamAccessService` 双重校验，后端为最终权威。
+
+| 操作 | viewer | editor | admin |
+|---|---|---|---|
+| 查看项目/报告/Dashboard/洞察/画像/竞品/任务状态 | ✅ | ✅ | ✅ |
+| 创建/编辑项目、追加/移除关键词 | ❌ | ✅ | ✅ |
+| 删除/归档项目 | ❌ | ❌ | ✅ |
+| 创建/编辑/归档报告 | ❌ | ✅ | ✅ |
+| 导出报告（读取型） | ✅ | ✅ | ✅ |
+| 创建/更新/关闭分享、查看分享访问日志 | 日志 ✅ / 管理 ❌ | ✅ | ✅ |
+| 创建洞察/画像/竞品任务，编辑/删除画像与竞品 | ❌ | ✅ | ✅ |
+| 自定义数据上传 | ❌ | ✅ | ✅ |
+| 手动触发项目采集 | ❌ | ✅ | ✅ |
+| 团队信息/品牌设置、邀请/撤销/成员角色/移除 | ❌ | ❌ | ✅ |
+| 切换团队、退出团队 | ✅（非 owner） | ✅（非 owner） | ✅（非 owner） |
+
+- `owner_user_id` 对应成员始终为 admin，不可降级、不可移除、不可退出（`8012` / `8005`）。
+- 非 owner 的 admin 不能修改或移除其他 admin，只有 owner 可以；admin 可以管理 editor/viewer。
+- 全局管理员（`marketai.admin.emails`）与团队 admin 是两套概念：全局管理员不自动成为团队 admin，数据源管理、LLM 等全局能力保持现状。
+
+### 接口列表（13 个）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/api/v2/teams` | 登录用户 | 我的 active 团队列表（含 `role`、`active` 标记）；无团队时兜底创建默认团队 |
+| POST | `/api/v2/teams` | 登录用户 | 创建团队；创建者成为 owner/admin，并设为激活团队 |
+| GET | `/api/v2/teams/{id}` | 团队成员 | 团队详情 + 成员列表（active/invited） |
+| PUT | `/api/v2/teams/{id}` | admin | 更新名称/描述/plan/brandConfig（字段可空，null 不修改） |
+| POST | `/api/v2/teams/{id}/switch` | 团队成员 | 切换激活团队（写 Redis `active_team:{userId}`） |
+| PUT | `/api/v2/teams/{id}/members/{userId}/role` | admin | 修改成员角色 `{role}` |
+| DELETE | `/api/v2/teams/{id}/members/{userId}` | admin | 移除成员（置 `removed`，保留审计） |
+| POST | `/api/v2/teams/{id}/leave` | 团队成员（非 owner） | 退出团队 |
+| POST | `/api/v2/teams/{id}/invitations` | admin | 批量邀请 1–20 个邮箱 `{emails:[], role}` |
+| GET | `/api/v2/teams/{id}/invitations` | admin | 邀请列表 |
+| DELETE | `/api/v2/teams/{id}/invitations/{invitationId}` | admin | 撤销 pending 邀请 |
+| GET | `/api/v2/invitations/{token}` | **公开** | 邀请预览；返回团队名、角色、脱敏邮箱、状态、过期时间 |
+| POST | `/api/v2/invitations/accept` | 登录用户 | `{token}`；登录邮箱必须与邀请邮箱一致，成功后激活团队 |
+
+### 请求 / 响应示例
+
+创建团队：
+
+```http
+POST /api/v2/teams
+Content-Type: application/json
+
+{ "name": "增长团队", "description": "市场与增长", "brandConfig": { "primaryColor": "#4F46E5" } }
+```
+
+批量邀请（每个邮箱独立处理，单条失败不影响其他邮箱）：
+
+```http
+POST /api/v2/teams/12/invitations
+{ "emails": ["alice@example.com", "bob@example.com"], "role": "editor" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "email": "alice@example.com",
+      "success": true,
+      "invitationId": 31,
+      "inviteUrl": "http://localhost:5173/invitation/accept?token=...",
+      "errorCode": null,
+      "errorMessage": null
+    },
+    {
+      "email": "bob@example.com",
+      "success": false,
+      "invitationId": null,
+      "inviteUrl": null,
+      "errorCode": 8011,
+      "errorMessage": "该用户已是团队成员"
+    }
+  ]
+}
+```
+
+邀请预览（无需登录，不返回原始邮箱与 token）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "teamName": "增长团队",
+    "role": "editor",
+    "emailMasked": "a***@example.com",
+    "status": "pending",
+    "expiresAt": "2026-12-11T10:00:00"
+  }
+}
+```
+
+接受邀请：`POST /api/v2/invitations/accept {"token":"..."}`，成功返回**接受者视角**的 `TeamVO`（`active=true`），并设置激活团队。邀请 token 不存在 `8006`、过期 `8007`、邮箱不匹配 `8008`、已接受/撤销 `8009`。
+
+团队响应 VO：
+
+- `TeamVO`：`id/name/description/ownerUserId/plan/brandConfig/role/memberCount/active/createdAt/updatedAt`。
+- `TeamDetailVO`：`TeamVO + members`。
+- `TeamMemberVO`：`userId/nickname/email/avatarUrl/role/status/joinedAt/invitedAt`。
+- `InvitationVO`：`id/email/role/status/expiresAt/inviteUrl/createdAt`。
+- `InviteResultVO`：`email/success/invitationId/inviteUrl/errorCode/errorMessage`。
+- `InvitationPreviewVO`：`teamName/role/emailMasked/status/expiresAt`。
+
+### 团队错误码 (8xxx)
+
+| 码 | 名称 | 消息 |
+|---|---|---|
+| 8001 | `TEAM_NOT_FOUND` | 团队不存在 |
+| 8002 | `TEAM_FORBIDDEN` | 无权访问该团队 |
+| 8003 | `TEAM_MEMBER_NOT_FOUND` | 团队成员不存在 |
+| 8004 | `TEAM_ROLE_FORBIDDEN` | 当前团队角色无权执行此操作 |
+| 8005 | `TEAM_OWNER_CANNOT_LEAVE` | 团队所有者不能退出团队 |
+| 8006 | `INVITATION_NOT_FOUND` | 邀请不存在 |
+| 8007 | `INVITATION_EXPIRED` | 邀请已过期 |
+| 8008 | `INVITATION_EMAIL_MISMATCH` | 邀请邮箱与当前账号不一致 |
+| 8009 | `INVITATION_ALREADY_USED` | 邀请已被使用或撤销 |
+| 8010 | `TEAM_REQUIRED` | 请先选择或创建团队 |
+| 8011 | `TEAM_MEMBER_EXISTS` | 该用户已是团队成员 |
+| 8012 | `TEAM_OWNER_IMMUTABLE` | 团队所有者不可被修改或移除 |
+| 8013 | `TEAM_SELF_REMOVE` | 请使用退出团队接口 |
+
+### 数据源与全局能力的团队边界
+
+数据源配置是全局/用户级能力，不是团队资源，但触达项目的动作必须跟随团队：
+
+| 接口 | 团队上下文 |
+|---|---|
+| `/api/v2/datasources`、`/my`、`/{code}/config`、`/{code}/test`、`/{code}/enable`、`/stats` | 不要求团队；保持全局/用户级逻辑 |
+| `/api/v2/datasources/custom/parse`、`/upload` | 要求团队上下文；项目必须属于当前团队，角色 editor/admin |
+| `/api/v2/datasources/{code}/sync?projectId=` | 带 `projectId` 时 `requireProject(EDITOR)`；不带时仅全局管理员 |
+| `/api/v2/datasources/sync-logs` | 无 `projectId` 不要求团队；带 `projectId` 时按当前团队校验 viewer |
+| `/api/v1/datasource/collect/{projectId}` | `requireProject(EDITOR)`，禁止触发其他团队采集 |
+| `/api/v1/datasource/status` | 全局健康检查，跳过团队过滤 |
+| `/api/v1/llm/**` | 全局管理员，保持现状 |
+
+- 采集使用**项目所属团队的 owner**（`teams.owner_user_id`）的数据源配置，而不是项目创建者；创建者被移出团队后采集仍继续。
+- 项目级同步进度 WebSocket 推送给项目所属团队的 active 成员；源级聚合事件仍广播给已认证连接。
+- 自定义上传向导只加载当前团队的非归档项目；上传时后端仍按团队 + editor 校验。
 
 ## 分页规范
 

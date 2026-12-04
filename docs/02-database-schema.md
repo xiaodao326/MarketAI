@@ -1,11 +1,17 @@
 # 02 — 数据库 Schema 设计
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 3 报告/导出/分享 + 团队协作 | 最后更新: 2026-12-04
 
 ## ER 图
 
 ```mermaid
 erDiagram
+    users ||--o{ teams : owns
+    users ||--o{ team_members : joins
+    teams ||--o{ team_members : has
+    teams ||--o{ team_invitations : invites
+    teams ||--o{ projects : contains
+    teams ||--o{ reports : contains
     users ||--o{ projects : creates
     users ||--o{ analysis_tasks : triggers
     projects ||--o{ trend_data : has
@@ -38,9 +44,45 @@ erDiagram
         datetime updated_at
     }
 
+    teams {
+        bigint id PK
+        varchar name
+        text description
+        bigint owner_user_id FK
+        varchar plan
+        json brand_config
+        datetime created_at
+        datetime updated_at
+    }
+
+    team_members {
+        bigint id PK
+        bigint team_id FK
+        bigint user_id FK
+        varchar role
+        varchar status
+        datetime joined_at
+        datetime invited_at
+        datetime removed_at
+    }
+
+    team_invitations {
+        bigint id PK
+        bigint team_id FK
+        varchar email
+        varchar role
+        varchar token UK
+        bigint invited_by_user_id FK
+        varchar status
+        datetime expires_at
+        datetime created_at
+        datetime accepted_at
+    }
+
     projects {
         bigint id PK
         bigint user_id FK
+        bigint team_id FK
         varchar name
         text description
         varchar industry
@@ -170,6 +212,7 @@ erDiagram
     reports {
         bigint id PK
         bigint user_id FK
+        bigint team_id FK
         bigint project_id FK
         varchar title
         varchar template_code
@@ -259,7 +302,10 @@ erDiagram
 | 表名 | 行数预期 | 核心用途 |
 |------|----------|---------|
 | `users` | ~10K | 用户注册与认证 |
-| `projects` | ~50K | 分析项目配置 |
+| `teams` | ~10K | 团队工作区与 owner/品牌配置 |
+| `team_members` | ~50K | 团队成员角色与状态（active/invited/removed） |
+| `team_invitations` | ~100K | 邮箱邀请与 7 天有效 token |
+| `projects` | ~50K | 分析项目配置（`team_id` 归属团队） |
 | `trend_data` | ~10M | 市场趋势时序数据 (最大表) |
 | `insight_reports` | ~500K | AI 生成的洞察报告 |
 | `personas` | ~250K | 用户画像 (每项目 3-5 个) |
@@ -269,12 +315,71 @@ erDiagram
 | `data_sources` | ~10 | 全局数据源配置与健康状态 |
 | `data_source_user_config` | ~100K | 用户级数据源开关与凭据 |
 | `data_sync_logs` | ~1M | 每次同步的日志与统计 |
-| `reports` | ~100K | 用户报告内容与封面/分享配置 |
+| `reports` | ~100K | 团队报告内容与封面/分享配置 |
 | `report_versions` | ~500K | 报告版本快照（预留，尚无写入接口） |
 | `report_schedules` | ~50K | 报告定时生成配置（预留，尚无调度接口） |
 | `report_templates` | ~100 | 系统级报告模板与内置模板 |
 | `report_export_tasks` | ~100K | 报告导出任务、快照与 7 天下载 token |
 | `report_share_access_logs` | ~1M | 分享链接访问日志（IP/UA/referer/结果） |
+
+## 团队协作表
+
+团队是项目、报告与 AI 分析结果的归属单元；`projects.user_id` / `reports.user_id` 保留为创建者审计字段，真正的访问控制使用 `team_id`。
+
+### `teams`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 团队主键 |
+| name | VARCHAR(100) | NOT NULL | 团队名称 |
+| description | TEXT | NULL | 团队描述 |
+| owner_user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 团队所有者；始终是 admin，不可降级/移除/退出 |
+| plan | VARCHAR(20) | NOT NULL DEFAULT 'free' | `free` / `growth` / `enterprise`；本阶段仅存储，不实际计费 |
+| brand_config | JSON | NULL | `{logo,primaryColor,watermark}`；仅存储与展示，暂不应用到报告渲染 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+| updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP | |
+
+索引/外键：`idx_teams_owner (owner_user_id)`、`fk_teams_owner`。
+
+### `team_members`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | |
+| team_id | BIGINT | NOT NULL, FK → `teams(id)` ON DELETE CASCADE | |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | |
+| role | VARCHAR(20) | NOT NULL | `admin` / `editor` / `viewer`，权限层级 admin > editor > viewer |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'active' | `active` / `invited` / `removed`；移除保留记录作为审计 |
+| joined_at | DATETIME | NULL | 接受邀请/正式加入时间 |
+| invited_at | DATETIME | NULL | 最近一次被邀请时间 |
+| removed_at | DATETIME | NULL | 被移除或退出时间 |
+
+唯一索引 `uk_team_members_team_user (team_id, user_id)`；普通索引 `idx_team_members_user_status (user_id, status)`；外键 `fk_team_members_team`、`fk_team_members_user`。
+
+### `team_invitations`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | |
+| team_id | BIGINT | NOT NULL, FK → `teams(id)` ON DELETE CASCADE | |
+| email | VARCHAR(100) | NOT NULL | 受邀邮箱；接受时与登录用户邮箱忽略大小写匹配 |
+| role | VARCHAR(20) | NOT NULL | `admin` / `editor` / `viewer` |
+| token | VARCHAR(64) | NOT NULL, UNIQUE | 32 字节 URL-safe Base64 无填充，固定 43 字符 |
+| invited_by_user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 邀请人 |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'pending' | `pending` / `accepted` / `expired` / `revoked` |
+| expires_at | DATETIME | NOT NULL | 创建 + 7 天；每日 03:30 把过期 pending 置为 expired |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+| accepted_at | DATETIME | NULL | 接受时间 |
+
+唯一索引 `uk_team_invitations_token (token)`；普通索引 `idx_team_invitations_team_status (team_id, status)`、`idx_team_invitations_email (email)`；外键 `fk_team_invitations_team`、`fk_team_invitations_inviter`。
+
+### `projects` / `reports` 的 `team_id`
+
+- `projects.team_id BIGINT NOT NULL`，索引 `idx_projects_team`，外键 `fk_projects_team_id → teams(id) ON DELETE CASCADE`。
+- `reports.team_id BIGINT NOT NULL`，索引 `idx_reports_team`，外键 `fk_reports_team_id → teams(id) ON DELETE CASCADE`。
+- 新建项目/报告自动写入当前团队；列表按 `team_id` 过滤，跨团队资源返回 `8002`。
+
+> **`alert_rules` 不存在**：仓库当前没有告警规则表，团队迁移脚本不创建它。未来新增告警能力时必须带 `team_id NOT NULL` 并复用 `TeamAccessService`。
 
 ## 报告系统表（Phase 3）
 
@@ -285,7 +390,8 @@ erDiagram
 | 列 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | id | BIGINT | PK AUTO_INCREMENT | 报告主键 |
-| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 报告所有者，接口按此隔离 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 报告创建者，保留为审计字段；访问控制按 `team_id` |
+| team_id | BIGINT | NOT NULL, FK → `teams(id)` ON DELETE CASCADE | 所属团队，创建时取当前团队，创建后不可修改 |
 | project_id | BIGINT | NOT NULL, FK → `projects(id)` ON DELETE CASCADE | 关联项目，创建后不可修改 |
 | title | VARCHAR(200) | NOT NULL | 报告标题 |
 | template_code | VARCHAR(50) | NULL | 来源模板编码，非外键；空字符串可清空 |
@@ -301,7 +407,7 @@ erDiagram
 | created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP | |
 
-索引/外键：`uk_reports_share_token (share_token)`、`idx_reports_user_updated (user_id, updated_at)`、`idx_reports_project (project_id)`、`idx_reports_status (status)`；`fk_reports_user_id`、`fk_reports_project_id`。
+索引/外键：`uk_reports_share_token (share_token)`、`idx_reports_user_updated (user_id, updated_at)`、`idx_reports_team (team_id)`、`idx_reports_project (project_id)`、`idx_reports_status (status)`；`fk_reports_user_id`、`fk_reports_team_id`、`fk_reports_project_id`。
 
 ### `report_versions`（预留）
 
@@ -403,7 +509,13 @@ erDiagram
 | `data_sync_logs` | `idx_dsl_source_started` | 按源统计同步日志 |
 | `data_sync_logs` | `idx_dsl_started` | 统计按 `started_at` 过滤 |
 | `data_source_user_config` | `uk_user_source` (`user_id`, `source_id`) | 用户配置唯一 |
-| `projects` | `idx_user_id` + `idx_status` | 用户项目列表筛选 |
+| `projects` | `idx_user_id` + `idx_status` | 创建者审计与项目状态筛选 |
+| `projects` | `idx_projects_team` | 按当前团队查询项目列表 |
+| `reports` | `idx_reports_team` | 按当前团队查询报告列表 |
+| `team_members` | `uk_team_members_team_user` | 团队成员唯一，Filter/TeamAccessService 按此查找 |
+| `team_members` | `idx_team_members_user_status` | 用户 active 团队列表与默认团队兜底 |
+| `team_invitations` | `uk_team_invitations_token` | 邀请 token 唯一定位 |
+| `team_invitations` | `idx_team_invitations_team_status` + `idx_team_invitations_email` | 团队邀请列表与同邮箱 pending 去重 |
 | `analysis_tasks` | `idx_task_type_status` | 轮询 pending 任务 |
 | `insight_reports` | `idx_project_id` + `idx_status` | 项目报告列表 |
 | `reports` | `idx_reports_user_updated` | 按用户报告列表（`updated_at DESC`） |
@@ -425,6 +537,8 @@ erDiagram
 > 报告系统四张表与内置模板种子见 `db/migrations/2026-12-03-report-system.sql`（`CREATE TABLE IF NOT EXISTS` + `INSERT IGNORE`，可重复执行）；已有数据库同样需手动执行。
 >
 > 报告导出任务与分享访问日志见 `db/migrations/2026-12-04-report-export-share.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境关闭了 `spring.sql.init`，升级时必须手动执行。
+>
+> 团队协作三张表与 `projects.team_id` / `reports.team_id` 见 `db/migrations/2026-12-04-team-collaboration.sql`。脚本按 `CREATE TABLE IF NOT EXISTS → 加 nullable team_id → 默认团队与回填 → MODIFY NOT NULL → 索引/外键` 顺序执行，通过 `INFORMATION_SCHEMA` 判断实现幂等；**`team_id` 最终为 `NOT NULL`，升级时必须在启动新版后端前执行，并先备份数据库**。
 
 ## JSON 列说明
 
@@ -438,6 +552,7 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `competitors.features` — `{"feature_a": "yes", "feature_b": "partial"}`
 - `personas.decision_params` — `{"payment_willingness": "high", ...}`
 - `data_sources.config` / `data_source_user_config.custom_config` — 敏感键（`api_key`、`access_key`、`secret`、`token`、`password`）以 AES-256-GCM 加密存储，值为 `enc:v1:<Base64(IV‖密文)>`；不带前缀的历史明文仍可读取
+- `teams.brand_config` — `{"logo":null,"primaryColor":"#RRGGBB","watermark":null}`；本期只存储/展示，不覆盖报告 `cover_config`
 - `trend_data.raw_data` — 命中的原始条目 JSON 备份
 - `reports.blocks` / `report_templates.default_blocks` — 内容块数组，元素为 `{id,type,order,config,data}`；`type` 限定 13 种，最多 200 个、序列化后不超过 1 MiB
 - `reports.cover_config` — `{"subtitle":null,"brandLogo":null,"brandColor":"#RRGGBB"}`；空白字符串在写入前归一化为 `null`，三个字段都为空时存 `{}`
