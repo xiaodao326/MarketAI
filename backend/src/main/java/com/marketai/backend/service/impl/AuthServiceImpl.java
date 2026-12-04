@@ -10,6 +10,7 @@ import com.marketai.backend.dto.auth.UpdateProfileRequest;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.security.JwtUtils;
 import com.marketai.backend.service.AuthService;
+import com.marketai.backend.service.TeamService;
 import com.marketai.backend.service.UserService;
 import com.marketai.backend.vo.auth.LoginResponse;
 import com.marketai.backend.vo.auth.UserInfo;
@@ -30,10 +31,13 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final RedisTemplate<String, Object> redisTemplate;
     private final AdminChecker adminChecker;
+    private final TeamService teamService;
 
     @Override
     public Map<String, Object> register(RegisterRequest request) {
         User user = userService.register(request);
+        // 新用户首次注册时自动创建默认团队并设为激活团队
+        teamService.ensureDefaultTeam(user);
         String token = generateAndCacheToken(user);
         return Map.of("user_id", user.getId(), "token", token);
     }
