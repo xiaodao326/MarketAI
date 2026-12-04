@@ -19,6 +19,7 @@ import {
   Cog6ToothIcon,
   Bars3Icon,
   CircleStackIcon,
+  DocumentTextIcon,
 } from '@heroicons/vue/24/outline'
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue'
 import Breadcrumb from '@/components/common/Breadcrumb.vue'
@@ -41,6 +42,7 @@ interface NavItem {
 const primaryNav = computed<NavItem[]>(() => [
   { path: '/dashboard', label: '工作台', icon: HomeIcon },
   { path: '/projects', label: '项目', icon: FolderIcon, match: (p) => p === '/projects' || /^\/projects\/?$/.test(p) },
+  { path: '/reports', label: '报告', icon: DocumentTextIcon },
   ...(userStore.isAdmin
     ? [{ path: '/settings/datasources', label: '数据源', icon: CircleStackIcon }]
     : []),

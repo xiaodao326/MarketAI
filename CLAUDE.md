@@ -165,6 +165,17 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 样式：Tailwind 自定义主题（`brand` 靛紫、`neutral` zinc、CSS 变量 `surface`、`darkMode: 'class'`），通用组件在 `components/ui/`，主题切换用 `composables/useTheme.ts`。Element Plus 只负责弹窗/消息等交互组件，样式按需在 `main.ts` 引入。
 - 构建把 `vue/router/pinia`、`echarts`、`element-plus` 拆成独立 vendor chunk。
 
+### 报告编辑器（Phase 3 前端）
+
+- 路由：`/reports` 是报告列表（筛选/分页/新建弹窗），`/reports/:id/edit` 是三栏编辑器；两者都在 `router/index.ts` 中声明 `requiresAuth` 与 `breadcrumb`，主导航“报告”位于“项目”之后。
+- 编辑器状态集中在 `composables/useReportEditor.ts`：blocks、标题、封面、设置、全局撤销/重做栈与防抖保存均由它管理；`stores/report.ts` 只存当前报告元信息与 `isDirty/isSaving/saveError/lastSavedAt`，供顶栏展示保存状态。
+- 13 种 block 类型由 `components/reports/BlockRenderer.vue` 的 `componentMap` 映射到 `blocks/*` 子组件；图表类 block 共用 `ReportChart.vue`（ECharts），`getPreviewData` 在 `data` 为空时生成稳定示例数据。
+- 富文本使用 TipTap（`@tiptap/vue-3` + `starter-kit`），通过 `StarterKit.configure({ undoRedo: false })` 关闭编辑器内置历史，撤销统一交给全局历史栈；正文由 TipTap 渲染，**不要用 `v-html` 直接注入用户 HTML**。
+- 自动保存：编辑后 2 秒防抖调用 `reportApi.update`；`onBeforeRouteLeave` 先 `saveNow()`，失败时弹确认让用户决定是否放弃；刷新/关闭页面由 `beforeunload` 拦截未保存修改。
+- 导出、版本、AI 优化、定时生成、分享目前只是占位入口（toast 提示后续接入），对应后端接口/表结构见报告模块章节。
+- 移动端（`< 1024px`）为只读画布，隐藏侧栏/配置/AI 栏，预览模式同样隐藏编辑 UI 且不响应编辑快捷键。
+- 依赖：拖拽排序用 `vue-draggable-plus`，富文本用 TipTap；两者已加入 `package.json`，不要引入其他拖拽/富文本库。
+
 ## 开发约定
 
 - 注释、UI 文案、文档均使用中文；关键业务逻辑需要中文注释（见 README 贡献规范）。
