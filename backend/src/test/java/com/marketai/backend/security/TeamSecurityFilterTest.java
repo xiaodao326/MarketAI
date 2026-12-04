@@ -122,6 +122,50 @@ class TeamSecurityFilterTest {
     }
 
     @Test
+    @DisplayName("团队路径成员校验失败返回 HTTP 200 code 8002 而不是 500")
+    void shouldRejectTeamPathWithoutMembership() throws Exception {
+        MockHttpServletRequest request = request("/api/v2/teams/5");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(teamMemberMapper.selectOne(any())).thenReturn(null);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain, never()).doFilter(any(), any());
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString()).contains("\"code\":8002");
+        assertThat(TeamContextHolder.get()).isNull();
+    }
+
+    @Test
+    @DisplayName("团队角色数据非法时返回 8002 而不是 500")
+    void shouldRejectInvalidRoleInTeamPath() throws Exception {
+        MockHttpServletRequest request = request("/api/v2/teams/5");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(teamMemberMapper.selectOne(any())).thenReturn(member(5L, "ghost"));
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain, never()).doFilter(any(), any());
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString()).contains("\"code\":8002");
+    }
+
+    @Test
+    @DisplayName("Redis 激活团队不是成员时回退首个 active 团队")
+    void shouldFallbackWhenRedisTeamIsNotMember() throws Exception {
+        MockHttpServletRequest request = request("/api/v1/projects");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(9L);
+        when(teamMemberMapper.selectOne(any())).thenReturn(null);
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of(member(3L, "viewer")));
+        assertContextInsideChain(request, response, 3L, Role.VIEWER);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
+
+    @Test
     @DisplayName("Header 格式非法时返回 8002")
     void shouldRejectInvalidHeader() throws Exception {
         MockHttpServletRequest request = request("/api/v1/projects");
@@ -201,6 +245,15 @@ class TeamSecurityFilterTest {
 
         verify(chain).doFilter(request, response);
         verifyNoInteractions(teamMemberMapper, redisTemplate);
+    }
+
+    @Test
+    @DisplayName("跳过路径按路径边界匹配")
+    void shouldMatchSkipPrefixesOnBoundary() {
+        assertThat(filter.shouldNotFilter(request("/api/v2/share/token"))).isTrue();
+        assertThat(filter.shouldNotFilter(request("/api/v2/shareXYZ"))).isFalse();
+        assertThat(filter.shouldNotFilter(request("/api/v2/datasourcesXYZ"))).isFalse();
+        assertThat(filter.shouldNotFilter(request("/api/v2/datasources/custom/parse"))).isFalse();
     }
 
     @Test

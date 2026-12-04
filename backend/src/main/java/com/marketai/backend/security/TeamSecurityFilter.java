@@ -47,17 +47,17 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
     private static final Pattern TEAM_PATH_PATTERN =
             Pattern.compile("^/api/v2/teams/(\\d+)(/.*)?$");
 
-    /** 公开或非团队能力路径, 直接跳过过滤 */
+    /** 公开或非团队能力路径, 直接跳过过滤 (边界安全, 不会把 /api/v2/shareXYZ 当作分享路径) */
     private static final List<String> SKIP_PREFIXES = List.of(
-            "/api/v1/auth/",
-            "/api/v2/invitations/",
-            "/api/v2/share/",
-            "/api/v2/reports/exports/",
-            "/api/v1/llm/",
+            "/api/v1/auth",
+            "/api/v2/invitations",
+            "/api/v2/share",
+            "/api/v2/reports/exports",
+            "/api/v1/llm",
             "/swagger",
             "/v3/api-docs",
             "/actuator",
-            "/ws/"
+            "/ws"
     );
 
     /** 需要团队上下文的资源路径 */
@@ -80,6 +80,8 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
     private final TeamMemberMapper teamMemberMapper;
     private final RedisTemplate<String, Object> redisTemplate;
     private final ObjectMapper objectMapper;
+
+    /** 团队配置, 预留给后续团队级策略; 当前过滤器不读取配置项。 */
     private final TeamProperties teamProperties;
 
     @Override
@@ -92,7 +94,7 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
         if (isPathWithin(path, DATASOURCE_STATUS_PREFIX)) {
             return true;
         }
-        return SKIP_PREFIXES.stream().anyMatch(path::startsWith);
+        return SKIP_PREFIXES.stream().anyMatch(prefix -> isPathWithin(path, prefix));
     }
 
     @Override
@@ -110,13 +112,18 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
             String path = request.getRequestURI();
             Matcher teamPathMatcher = TEAM_PATH_PATTERN.matcher(path);
             if (teamPathMatcher.matches()) {
-                Long teamId = Long.valueOf(teamPathMatcher.group(1));
-                TeamMember member = findActiveMember(user.getId(), teamId);
-                if (member == null) {
+                try {
+                    Long teamId = Long.valueOf(teamPathMatcher.group(1));
+                    TeamMember member = findActiveMember(user.getId(), teamId);
+                    if (member == null) {
+                        throw new BusinessException(ResultCode.TEAM_FORBIDDEN);
+                    }
+                    TeamContextHolder.set(toContext(user.getId(), member));
+                } catch (NumberFormatException | BusinessException e) {
+                    // 路径 teamId 非法、非成员或角色数据非法, 统一按团队无权限处理
                     writeFailure(response, ResultCode.TEAM_FORBIDDEN);
                     return;
                 }
-                TeamContextHolder.set(toContext(user.getId(), member));
                 filterChain.doFilter(request, response);
                 return;
             }
@@ -129,15 +136,21 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
             TeamMember member;
             try {
                 member = resolveMember(request, user.getId());
-            } catch (BusinessException e) {
-                writeFailure(response, e.getCode(), e.getMessage());
+            } catch (NumberFormatException | BusinessException e) {
+                writeFailure(response, ResultCode.TEAM_FORBIDDEN);
                 return;
             }
             if (member == null) {
                 writeFailure(response, ResultCode.TEAM_REQUIRED);
                 return;
             }
-            TeamContextHolder.set(toContext(user.getId(), member));
+            try {
+                TeamContextHolder.set(toContext(user.getId(), member));
+            } catch (BusinessException e) {
+                // 角色数据非法时按无权访问处理, 不让过滤异常冒泡成 500
+                writeFailure(response, ResultCode.TEAM_FORBIDDEN);
+                return;
+            }
             filterChain.doFilter(request, response);
         } finally {
             TeamContextHolder.clear();
