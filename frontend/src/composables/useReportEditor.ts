@@ -91,6 +91,8 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   // 合并窗口状态：只记录最近一次 push 的 key 与时间
   let lastPushKey: string | null = null
   let lastPushAt = 0
+  // 编辑版本号：保存请求期间发生的新编辑会让它递增，用于避免保存成功后误清脏标记
+  let editRevision = 0
   // 进行中的保存 Promise，供并发保存与路由离开等待
   let savePromise: Promise<boolean> | null = null
 
@@ -157,10 +159,16 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
     lastPushAt = nowMs
   }
 
+  /** 记录一次编辑：标脏并递增版本号，供保存竞态检测 */
+  function touch(): void {
+    reportStore.markDirty()
+    editRevision += 1
+  }
+
   /** 结构性修改后统一归一化 order、标脏并防抖保存 */
   function commitBlocks(): void {
     blocks.value = normalizeBlockOrders(blocks.value)
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
@@ -224,21 +232,21 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   function updateTitle(value: string): void {
     pushHistory('title')
     title.value = value
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
   function updateCover(patch: Partial<CoverConfig>): void {
     pushHistory('cover')
     coverConfig.value = { ...coverConfig.value, ...patch }
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
   function updateSettings(patch: Partial<ReportSettings>): void {
     pushHistory('settings')
     settings.value = { ...settings.value, ...patch }
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
@@ -246,7 +254,7 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
     pushHistory()
     blocks.value = cloneTemplateBlocks(template.defaultBlocks)
     templateCode.value = template.code
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
@@ -262,7 +270,7 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
     restoreSnapshot(snapshot)
     lastPushKey = null
     lastPushAt = 0
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
@@ -273,7 +281,7 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
     restoreSnapshot(snapshot)
     lastPushKey = null
     lastPushAt = 0
-    reportStore.markDirty()
+    touch()
     scheduleSave()
   }
 
@@ -312,6 +320,8 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
       return false
     }
 
+    // 记录请求发起时的编辑版本；请求期间若继续编辑，成功回调不能直接清掉脏标记
+    const revisionAtSave = editRevision
     reportStore.setSaving(true)
     reportStore.setSaveError(null)
     savePromise = (async () => {
@@ -325,6 +335,11 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
           settings: settings.value,
         })
         reportStore.applySaved(saved)
+        if (editRevision !== revisionAtSave) {
+          // 保存期间有新编辑：重新标脏并再次调度保存（这里不递增版本号）
+          reportStore.markDirty()
+          scheduleSave()
+        }
         return true
       } catch (e: unknown) {
         reportStore.setSaveError(e instanceof Error ? e.message : '保存失败')
@@ -341,7 +356,17 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
 
   async function saveNow(): Promise<boolean> {
     scheduleSave.cancel()
-    if (savePromise) return savePromise
+    if (savePromise) {
+      const saved = await savePromise
+      if (!saved) return false
+      // 上一次保存期间产生的新编辑仍处于 dirty，直接再保存一次，
+      // 避免路由离开时带着未提交的修改离开
+      if (reportStore.isDirty) {
+        scheduleSave.cancel()
+        return saveReport()
+      }
+      return true
+    }
     return saveReport()
   }
 
