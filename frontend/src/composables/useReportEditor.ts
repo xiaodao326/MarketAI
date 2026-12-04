@@ -95,6 +95,8 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   let editRevision = 0
   // 进行中的保存 Promise，供并发保存与路由离开等待
   let savePromise: Promise<boolean> | null = null
+  // 组件已卸载标记：卸载后不再调度自动保存
+  let disposed = false
 
   const canUndo = computed(() => undoStack.value.length > 0)
   const canRedo = computed(() => redoStack.value.length > 0)
@@ -338,7 +340,7 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
         if (editRevision !== revisionAtSave) {
           // 保存期间有新编辑：重新标脏并再次调度保存（这里不递增版本号）
           reportStore.markDirty()
-          scheduleSave()
+          if (!disposed) scheduleSave()
         }
         return true
       } catch (e: unknown) {
@@ -356,18 +358,21 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
 
   async function saveNow(): Promise<boolean> {
     scheduleSave.cancel()
-    if (savePromise) {
-      const saved = await savePromise
-      if (!saved) return false
-      // 上一次保存期间产生的新编辑仍处于 dirty，直接再保存一次，
-      // 避免路由离开时带着未提交的修改离开
-      if (reportStore.isDirty) {
-        scheduleSave.cancel()
-        return saveReport()
+    // 最多尝试 3 次，覆盖"保存期间又有新编辑"的情况；
+    // 只有 store 真正干净时才返回 true，否则交给调用方提示用户
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (savePromise) {
+        const saved = await savePromise
+        if (!saved) return false
       }
-      return true
+      if (!reportStore.isDirty) {
+        scheduleSave.cancel()
+        return true
+      }
+      const saved = await saveReport()
+      if (!saved) return false
     }
-    return saveReport()
+    return !reportStore.isDirty
   }
 
   async function retrySave(): Promise<boolean> {
@@ -385,6 +390,7 @@ export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     window.removeEventListener('beforeunload', handleBeforeUnload)
     scheduleSave.cancel()
   })
