@@ -352,6 +352,42 @@ class TeamServiceTest {
     }
 
     @Test
+    @DisplayName("更新团队允许不传名称 (部分更新)")
+    void shouldUpdateWithoutName() {
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+        when(teamMemberMapper.selectOne(any()))
+                .thenReturn(member(TEAM_ID, USER_ID, "admin", "active"));
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, USER_ID));
+        when(teamMemberMapper.selectCount(any())).thenReturn(1L);
+        when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(String.valueOf(TEAM_ID));
+        UpdateTeamRequest request = new UpdateTeamRequest();
+        request.setDescription("新描述");
+
+        TeamVO result = teamService.update(USER_ID, TEAM_ID, request);
+
+        assertThat(result.getName()).isEqualTo("团队" + TEAM_ID);
+        assertThat(result.getDescription()).isEqualTo("新描述");
+        verify(teamMapper).updateById(any(Team.class));
+    }
+
+    @Test
+    @DisplayName("更新团队名称为空白时返回 400")
+    void shouldRejectBlankTeamNameOnUpdate() {
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+        when(teamMemberMapper.selectOne(any()))
+                .thenReturn(member(TEAM_ID, USER_ID, "admin", "active"));
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, USER_ID));
+        UpdateTeamRequest request = new UpdateTeamRequest();
+        request.setName("  ");
+
+        BusinessException error = catchThrowableOfType(
+                () -> teamService.update(USER_ID, TEAM_ID, request), BusinessException.class);
+
+        assertThat(error.getCode()).isEqualTo(400);
+        verify(teamMapper, never()).updateById(any(Team.class));
+    }
+
+    @Test
     @DisplayName("团队详情在 Redis 缺失时回退到首个 active 团队")
     void shouldFallbackActiveTeamInDetail() {
         TeamMember caller = member(TEAM_ID, USER_ID, "admin", "active");

@@ -143,7 +143,11 @@ public class TeamServiceImpl implements TeamService {
         TeamMember caller = teamAccessService.requireTeamRole(teamId, Role.ADMIN);
         Team team = requireTeam(teamId);
         if (request.getName() != null) {
-            team.setName(request.getName());
+            String name = request.getName().trim();
+            if (name.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR);
+            }
+            team.setName(name);
         }
         if (request.getDescription() != null) {
             team.setDescription(request.getDescription());
