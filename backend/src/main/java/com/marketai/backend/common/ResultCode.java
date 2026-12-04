@@ -59,7 +59,16 @@ public enum ResultCode {
     REPORT_TEMPLATE_CODE_EXISTS(7004, "模板编码已存在"),
     REPORT_TEMPLATE_BUILTIN_DELETE(7005, "内置模板不可删除"),
     REPORT_TEMPLATE_IN_USE(7006, "模板仍被报告使用，无法删除"),
-    REPORT_BLOCK_INVALID(7007, "报告内容块不合法");
+    REPORT_BLOCK_INVALID(7007, "报告内容块不合法"),
+
+    // 报告导出与分享 7xxx
+    SHARE_NOT_FOUND(7008, "分享链接不存在或已关闭"),
+    SHARE_PASSWORD_REQUIRED(7009, "该分享需要密码"),
+    SHARE_PASSWORD_INVALID(7010, "分享密码错误"),
+    EXPORT_TASK_NOT_FOUND(7011, "导出任务不存在"),
+    EXPORT_DOWNLOAD_EXPIRED(7012, "下载链接已过期"),
+    EXPORT_GENERATION_FAILED(7013, "报告导出失败"),
+    EXPORT_FORMAT_INVALID(7014, "不支持的导出格式");
 
     private final int code;
     private final String message;
