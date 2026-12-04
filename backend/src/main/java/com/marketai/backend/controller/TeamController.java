@@ -44,6 +44,8 @@ public class TeamController {
     @Operation(summary = "我的团队列表")
     public Result<List<TeamVO>> list(@AuthenticationPrincipal User user) {
         checkAuth(user);
+        // 兜底: 历史用户/退出全部团队后仍能获得默认团队, 避免所有资源接口返回 8010
+        teamService.ensureDefaultTeam(user);
         return Result.success(teamService.listMyTeams(user.getId()));
     }
 

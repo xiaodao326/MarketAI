@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Constants;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.controller.TeamController;
 import com.marketai.backend.dto.team.CreateTeamRequest;
 import com.marketai.backend.dto.team.UpdateMemberRoleRequest;
+import com.marketai.backend.dto.team.UpdateTeamRequest;
 import com.marketai.backend.entity.Team;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
@@ -17,6 +19,7 @@ import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.impl.TeamServiceImpl;
+import com.marketai.backend.vo.team.TeamDetailVO;
 import com.marketai.backend.vo.team.TeamVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +33,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -291,6 +295,146 @@ class TeamServiceTest {
 
         assertThat(error.getCode()).isEqualTo(8004);
         verify(teamMemberMapper, never()).updateById(any(TeamMember.class));
+    }
+
+    @Test
+    @DisplayName("GET /teams 在无 active 成员关系时创建并返回默认团队, 且幂等")
+    void shouldEnsureDefaultTeamWhenListing() {
+        User user = User.builder().id(USER_ID).nickname("小明").email("ming@example.com").build();
+        AtomicReference<Team> savedTeam = new AtomicReference<>();
+        AtomicReference<TeamMember> savedMember = new AtomicReference<>();
+        when(teamMapper.insert(any(Team.class))).thenAnswer(invocation -> {
+            Team team = invocation.getArgument(0);
+            team.setId(TEAM_ID);
+            savedTeam.set(team);
+            return 1;
+        });
+        when(teamMemberMapper.insert(any(TeamMember.class))).thenAnswer(invocation -> {
+            TeamMember member = invocation.getArgument(0);
+            savedMember.set(member);
+            return 1;
+        });
+        // 第一次 ensure=0, 随后列表统计=1; 第二次 ensure=1, 列表统计=1
+        when(teamMemberMapper.selectCount(any())).thenReturn(0L, 1L, 1L, 1L);
+        when(teamMemberMapper.selectList(any())).thenAnswer(invocation -> List.of(savedMember.get()));
+        when(teamMapper.selectBatchIds(any())).thenAnswer(invocation -> List.of(savedTeam.get()));
+        when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(String.valueOf(TEAM_ID));
+
+        TeamController controller = new TeamController(teamService);
+        List<TeamVO> first = controller.list(user).getData();
+        List<TeamVO> second = controller.list(user).getData();
+
+        assertThat(first).hasSize(1);
+        assertThat(first.get(0).getName()).isEqualTo("小明的团队");
+        assertThat(first.get(0).getActive()).isTrue();
+        assertThat(second).hasSize(1);
+        verify(teamMapper, times(1)).insert(any(Team.class));
+    }
+
+    @Test
+    @DisplayName("更新非激活团队时返回 active=false")
+    void shouldReturnInactiveWhenUpdatingNonActiveTeam() {
+        Long otherTeamId = 2L;
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, otherTeamId, Role.ADMIN));
+        when(teamMemberMapper.selectOne(any()))
+                .thenReturn(member(otherTeamId, USER_ID, "admin", "active"));
+        when(teamMapper.selectById(otherTeamId)).thenReturn(team(otherTeamId, USER_ID));
+        when(teamMemberMapper.selectCount(any())).thenReturn(1L);
+        when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(String.valueOf(TEAM_ID));
+        UpdateTeamRequest request = new UpdateTeamRequest();
+        request.setName("新名称");
+
+        TeamVO result = teamService.update(USER_ID, otherTeamId, request);
+
+        assertThat(result.getName()).isEqualTo("新名称");
+        assertThat(result.getActive()).isFalse();
+        verify(teamMapper).updateById(any(Team.class));
+    }
+
+    @Test
+    @DisplayName("团队详情在 Redis 缺失时回退到首个 active 团队")
+    void shouldFallbackActiveTeamInDetail() {
+        TeamMember caller = member(TEAM_ID, USER_ID, "admin", "active");
+        TeamMember invited = member(TEAM_ID, OTHER_USER_ID, "viewer", "invited");
+        when(teamMemberMapper.selectOne(any())).thenReturn(caller);
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, USER_ID));
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of(caller, invited));
+        when(userMapper.selectBatchIds(any())).thenReturn(List.of(
+                User.builder().id(USER_ID).nickname("小明").email("ming@example.com").build(),
+                User.builder().id(OTHER_USER_ID).nickname("小红").email("hong@example.com").build()));
+
+        TeamDetailVO detail = teamService.getDetail(USER_ID, TEAM_ID);
+
+        assertThat(detail.getActive()).isTrue();
+        assertThat(detail.getMemberCount()).isEqualTo(1);
+        assertThat(detail.getMembers()).hasSize(2);
+        assertThat(detail.getMembers()).extracting("nickname").contains("小明", "小红");
+    }
+
+    @Test
+    @DisplayName("成员切换团队成功并写入激活团队")
+    void shouldSwitchTeamForMember() {
+        when(teamMemberMapper.selectOne(any()))
+                .thenReturn(member(TEAM_ID, USER_ID, "editor", "active"));
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, OWNER_ID));
+        when(teamMemberMapper.selectCount(any())).thenReturn(2L);
+
+        TeamVO result = teamService.switchTeam(USER_ID, TEAM_ID);
+
+        verify(valueOperations).set(Constants.ACTIVE_TEAM_PREFIX + USER_ID, String.valueOf(TEAM_ID));
+        assertThat(result.getActive()).isTrue();
+        assertThat(result.getRole()).isEqualTo("editor");
+    }
+
+    @Test
+    @DisplayName("非 owner 退出团队置为 removed 并清理激活团队")
+    void shouldLeaveTeamAsNonOwner() {
+        TeamMember membership = member(TEAM_ID, USER_ID, "editor", "active");
+        when(teamMemberMapper.selectOne(any())).thenReturn(membership);
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, OWNER_ID));
+        when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(String.valueOf(TEAM_ID));
+
+        teamService.leave(USER_ID, TEAM_ID);
+
+        assertThat(membership.getStatus()).isEqualTo("removed");
+        assertThat(membership.getRemovedAt()).isNotNull();
+        verify(teamMemberMapper).updateById(membership);
+        verify(redisTemplate).delete(Constants.ACTIVE_TEAM_PREFIX + USER_ID);
+    }
+
+    @Test
+    @DisplayName("非 owner 的 admin 不能移除另一个 admin, 返回 8004")
+    void shouldRejectAdminRemovingAnotherAdmin() {
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+        TeamMember caller = member(TEAM_ID, USER_ID, "admin", "active");
+        TeamMember target = member(TEAM_ID, OTHER_USER_ID, "admin", "active");
+        when(teamMemberMapper.selectOne(any())).thenReturn(caller, target);
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, OWNER_ID));
+
+        BusinessException error = catchThrowableOfType(
+                () -> teamService.removeMember(USER_ID, TEAM_ID, OTHER_USER_ID), BusinessException.class);
+
+        assertThat(error.getCode()).isEqualTo(8004);
+        verify(teamMemberMapper, never()).updateById(any(TeamMember.class));
+    }
+
+    @Test
+    @DisplayName("团队列表在 Redis 缺失时把首个 active 团队标记为激活")
+    void shouldFallbackToFirstActiveTeamInList() {
+        TeamMember first = member(TEAM_ID, USER_ID, "admin", "active");
+        TeamMember second = member(2L, USER_ID, "viewer", "active");
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of(first, second));
+        when(teamMapper.selectBatchIds(any())).thenReturn(List.of(
+                team(2L, OWNER_ID), team(TEAM_ID, OWNER_ID)));
+        when(teamMemberMapper.selectCount(any())).thenReturn(1L);
+
+        List<TeamVO> teams = teamService.listMyTeams(USER_ID);
+
+        assertThat(teams).extracting(TeamVO::getId).containsExactlyInAnyOrder(TEAM_ID, 2L);
+        assertThat(teams.stream().filter(team -> team.getId().equals(TEAM_ID)).findFirst().orElseThrow().getActive())
+                .isTrue();
+        assertThat(teams.stream().filter(team -> team.getId().equals(2L)).findFirst().orElseThrow().getActive())
+                .isFalse();
     }
 
     private Team team(Long id, Long ownerUserId) {

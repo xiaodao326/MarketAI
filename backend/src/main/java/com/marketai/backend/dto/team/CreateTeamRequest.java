@@ -3,7 +3,6 @@ package com.marketai.backend.dto.team;
 import com.marketai.backend.vo.team.TeamBrandConfig;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -19,9 +18,6 @@ public class CreateTeamRequest {
 
     @Size(max = 2000, message = "团队描述最长2000个字符")
     private String description;
-
-    @Pattern(regexp = "free|growth|enterprise", message = "套餐只能是 free/growth/enterprise")
-    private String plan;
 
     @Valid
     private TeamBrandConfig brandConfig;

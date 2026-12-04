@@ -100,8 +100,7 @@ public class TeamServiceImpl implements TeamService {
     @Override
     @Transactional
     public TeamVO create(Long userId, CreateTeamRequest request) {
-        return createTeam(userId, request.getName(), request.getDescription(),
-                request.getPlan(), request.getBrandConfig());
+        return createTeam(userId, request.getName(), request.getDescription(), request.getBrandConfig());
     }
 
     @Override
@@ -120,7 +119,16 @@ public class TeamServiceImpl implements TeamService {
         int activeCount = (int) visibleMembers.stream()
                 .filter(member -> STATUS_ACTIVE.equals(member.getStatus()))
                 .count();
-        TeamVO base = toTeamVO(team, membership, readActiveTeamId(userId), activeCount);
+        // 迁移用户可能没有 Redis 激活团队, 回退到首个 active 团队, 与列表逻辑保持一致
+        Long activeTeamId = readActiveTeamId(userId);
+        if (activeTeamId == null) {
+            activeTeamId = visibleMembers.stream()
+                    .filter(member -> STATUS_ACTIVE.equals(member.getStatus()))
+                    .map(TeamMember::getTeamId)
+                    .findFirst()
+                    .orElse(null);
+        }
+        TeamVO base = toTeamVO(team, membership, activeTeamId, activeCount);
         TeamDetailVO detail = new TeamDetailVO();
         BeanUtils.copyProperties(base, detail);
         detail.setMembers(visibleMembers.stream()
@@ -148,7 +156,7 @@ public class TeamServiceImpl implements TeamService {
         }
         team.setUpdatedAt(LocalDateTime.now());
         teamMapper.updateById(team);
-        return toTeamVO(team, caller, teamId, countActiveMembers(teamId));
+        return toTeamVO(team, caller, resolveActiveTeamId(userId), countActiveMembers(teamId));
     }
 
     @Override
@@ -237,20 +245,21 @@ public class TeamServiceImpl implements TeamService {
         if (base.length() > DEFAULT_TEAM_NAME_BASE_MAX) {
             base = base.substring(0, DEFAULT_TEAM_NAME_BASE_MAX);
         }
-        createTeam(user.getId(), base + "的团队", null, null, null);
+        createTeam(user.getId(), base + "的团队", null, null);
     }
 
     /**
      * 创建团队并写入 owner 的 admin 成员关系, 同时设为激活团队。
+     * 套餐固定为 free (spec §5.3), 不接受客户端指定。
      */
     private TeamVO createTeam(Long userId, String name, String description,
-                              String plan, TeamBrandConfig brandConfig) {
+                              TeamBrandConfig brandConfig) {
         LocalDateTime now = LocalDateTime.now();
         Team team = Team.builder()
                 .name(name)
                 .description(description)
                 .ownerUserId(userId)
-                .plan(StringUtils.hasText(plan) ? plan : DEFAULT_PLAN)
+                .plan(DEFAULT_PLAN)
                 .brandConfig(writeBrandConfig(brandConfig))
                 .createdAt(now)
                 .updatedAt(now)
@@ -299,6 +308,22 @@ public class TeamServiceImpl implements TeamService {
             return activeTeamId;
         }
         return memberTeamIds.get(0);
+    }
+
+    /**
+     * 解析用户当前激活团队; Redis 缺失时回退到最早加入的 active 团队。
+     */
+    private Long resolveActiveTeamId(Long userId) {
+        Long activeTeamId = readActiveTeamId(userId);
+        if (activeTeamId != null) {
+            return activeTeamId;
+        }
+        TeamMember first = teamMemberMapper.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getUserId, userId)
+                .eq(TeamMember::getStatus, STATUS_ACTIVE)
+                .orderByAsc(TeamMember::getId)
+                .last("LIMIT 1"));
+        return first == null ? null : first.getTeamId();
     }
 
     private Map<Long, User> loadUsers(List<TeamMember> members) {
