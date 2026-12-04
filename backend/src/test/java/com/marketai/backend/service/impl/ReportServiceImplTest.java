@@ -11,18 +11,21 @@ import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.report.CreateReportRequest;
 import com.marketai.backend.dto.report.UpdateReportRequest;
-import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportTemplate;
-import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.ReportTemplateMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.report.ReportSummaryVO;
 import com.marketai.backend.vo.report.ReportVO;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,24 +48,24 @@ import static org.mockito.Mockito.when;
 /**
  * 报告服务单元测试。
  * <p>
- * Mapper 全部 Mock，校验器使用真实实现；不启动 Spring 上下文、不访问数据库。
+ * Mapper 与团队权限服务全部 Mock，校验器使用真实实现；不启动 Spring 上下文、不访问数据库。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("报告服务")
 class ReportServiceImplTest {
 
     private static final Long USER_ID = 1L;
-    private static final Long OTHER_USER_ID = 2L;
+    private static final Long TEAM_ID = 10L;
     private static final Long PROJECT_ID = 100L;
-
-    @Mock
-    private ProjectMapper projectMapper;
 
     @Mock
     private ReportTemplateMapper templateMapper;
 
     @Mock
     private ReportMapper reportMapper;
+
+    @Mock
+    private TeamAccessService teamAccessService;
 
     private ReportServiceImpl service;
 
@@ -78,14 +81,19 @@ class ReportServiceImplTest {
     @BeforeEach
     void setUp() {
         ReportBlockValidator validator = new ReportBlockValidator(new ObjectMapper());
-        service = new ReportServiceImpl(projectMapper, templateMapper, validator);
+        service = new ReportServiceImpl(templateMapper, validator, teamAccessService);
         ReflectionTestUtils.setField(service, "baseMapper", reportMapper);
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.EDITOR));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TeamContextHolder.clear();
     }
 
     @Test
     @DisplayName("未传 blocks 时复制模板默认内容块")
     void shouldCreateFromTemplateWhenBlocksOmitted() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, USER_ID));
         when(templateMapper.selectOne(any())).thenReturn(templateWithBlocks("full_analysis"));
         when(reportMapper.insert(any(Report.class))).thenReturn(1);
 
@@ -107,12 +115,32 @@ class ReportServiceImplTest {
         assertThat(saved.getSharePermission()).isEqualTo("view");
         assertThat(saved.getCoverConfig()).isEqualTo("{}");
         assertThat(saved.getSettings()).contains("\"showDataSources\":true");
+        verify(teamAccessService).requireProject(PROJECT_ID, Role.EDITOR);
+    }
+
+    @Test
+    @DisplayName("创建报告归属当前团队且创建者保留为 userId")
+    void shouldCreateReportInCurrentTeam() {
+        when(reportMapper.insert(any(Report.class))).thenReturn(1);
+
+        CreateReportRequest req = new CreateReportRequest();
+        req.setProjectId(PROJECT_ID);
+        req.setTitle("团队报告");
+
+        ReportVO vo = service.create(USER_ID, req);
+
+        assertThat(vo.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(vo.getUserId()).isEqualTo(USER_ID);
+
+        ArgumentCaptor<Report> captor = ArgumentCaptor.forClass(Report.class);
+        verify(reportMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(captor.getValue().getUserId()).isEqualTo(USER_ID);
     }
 
     @Test
     @DisplayName("显式传空 blocks 时不复制模板内容")
     void shouldNotCopyTemplateWhenBlocksExplicitlyEmpty() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, USER_ID));
         when(templateMapper.selectOne(any())).thenReturn(templateWithBlocks("full_analysis"));
         when(reportMapper.insert(any(Report.class))).thenReturn(1);
 
@@ -132,7 +160,8 @@ class ReportServiceImplTest {
     @Test
     @DisplayName("项目不存在返回 2001")
     void shouldRejectMissingProject() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(null);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.PROJECT_NOT_FOUND));
 
         CreateReportRequest req = new CreateReportRequest();
         req.setProjectId(PROJECT_ID);
@@ -146,9 +175,10 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("项目属于其他用户返回 2002")
-    void shouldRejectProjectOwnedByAnotherUser() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, 999L));
+    @DisplayName("项目属于其他团队返回 8002")
+    void shouldRejectProjectFromAnotherTeam() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
         CreateReportRequest req = new CreateReportRequest();
         req.setProjectId(PROJECT_ID);
@@ -156,7 +186,24 @@ class ReportServiceImplTest {
 
         assertThatThrownBy(() -> service.create(USER_ID, req))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 2002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+
+        verify(reportMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("viewer 创建报告返回 8004")
+    void shouldRejectViewerCreate() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        CreateReportRequest req = new CreateReportRequest();
+        req.setProjectId(PROJECT_ID);
+        req.setTitle("测试报告");
+
+        assertThatThrownBy(() -> service.create(USER_ID, req))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 8004);
 
         verify(reportMapper, never()).insert(any());
     }
@@ -164,7 +211,6 @@ class ReportServiceImplTest {
     @Test
     @DisplayName("模板不存在返回 7003")
     void shouldRejectUnknownTemplateCode() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, USER_ID));
         when(templateMapper.selectOne(any())).thenReturn(null);
 
         CreateReportRequest req = new CreateReportRequest();
@@ -182,7 +228,6 @@ class ReportServiceImplTest {
     @Test
     @DisplayName("未指定模板且未传 blocks 时保存空内容块")
     void shouldCreateEmptyBlocksWhenNoTemplateAndBlocksNull() {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(project(PROJECT_ID, USER_ID));
         when(reportMapper.insert(any(Report.class))).thenReturn(1);
 
         CreateReportRequest req = new CreateReportRequest();
@@ -202,6 +247,7 @@ class ReportServiceImplTest {
     void shouldIncrementVersionAndClearTemplateCode() {
         Report existing = report(1L, USER_ID, 3);
         existing.setTemplateCode("full_analysis");
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.selectById(1L)).thenReturn(existing);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
@@ -220,6 +266,7 @@ class ReportServiceImplTest {
         Report existing = report(1L, USER_ID, 1);
         existing.setTemplateCode("old_template");
         existing.setDescription("旧描述");
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.selectById(1L)).thenReturn(existing);
         when(templateMapper.selectOne(any())).thenReturn(templateWithBlocks("full_analysis"));
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
@@ -239,6 +286,7 @@ class ReportServiceImplTest {
     void shouldClearDescriptionWhenBlankOnUpdate() {
         Report existing = report(1L, USER_ID, 1);
         existing.setDescription("旧描述");
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.selectById(1L)).thenReturn(existing);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
@@ -251,16 +299,33 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("更新他人报告返回 7002")
-    void shouldRejectUpdateForAnotherUser() {
-        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+    @DisplayName("跨团队更新报告返回 8002")
+    void shouldRejectUpdateForAnotherTeam() {
+        when(teamAccessService.requireReport(1L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
         UpdateReportRequest req = new UpdateReportRequest();
         req.setTitle("恶意修改");
 
-        assertThatThrownBy(() -> service.update(OTHER_USER_ID, 1L, req))
+        assertThatThrownBy(() -> service.update(USER_ID, 1L, req))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 7002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+
+        verify(reportMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("viewer 更新报告返回 8004")
+    void shouldRejectViewerUpdate() {
+        when(teamAccessService.requireReport(1L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        UpdateReportRequest req = new UpdateReportRequest();
+        req.setTitle("只读用户修改");
+
+        assertThatThrownBy(() -> service.update(USER_ID, 1L, req))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 8004);
 
         verify(reportMapper, never()).updateById(any());
     }
@@ -270,6 +335,7 @@ class ReportServiceImplTest {
     void shouldClearBlocksWhenExplicitlyEmptyOnUpdate() {
         Report existing = report(1L, USER_ID, 2);
         existing.setBlocks("[{\"id\":\"cover\",\"type\":\"cover\",\"order\":0}]");
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.selectById(1L)).thenReturn(existing);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
@@ -285,7 +351,7 @@ class ReportServiceImplTest {
     @Test
     @DisplayName("更新时标题为空白返回 400")
     void shouldRejectBlankTitleOnUpdate() {
-        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(report(1L, USER_ID, 1));
 
         UpdateReportRequest req = new UpdateReportRequest();
         req.setTitle("  ");
@@ -300,7 +366,8 @@ class ReportServiceImplTest {
     @Test
     @DisplayName("详情不存在返回 7001")
     void shouldRejectMissingReportOnDetail() {
-        when(reportMapper.selectById(99L)).thenReturn(null);
+        when(teamAccessService.requireReport(99L, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.REPORT_NOT_FOUND));
 
         assertThatThrownBy(() -> service.getDetail(USER_ID, 99L))
                 .isInstanceOf(BusinessException.class)
@@ -308,13 +375,24 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("查看他人报告返回 7002")
-    void shouldRejectDetailForAnotherUser() {
-        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+    @DisplayName("跨团队查看报告返回 8002")
+    void shouldRejectDetailForAnotherTeam() {
+        when(teamAccessService.requireReport(1L, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
-        assertThatThrownBy(() -> service.getDetail(OTHER_USER_ID, 1L))
+        assertThatThrownBy(() -> service.getDetail(USER_ID, 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 7002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+    }
+
+    @Test
+    @DisplayName("详情返回报告所属团队")
+    void shouldReturnTeamIdOnDetail() {
+        when(teamAccessService.requireReport(1L, Role.VIEWER)).thenReturn(report(1L, USER_ID, 1));
+
+        ReportVO vo = service.getDetail(USER_ID, 1L);
+
+        assertThat(vo.getTeamId()).isEqualTo(TEAM_ID);
     }
 
     @Test
@@ -322,7 +400,7 @@ class ReportServiceImplTest {
     void shouldArchiveWithoutChangingVersion() {
         Report existing = report(1L, USER_ID, 3);
         existing.setStatus("draft");
-        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         service.archive(USER_ID, 1L);
@@ -340,7 +418,7 @@ class ReportServiceImplTest {
         existing.setShareToken("share-token");
         existing.setSharePassword("$2a$10$hash");
         existing.setSharePermission("view");
-        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         service.archive(USER_ID, 1L);
@@ -351,13 +429,27 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("归档他人报告返回 7002")
-    void shouldRejectArchiveForAnotherUser() {
-        when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
+    @DisplayName("跨团队归档报告返回 8002")
+    void shouldRejectArchiveForAnotherTeam() {
+        when(teamAccessService.requireReport(1L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
-        assertThatThrownBy(() -> service.archive(OTHER_USER_ID, 1L))
+        assertThatThrownBy(() -> service.archive(USER_ID, 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 7002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+
+        verify(reportMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("viewer 归档报告返回 8004")
+    void shouldRejectViewerArchive() {
+        when(teamAccessService.requireReport(1L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.archive(USER_ID, 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 8004);
 
         verify(reportMapper, never()).updateById(any());
     }
@@ -367,7 +459,7 @@ class ReportServiceImplTest {
     void shouldArchiveIdempotently() {
         Report existing = report(1L, USER_ID, 3);
         existing.setStatus("archived");
-        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(teamAccessService.requireReport(1L, Role.EDITOR)).thenReturn(existing);
 
         service.archive(USER_ID, 1L);
 
@@ -375,8 +467,8 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("列表默认排除已归档报告")
-    void shouldExcludeArchivedByDefault() {
+    @DisplayName("列表按当前团队过滤并默认排除已归档报告")
+    void shouldFilterByCurrentTeamAndExcludeArchivedByDefault() {
         when(reportMapper.selectPage(any(Page.class), any())).thenAnswer(inv -> inv.getArgument(0));
 
         service.list(USER_ID, 1, 12, null, null, null, null);
@@ -384,7 +476,7 @@ class ReportServiceImplTest {
         ArgumentCaptor<LambdaQueryWrapper<Report>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
         verify(reportMapper).selectPage(any(Page.class), captor.capture());
         String sql = captor.getValue().getSqlSegment();
-        assertThat(sql).contains("status").contains("<>");
+        assertThat(sql).contains("team_id").contains("status").contains("<>");
     }
 
     @Test
@@ -413,7 +505,7 @@ class ReportServiceImplTest {
     }
 
     @Test
-    @DisplayName("列表结果映射为摘要 VO")
+    @DisplayName("列表结果映射为摘要 VO 并携带 teamId")
     void shouldMapReportPageToSummary() {
         Page<Report> mockPage = new Page<>(1, 12, 1);
         mockPage.setRecords(List.of(report(1L, USER_ID, 2)));
@@ -425,6 +517,7 @@ class ReportServiceImplTest {
         assertThat(result.getRecords()).hasSize(1);
         assertThat(result.getRecords().get(0).getId()).isEqualTo(1L);
         assertThat(result.getRecords().get(0).getTitle()).isEqualTo("报告");
+        assertThat(result.getRecords().get(0).getTeamId()).isEqualTo(TEAM_ID);
     }
 
     @Test
@@ -457,14 +550,6 @@ class ReportServiceImplTest {
                 .orElseThrow();
     }
 
-    private Project project(Long id, Long userId) {
-        return Project.builder()
-                .id(id)
-                .userId(userId)
-                .name("项目")
-                .build();
-    }
-
     private ReportTemplate templateWithBlocks(String code) {
         return ReportTemplate.builder()
                 .code(code)
@@ -477,6 +562,7 @@ class ReportServiceImplTest {
         return Report.builder()
                 .id(id)
                 .userId(userId)
+                .teamId(TEAM_ID)
                 .projectId(PROJECT_ID)
                 .title("报告")
                 .blocks("[]")

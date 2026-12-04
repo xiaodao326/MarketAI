@@ -5,14 +5,15 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.report.CreateReportRequest;
 import com.marketai.backend.dto.report.UpdateReportRequest;
-import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportTemplate;
-import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.ReportTemplateMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.ReportService;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.report.ReportSummaryVO;
@@ -21,8 +22,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
- * 报告服务实现：CRUD、归属校验与版本自增。
- * <p>版本号每次成功更新 +1；归档不改变版本号；列表默认排除已归档报告。</p>
+ * 报告服务实现：CRUD、团队归属校验与版本自增。
+ * <p>报告按当前团队隔离，创建者 userId 仅作为审计信息；版本号每次成功更新 +1；
+ * 归档不改变版本号；列表默认排除已归档报告。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -35,20 +37,15 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
     private static final String ARCHIVED_STATUS = "archived";
     private static final String DEFAULT_SHARE_PERMISSION = "view";
 
-    private final ProjectMapper projectMapper;
     private final ReportTemplateMapper reportTemplateMapper;
     private final ReportBlockValidator blockValidator;
+    private final TeamAccessService teamAccessService;
 
     @Override
     public ReportVO create(Long userId, CreateReportRequest request) {
-        // 校验项目存在且属于当前用户
-        Project project = projectMapper.selectById(request.getProjectId());
-        if (project == null) {
-            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        }
-        if (!project.getUserId().equals(userId)) {
-            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
-        }
+        // 报告归属当前团队, 项目必须同团队且当前用户具备编辑权限
+        teamAccessService.requireProject(request.getProjectId(), Role.EDITOR);
+        Long teamId = TeamContextHolder.currentTeamId();
 
         String templateCode = blankToNull(request.getTemplateCode());
         ReportTemplate template = templateCode != null ? requireTemplate(templateCode) : null;
@@ -64,6 +61,7 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
 
         Report report = Report.builder()
                 .userId(userId)
+                .teamId(teamId)
                 .projectId(request.getProjectId())
                 .title(request.getTitle())
                 .templateCode(templateCode)
@@ -86,8 +84,9 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
         int current = Math.max(page, 1);
         int pageSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
 
+        // 报告按当前团队隔离, 不再按创建者过滤
         LambdaQueryWrapper<Report> wrapper = new LambdaQueryWrapper<Report>()
-                .eq(Report::getUserId, userId)
+                .eq(Report::getTeamId, TeamContextHolder.currentTeamId())
                 .eq(projectId != null, Report::getProjectId, projectId)
                 .eq(isNotBlank(templateCode), Report::getTemplateCode, templateCode)
                 .eq(isNotBlank(status), Report::getStatus, status)
@@ -111,12 +110,12 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
 
     @Override
     public ReportVO getDetail(Long userId, Long reportId) {
-        return toVO(getAndCheckOwnership(userId, reportId));
+        return toVO(teamAccessService.requireReport(reportId, Role.VIEWER));
     }
 
     @Override
     public ReportVO update(Long userId, Long reportId, UpdateReportRequest request) {
-        Report report = getAndCheckOwnership(userId, reportId);
+        Report report = teamAccessService.requireReport(reportId, Role.EDITOR);
 
         if (request.getTitle() != null) {
             String title = request.getTitle().trim();
@@ -157,7 +156,7 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
 
     @Override
     public void archive(Long userId, Long reportId) {
-        Report report = getAndCheckOwnership(userId, reportId);
+        Report report = teamAccessService.requireReport(reportId, Role.EDITOR);
         if (ARCHIVED_STATUS.equals(report.getStatus())) {
             return;
         }
@@ -168,18 +167,6 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
         report.setSharePermission(DEFAULT_SHARE_PERMISSION);
         // 归档同样由数据库刷新 updated_at，保证列表按最近操作排序
         updateById(report);
-    }
-
-    /** 查询报告并校验归属，不存在返回 7001、非本人返回 7002。 */
-    private Report getAndCheckOwnership(Long userId, Long reportId) {
-        Report report = getById(reportId);
-        if (report == null) {
-            throw new BusinessException(ResultCode.REPORT_NOT_FOUND);
-        }
-        if (!report.getUserId().equals(userId)) {
-            throw new BusinessException(ResultCode.REPORT_FORBIDDEN);
-        }
-        return report;
     }
 
     /** 按编码查询模板，不存在返回 7003。 */
@@ -196,6 +183,7 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
         return ReportVO.builder()
                 .id(report.getId())
                 .userId(report.getUserId())
+                .teamId(report.getTeamId())
                 .projectId(report.getProjectId())
                 .title(report.getTitle())
                 .templateCode(report.getTemplateCode())
@@ -217,6 +205,7 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
         return ReportSummaryVO.builder()
                 .id(report.getId())
                 .userId(report.getUserId())
+                .teamId(report.getTeamId())
                 .projectId(report.getProjectId())
                 .title(report.getTitle())
                 .description(report.getDescription())

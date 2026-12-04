@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.config.ReportExportProperties;
 import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ExportReportRequest;
@@ -13,7 +14,7 @@ import com.marketai.backend.dto.report.ReportSettings;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportExportTask;
 import com.marketai.backend.event.ReportExportProgressEvent;
-import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.export.ExportTaskVO;
 import com.marketai.backend.vo.export.ReportRenderVO;
@@ -61,7 +62,6 @@ public class ReportExportService {
     private static final int MAX_ERROR_LENGTH = 1000;
     private static final int TOKEN_BYTES = 32;
 
-    private final ReportMapper reportMapper;
     private final ReportBlockValidator blockValidator;
     private final ReportExportTaskService taskService;
     private final ReportRenderService renderService;
@@ -70,11 +70,11 @@ public class ReportExportService {
     private final ShareLinkProperties shareLinkProperties;
     private final ApplicationEventPublisher eventPublisher;
     private final ExecutorService executorService;
+    private final TeamAccessService teamAccessService;
     private final Map<String, ReportExporter> exporters;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public ReportExportService(ReportMapper reportMapper,
-                               ReportBlockValidator blockValidator,
+    public ReportExportService(ReportBlockValidator blockValidator,
                                ReportExportTaskService taskService,
                                ReportRenderService renderService,
                                List<ReportExporter> exporters,
@@ -82,8 +82,8 @@ public class ReportExportService {
                                ReportExportProperties properties,
                                ShareLinkProperties shareLinkProperties,
                                ApplicationEventPublisher eventPublisher,
-                               @Qualifier("reportExportExecutor") ExecutorService executorService) {
-        this.reportMapper = reportMapper;
+                               @Qualifier("reportExportExecutor") ExecutorService executorService,
+                               TeamAccessService teamAccessService) {
         this.blockValidator = blockValidator;
         this.taskService = taskService;
         this.renderService = renderService;
@@ -92,6 +92,7 @@ public class ReportExportService {
         this.shareLinkProperties = shareLinkProperties;
         this.eventPublisher = eventPublisher;
         this.executorService = executorService;
+        this.teamAccessService = teamAccessService;
         // 按格式建立导出器索引；格式重复时保留第一个实现
         this.exporters = exporters == null ? Map.of() : exporters.stream()
                 .collect(Collectors.toMap(
@@ -105,13 +106,8 @@ public class ReportExportService {
      * 创建导出任务并提交虚拟线程执行，立即返回 pending 状态。
      */
     public ExportTaskVO start(Long userId, Long reportId, ExportReportRequest request) {
-        Report report = reportMapper.selectById(reportId);
-        if (report == null) {
-            throw new BusinessException(ResultCode.REPORT_NOT_FOUND);
-        }
-        if (!Objects.equals(report.getUserId(), userId)) {
-            throw new BusinessException(ResultCode.REPORT_FORBIDDEN);
-        }
+        // 导出是读取型操作, 团队内 viewer 及以上角色均可对同团队报告导出
+        Report report = teamAccessService.requireReport(reportId, Role.VIEWER);
 
         String format = normalizeFormat(request == null ? null : request.getFormat());
         if (format == null || !exporters.containsKey(format)) {

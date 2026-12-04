@@ -24,6 +24,9 @@ public class ReportVO {
 
     private Long userId;
 
+    /** 报告归属团队 */
+    private Long teamId;
+
     private Long projectId;
 
     private String title;

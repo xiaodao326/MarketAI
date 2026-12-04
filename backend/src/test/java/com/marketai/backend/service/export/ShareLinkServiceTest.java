@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ShareCreateRequest;
 import com.marketai.backend.dto.export.ShareUpdateRequest;
@@ -14,11 +16,14 @@ import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportShareAccessLog;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.ReportShareAccessLogMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.export.ShareAccessLogVO;
 import com.marketai.backend.vo.export.ShareRenderVO;
 import com.marketai.backend.vo.export.ShareSettingsVO;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -55,7 +60,7 @@ import static org.mockito.Mockito.when;
 class ShareLinkServiceTest {
 
     private static final Long USER_ID = 1L;
-    private static final Long OTHER_USER_ID = 2L;
+    private static final Long TEAM_ID = 10L;
     private static final Long REPORT_ID = 10L;
     private static final String BASE_URL = "https://app.marketai.test";
     private static final String TOKEN = "existing-share-token";
@@ -76,6 +81,9 @@ class ShareLinkServiceTest {
 
     @Mock
     private SharePasswordRateLimiter rateLimiter;
+
+    @Mock
+    private TeamAccessService teamAccessService;
 
     private ShareLinkService service;
 
@@ -98,14 +106,20 @@ class ShareLinkServiceTest {
         properties.setPasswordMaxAttempts(10);
         properties.setPasswordWindowMinutes(15);
         service = new ShareLinkService(reportMapper, renderService, accessLogMapper,
-                passwordEncoder, rateLimiter, properties, blockValidator);
+                passwordEncoder, rateLimiter, properties, blockValidator, teamAccessService);
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.EDITOR));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TeamContextHolder.clear();
     }
 
     @Test
     @DisplayName("创建分享生成 43 字符 token 与完整分享地址")
     void shouldCreateTokenAndReturnUrl() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         ShareCreateRequest request = new ShareCreateRequest();
@@ -126,7 +140,7 @@ class ShareLinkServiceTest {
     @DisplayName("设置密码时使用 BCrypt 编码且响应只返回 hasPassword")
     void shouldHashPassword() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
         when(passwordEncoder.encode("secret")).thenReturn(PASSWORD_HASH);
 
@@ -145,7 +159,7 @@ class ShareLinkServiceTest {
     @DisplayName("password 长度必须在 4-64 之间")
     void shouldRejectInvalidPasswordLength() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
 
         ShareCreateRequest tooShort = new ShareCreateRequest();
         tooShort.setPassword("abc");
@@ -166,7 +180,7 @@ class ShareLinkServiceTest {
     @DisplayName("纯空白密码返回 400，避免创建永远无法打开的分享")
     void shouldRejectWhitespaceOnlyPassword() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
 
         ShareCreateRequest request = new ShareCreateRequest();
         request.setPassword("    ");
@@ -183,7 +197,7 @@ class ShareLinkServiceTest {
     @DisplayName("设置密码时去除首尾空白后再 BCrypt 编码")
     void shouldTrimPasswordBeforeEncoding() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
         when(passwordEncoder.encode("secret")).thenReturn(PASSWORD_HASH);
 
@@ -211,7 +225,7 @@ class ShareLinkServiceTest {
     @Test
     @DisplayName("权限非 view 时返回 400")
     void shouldRejectNonViewPermission() {
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report());
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
 
         ShareCreateRequest edit = new ShareCreateRequest();
         edit.setPermission("edit");
@@ -233,7 +247,7 @@ class ShareLinkServiceTest {
     void shouldRejectArchivedReport() {
         Report report = report();
         report.setStatus("archived");
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
 
         assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID, new ShareCreateRequest()))
                 .isInstanceOf(BusinessException.class)
@@ -243,13 +257,27 @@ class ShareLinkServiceTest {
     }
 
     @Test
-    @DisplayName("非报告所有者创建分享返回 7002")
-    void shouldRejectOtherOwner() {
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report());
+    @DisplayName("跨团队创建分享返回 8002")
+    void shouldRejectCrossTeamShare() {
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
-        assertThatThrownBy(() -> service.create(OTHER_USER_ID, REPORT_ID, new ShareCreateRequest()))
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID, new ShareCreateRequest()))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 7002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+
+        verify(reportMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("viewer 不能创建分享，返回 8004")
+    void shouldRejectViewerShare() {
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID, new ShareCreateRequest()))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 8004);
 
         verify(reportMapper, never()).updateById(any());
     }
@@ -260,7 +288,7 @@ class ShareLinkServiceTest {
         Report report = report();
         report.setShareToken(TOKEN);
         report.setSharePassword(PASSWORD_HASH);
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
 
         ShareSettingsVO vo = service.create(USER_ID, REPORT_ID, new ShareCreateRequest());
 
@@ -276,7 +304,7 @@ class ShareLinkServiceTest {
         Report report = report();
         report.setShareToken(TOKEN);
         report.setSharePassword(PASSWORD_HASH);
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         ShareUpdateRequest request = new ShareUpdateRequest();
@@ -296,7 +324,7 @@ class ShareLinkServiceTest {
         Report report = report();
         report.setShareToken(TOKEN);
         report.setSharePassword(PASSWORD_HASH);
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         service.update(USER_ID, REPORT_ID, new ShareUpdateRequest());
@@ -310,7 +338,7 @@ class ShareLinkServiceTest {
         Report report = report();
         report.setShareToken(TOKEN);
         report.setSharePassword(PASSWORD_HASH);
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
         when(passwordEncoder.encode("newpass")).thenReturn("$2a$10$new");
 
@@ -330,7 +358,7 @@ class ShareLinkServiceTest {
         report.setShareToken(TOKEN);
         report.setSharePassword(PASSWORD_HASH);
         report.setSharePermission("view");
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
 
         service.disable(USER_ID, REPORT_ID);
@@ -471,9 +499,9 @@ class ShareLinkServiceTest {
     }
 
     @Test
-    @DisplayName("访问日志只允许报告所有者查询")
-    void shouldListLogsOnlyForOwner() {
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report());
+    @DisplayName("团队 viewer 可以查询访问日志")
+    void shouldListLogsForTeamViewer() {
+        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
         ReportShareAccessLog log = ReportShareAccessLog.builder()
                 .id(100L)
                 .reportId(REPORT_ID)
@@ -498,10 +526,20 @@ class ShareLinkServiceTest {
         assertThat(vo.getUserAgent()).isEqualTo("ua");
         assertThat(vo.getReferer()).isEqualTo("referer");
         assertThat(vo.getStatus()).isEqualTo("success");
+        verify(teamAccessService).requireReport(REPORT_ID, Role.VIEWER);
+    }
 
-        assertThatThrownBy(() -> service.listLogs(OTHER_USER_ID, REPORT_ID, 1, 10))
+    @Test
+    @DisplayName("跨团队查询访问日志返回 8002")
+    void shouldRejectCrossTeamLogs() {
+        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.listLogs(USER_ID, REPORT_ID, 1, 10))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("code", 7002);
+                .hasFieldOrPropertyWithValue("code", 8002);
+
+        verify(accessLogMapper, never()).selectPage(any(Page.class), any());
     }
 
     private Report report() {

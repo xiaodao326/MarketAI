@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ShareCreateRequest;
 import com.marketai.backend.dto.export.ShareUpdateRequest;
@@ -11,6 +12,7 @@ import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportShareAccessLog;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.ReportShareAccessLogMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.export.ShareAccessLogVO;
 import com.marketai.backend.vo.export.ShareRenderVO;
@@ -25,7 +27,6 @@ import org.springframework.util.StringUtils;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
-import java.util.Objects;
 
 /**
  * 分享链接服务：token 生成、密码管理、公开访问校验与访问日志。
@@ -60,6 +61,7 @@ public class ShareLinkService {
     private final SharePasswordRateLimiter rateLimiter;
     private final ShareLinkProperties properties;
     private final ReportBlockValidator blockValidator;
+    private final TeamAccessService teamAccessService;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -67,7 +69,7 @@ public class ShareLinkService {
      * 创建分享：已存在 token 时直接返回现有设置；归档报告拒绝。
      */
     public ShareSettingsVO create(Long userId, Long reportId, ShareCreateRequest request) {
-        Report report = getAndCheckOwnership(userId, reportId);
+        Report report = teamAccessService.requireReport(reportId, Role.EDITOR);
         if (ARCHIVED_STATUS.equals(report.getStatus())) {
             throw new BusinessException(ResultCode.SHARE_NOT_FOUND);
         }
@@ -90,7 +92,7 @@ public class ShareLinkService {
      * 更新分享：permission null 保持，密码 null 保持、空清除、非空替换。
      */
     public ShareSettingsVO update(Long userId, Long reportId, ShareUpdateRequest request) {
-        Report report = getAndCheckOwnership(userId, reportId);
+        Report report = teamAccessService.requireReport(reportId, Role.EDITOR);
         if (ARCHIVED_STATUS.equals(report.getStatus())) {
             throw new BusinessException(ResultCode.SHARE_NOT_FOUND);
         }
@@ -118,7 +120,7 @@ public class ShareLinkService {
      * 关闭分享：清空 token 与密码，权限回到 view。幂等。
      */
     public void disable(Long userId, Long reportId) {
-        Report report = getAndCheckOwnership(userId, reportId);
+        Report report = teamAccessService.requireReport(reportId, Role.EDITOR);
         report.setShareToken(null);
         report.setSharePassword(null);
         report.setSharePermission(VIEW_PERMISSION);
@@ -168,10 +170,10 @@ public class ShareLinkService {
     }
 
     /**
-     * 分页查询访问日志，仅报告所有者可见。
+     * 分页查询访问日志，团队内 viewer 及以上角色可见。
      */
     public Page<ShareAccessLogVO> listLogs(Long userId, Long reportId, int page, int size) {
-        getAndCheckOwnership(userId, reportId);
+        teamAccessService.requireReport(reportId, Role.VIEWER);
         int current = Math.max(page, 1);
         int pageSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
 
@@ -185,18 +187,6 @@ public class ShareLinkService {
                 result.getCurrent(), result.getSize(), result.getTotal());
         voPage.setRecords(result.getRecords().stream().map(this::toLogVO).toList());
         return voPage;
-    }
-
-    /** 查询报告并校验归属，不存在返回 7001、非本人返回 7002。 */
-    private Report getAndCheckOwnership(Long userId, Long reportId) {
-        Report report = reportMapper.selectById(reportId);
-        if (report == null) {
-            throw new BusinessException(ResultCode.REPORT_NOT_FOUND);
-        }
-        if (!Objects.equals(report.getUserId(), userId)) {
-            throw new BusinessException(ResultCode.REPORT_FORBIDDEN);
-        }
-        return report;
     }
 
     private void validatePermission(String permission) {

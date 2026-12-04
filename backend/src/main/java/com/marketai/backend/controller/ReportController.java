@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.report.CreateReportRequest;
 import com.marketai.backend.dto.report.UpdateReportRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.ReportService;
 import com.marketai.backend.vo.report.ReportSummaryVO;
 import com.marketai.backend.vo.report.ReportVO;
@@ -20,7 +22,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 
 /**
- * 报告接口：报告按用户隔离，删除即归档。
+ * 报告接口：报告按团队隔离，删除即归档。
  */
 @RestController
 @RequestMapping("/api/v1/reports")
@@ -31,6 +33,7 @@ public class ReportController {
     private final ReportService reportService;
 
     @PostMapping
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "创建报告")
     public Result<ReportVO> create(@AuthenticationPrincipal User user,
                                    @Valid @RequestBody CreateReportRequest request) {
@@ -68,6 +71,7 @@ public class ReportController {
     }
 
     @PutMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "更新报告")
     public Result<ReportVO> update(@AuthenticationPrincipal User user,
                                    @PathVariable Long id,
@@ -77,6 +81,7 @@ public class ReportController {
     }
 
     @DeleteMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "归档报告", description = "删除即归档")
     public Result<Void> delete(@AuthenticationPrincipal User user,
                                @PathVariable Long id) {

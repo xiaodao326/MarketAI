@@ -2,6 +2,8 @@ package com.marketai.backend.service.export;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.config.ReportExportProperties;
 import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ExportReportRequest;
@@ -12,10 +14,12 @@ import com.marketai.backend.dto.report.ReportSettings;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.ReportExportTask;
 import com.marketai.backend.mapper.ReportExportTaskMapper;
-import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import com.marketai.backend.vo.export.ExportTaskVO;
 import com.marketai.backend.vo.export.ReportRenderVO;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +62,7 @@ import static org.mockito.Mockito.when;
 class ReportExportServiceTest {
 
     private static final Long OWNER_ID = 1L;
+    private static final Long TEAM_ID = 10L;
     private static final Long REPORT_ID = 10L;
     private static final Long TASK_ID = 5L;
     private static final String DOWNLOAD_TOKEN = "download-token";
@@ -65,10 +70,10 @@ class ReportExportServiceTest {
     private static final String SHARE_BASE_URL = "https://app.marketai.test";
 
     @Mock
-    private ReportMapper reportMapper;
+    private ReportExportTaskMapper taskMapper;
 
     @Mock
-    private ReportExportTaskMapper taskMapper;
+    private TeamAccessService teamAccessService;
 
     @Mock
     private ReportRenderService renderService;
@@ -107,7 +112,6 @@ class ReportExportServiceTest {
         when(pdfExporter.extension()).thenReturn("pdf");
 
         service = new ReportExportService(
-                reportMapper,
                 blockValidator,
                 taskService,
                 renderService,
@@ -116,14 +120,21 @@ class ReportExportServiceTest {
                 properties,
                 shareLinkProperties,
                 eventPublisher,
-                executor);
+                executor,
+                teamAccessService);
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(OWNER_ID, TEAM_ID, Role.VIEWER));
+    }
+
+    @AfterEach
+    void tearDown() {
+        TeamContextHolder.clear();
     }
 
     @Test
     @DisplayName("创建任务时保存报告快照并生成下载 token")
     void shouldCreateTaskWithSnapshotAndToken() {
         Report report = report();
-        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report);
         when(taskMapper.insert(any(ReportExportTask.class))).thenAnswer(invocation -> {
             ReportExportTask task = invocation.getArgument(0);
             task.setId(TASK_ID);
@@ -163,7 +174,45 @@ class ReportExportServiceTest {
         assertThat(options.getShowDataSources()).isTrue();
         assertThat(options.getIncludeRawAppendix()).isFalse();
 
+        verify(teamAccessService).requireReport(REPORT_ID, Role.VIEWER);
         verify(executor).submit(any(Runnable.class));
+    }
+
+    @Test
+    @DisplayName("viewer 可以导出同团队报告")
+    void shouldAllowViewerToExport() {
+        // TeamAccessService 已通过 VIEWER 校验, 模拟 viewer 上下文即可导出
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(OWNER_ID, TEAM_ID, Role.VIEWER));
+        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        when(taskMapper.insert(any(ReportExportTask.class))).thenAnswer(invocation -> {
+            ReportExportTask task = invocation.getArgument(0);
+            task.setId(TASK_ID);
+            return 1;
+        });
+
+        ExportReportRequest request = new ExportReportRequest();
+        request.setFormat("pdf");
+
+        ExportTaskVO vo = service.start(OWNER_ID, REPORT_ID, request);
+
+        assertThat(vo.getStatus()).isEqualTo("pending");
+        verify(teamAccessService).requireReport(REPORT_ID, Role.VIEWER);
+    }
+
+    @Test
+    @DisplayName("跨团队导出返回 8002 且不创建任务")
+    void shouldRejectCrossTeamExport() {
+        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
+
+        ExportReportRequest request = new ExportReportRequest();
+        request.setFormat("pdf");
+
+        assertThatThrownBy(() -> service.start(OWNER_ID, REPORT_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 8002);
+        verify(taskMapper, org.mockito.Mockito.never()).insert(any());
+        verify(executor, org.mockito.Mockito.never()).submit(any(Runnable.class));
     }
 
     @Test
@@ -249,7 +298,6 @@ class ReportExportServiceTest {
 
         ExcelExporter excelExporter = new ExcelExporter(objectMapper);
         ReportExportService excelService = new ReportExportService(
-                reportMapper,
                 blockValidator,
                 taskService,
                 renderService,
@@ -258,7 +306,8 @@ class ReportExportServiceTest {
                 properties,
                 shareLinkProperties,
                 eventPublisher,
-                executor);
+                executor,
+                teamAccessService);
 
         excelService.runTask(TASK_ID);
 

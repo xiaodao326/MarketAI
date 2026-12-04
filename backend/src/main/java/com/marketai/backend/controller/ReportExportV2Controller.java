@@ -3,9 +3,11 @@ package com.marketai.backend.controller;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.export.ExportReportRequest;
 import com.marketai.backend.entity.ReportExportTask;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.export.ReportExportService;
 import com.marketai.backend.vo.export.ExportTaskVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,7 +35,8 @@ import java.nio.file.Path;
 /**
  * 报告导出 V2 接口：创建异步任务、查询状态、按 token 下载文件。
  *
- * <p>创建与查询要求报告所有者；下载接口公开，但依赖不可猜且有时效的 downloadToken。</p>
+ * <p>创建导出要求同团队 viewer 及以上角色；任务查询仅任务创建者可见；
+ * 下载接口公开，但依赖不可猜且有时效的 downloadToken。</p>
  */
 @RestController
 @RequestMapping("/api/v2/reports")
@@ -44,6 +47,7 @@ public class ReportExportV2Controller {
     private final ReportExportService exportService;
 
     @PostMapping("/{id}/export")
+    @RequireRole(Role.VIEWER)
     @Operation(summary = "创建导出任务", description = "快照当前报告内容并异步生成文件")
     public Result<ExportTaskVO> export(@AuthenticationPrincipal User user,
                                        @PathVariable Long id,
