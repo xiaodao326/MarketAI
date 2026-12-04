@@ -17,12 +17,15 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
 import type { Competitor, FeatureMatrix as FeatureMatrixT, DifferentiationInsight } from '@/types/competitor'
 
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+// 查看者只读：隐藏添加竞品与 AI 分析入口
+const { canEditContent } = usePermission()
 
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
@@ -115,10 +118,11 @@ onMounted(async () => {
         >
           <ArrowPathIcon :class="['w-4 h-4', loading && 'animate-spin']" />
         </button>
-        <AppButton variant="secondary" @click="showAddModal = true">
+        <AppButton v-if="canEditContent" variant="secondary" @click="showAddModal = true">
           <PlusIcon class="w-4 h-4" />添加竞品
         </AppButton>
         <AppButton
+          v-if="canEditContent"
           variant="gradient"
           :disabled="!canAnalyze"
           :title="competitorNamesFromProject.length === 0 ? '请先添加竞品后再分析' : '触发 AI 分析'"
@@ -159,7 +163,7 @@ onMounted(async () => {
         <ExclamationCircleIcon class="w-5 h-5 text-red-500 flex-shrink-0" />
         <p class="text-sm text-red-700 dark:text-red-300">{{ taskError }}</p>
       </div>
-      <AppButton variant="danger" size="sm" @click="startAnalysis">重新分析</AppButton>
+      <AppButton v-if="canEditContent" variant="danger" size="sm" @click="startAnalysis">重新分析</AppButton>
     </div>
 
     <!-- 加载错误 -->
@@ -180,7 +184,7 @@ onMounted(async () => {
         description="添加竞品后,可触发 AI 分析自动生成功能对比矩阵和差异化建议"
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="showAddModal = true">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="showAddModal = true">
             <PlusIcon class="w-4 h-4" />添加第一个竞品
           </AppButton>
         </template>
@@ -196,7 +200,7 @@ onMounted(async () => {
         :description="`已配置 ${competitorNamesFromProject.length} 个竞品:${competitorNamesFromProject.join('、')}`"
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="startAnalysis">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="startAnalysis">
             <SparklesIcon class="w-4 h-4" />立即 AI 分析
           </AppButton>
         </template>
@@ -233,7 +237,7 @@ onMounted(async () => {
     </template>
 
     <AddCompetitorModal
-      v-if="showAddModal"
+      v-if="showAddModal && canEditContent"
       :project-id="projectId"
       :existing="competitorNamesFromProject"
       @close="showAddModal = false"

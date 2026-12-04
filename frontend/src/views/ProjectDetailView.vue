@@ -14,11 +14,14 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { usePermission } from '@/composables/usePermission'
 import { confirm, toast } from '@/utils/feedback'
 
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+// 查看者只读：隐藏编辑与归档入口
+const { canEditContent } = usePermission()
 
 const project = ref<Project | null>(null)
 const loading = ref(true)
@@ -177,7 +180,7 @@ onMounted(() => loadProject())
               </span>
             </div>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
+          <div v-if="canEditContent" class="flex items-center gap-2 flex-shrink-0">
             <AppButton variant="secondary" size="sm" @click="showEditModal = true">
               <PencilIcon class="w-3.5 h-3.5" />编辑
             </AppButton>
@@ -245,7 +248,7 @@ onMounted(() => loadProject())
       </div>
 
       <ProjectEditModal
-        v-if="showEditModal && project"
+        v-if="showEditModal && project && canEditContent"
         :project="project"
         @close="showEditModal = false"
         @updated="handleUpdated"

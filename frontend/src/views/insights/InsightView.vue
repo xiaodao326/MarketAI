@@ -19,12 +19,15 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
 import type { InsightReport, InsightReportSummary, PainPoint, Opportunity } from '@/types/insight'
 
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+// 查看者只读：隐藏新建分析入口
+const { canEditContent } = usePermission()
 
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
@@ -144,7 +147,7 @@ onMounted(async () => {
         <AppButton v-if="currentReport" variant="secondary" @click="exportJson">
           <ArrowDownTrayIcon class="w-4 h-4" />导出 JSON
         </AppButton>
-        <AppButton variant="gradient" @click="showCreateModal = true">
+        <AppButton v-if="canEditContent" variant="gradient" @click="showCreateModal = true">
           <PlusIcon class="w-4 h-4" />新建分析
         </AppButton>
       </template>
@@ -224,10 +227,12 @@ onMounted(async () => {
             :icon="LightBulbIcon"
             size="lg"
             title="还没有分析报告"
-            description="点击右上角『新建分析』,让 AI 为你生成结构化的市场洞察报告"
+            :description="canEditContent
+              ? '点击右上角『新建分析』,让 AI 为你生成结构化的市场洞察报告'
+              : '当前角色为查看者，暂无可查看的分析报告'"
           >
             <template #action>
-              <AppButton variant="gradient" size="lg" @click="showCreateModal = true">
+              <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="showCreateModal = true">
                 <PlusIcon class="w-4 h-4" />开始第一次分析
               </AppButton>
             </template>

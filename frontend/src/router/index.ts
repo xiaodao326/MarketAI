@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { useTeamStore } from '@/stores/team'
 import { toast } from '@/utils/feedback'
 import type { UserInfo } from '@/types/auth'
 
@@ -87,6 +88,18 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/team/settings',
+    name: 'team-settings',
+    component: () => import('@/views/team/TeamSettingsView.vue'),
+    meta: { title: '团队设置', requiresAuth: true, breadcrumb: ['团队设置'] },
+  },
+  {
+    path: '/invitation/accept',
+    name: 'invitation-accept',
+    component: () => import('@/views/InvitationAcceptView.vue'),
+    meta: { title: '接受邀请', layout: 'public' },
+  },
+  {
     path: '/share/:token',
     name: 'share',
     component: () => import('@/views/share/ShareView.vue'),
@@ -115,6 +128,21 @@ router.beforeEach(async (to, _from, next) => {
   if (to.meta.requiresAuth && !userStore.isLoggedIn) {
     next({ name: 'login', query: { redirect: to.fullPath } })
     return
+  }
+
+  // 受保护页面先确保团队上下文就绪，避免子组件先发资源请求拿到 8010
+  if (to.meta.requiresAuth) {
+    const teamStore = useTeamStore()
+    try {
+      await teamStore.ensureReady()
+    } catch {
+      toast.error('团队信息加载失败，请稍后重试')
+      // 工作台自身失败时不再重定向，避免与请求拦截器形成刷新循环
+      if (to.name !== 'dashboard') {
+        next({ name: 'dashboard' })
+        return
+      }
+    }
   }
 
   // 管理员页面：先确保用户信息已加载（刷新后 userInfo 可能缺少 isAdmin），再判断权限

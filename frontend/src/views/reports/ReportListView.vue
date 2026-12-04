@@ -25,11 +25,14 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import { reportApi, templateApi } from '@/api/report'
 import { projectApi } from '@/api/project'
 import { REPORT_TEMPLATE_NAMES } from '@/utils/reportBlocks'
+import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
 import type { Project } from '@/types/project'
 import type { ReportSummary, ReportTemplate } from '@/types/report'
 
 const router = useRouter()
+// 查看者只读：隐藏新建报告入口
+const { canEditContent } = usePermission()
 
 const PAGE_SIZE = 12
 
@@ -137,6 +140,7 @@ const templateLoading = ref(false)
 const templateError = ref('')
 
 function openCreateDialog(): void {
+  if (!canEditContent.value) return
   createForm.title = ''
   createForm.projectId = undefined
   createForm.templateCode = ''
@@ -228,7 +232,7 @@ onMounted(() => {
   <div class="mx-auto max-w-[1400px]">
     <PageHeader title="报告" subtitle="管理 AI 分析报告，进入编辑器继续完善内容">
       <template #actions>
-        <AppButton variant="gradient" @click="openCreateDialog">
+        <AppButton v-if="canEditContent" variant="gradient" @click="openCreateDialog">
           <PlusIcon class="h-4 w-4" />新建报告
         </AppButton>
       </template>
@@ -294,7 +298,7 @@ onMounted(() => {
         "
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="openCreateDialog">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="openCreateDialog">
             <PlusIcon class="h-4 w-4" />新建报告
           </AppButton>
         </template>

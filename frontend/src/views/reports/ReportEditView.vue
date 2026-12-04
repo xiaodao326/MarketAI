@@ -21,6 +21,7 @@ import BlockConfigPanel from '@/components/reports/BlockConfigPanel.vue'
 import TemplateSelector from '@/components/reports/TemplateSelector.vue'
 import ShareDialog from '@/components/reports/ShareDialog.vue'
 import { useReportEditor } from '@/composables/useReportEditor'
+import { usePermission } from '@/composables/usePermission'
 import { useReportStore } from '@/stores/report'
 import { confirm, toast } from '@/utils/feedback'
 import type { ReportTemplate, ShareSettings } from '@/types/report'
@@ -28,6 +29,7 @@ import type { ReportTemplate, ShareSettings } from '@/types/report'
 const route = useRoute()
 const router = useRouter()
 const reportStore = useReportStore()
+const { canEditContent } = usePermission()
 
 const reportId = computed(() => Number(route.params.id))
 
@@ -62,10 +64,12 @@ const {
   retrySave,
 } = useReportEditor(reportId)
 
-// 移动端（<1024px）只读；预览模式同样不可编辑
+// 移动端（<1024px）只读；预览模式与查看者角色同样不可编辑
 const isMobile = useMediaQuery('(max-width: 1023px)')
 const previewing = ref(false)
-const editable = computed(() => !previewing.value && !isMobile.value && !loading.value)
+const editable = computed(
+  () => canEditContent.value && !previewing.value && !isMobile.value && !loading.value,
+)
 
 // 配置面板：当前选中的 block id 为 null 时关闭
 const configBlockId = ref<string | null>(null)
@@ -220,12 +224,12 @@ onBeforeRouteLeave(async () => {
         @input="updateTitle(($event.target as HTMLInputElement).value)"
       >
 
-      <span class="flex-shrink-0 text-[11px] text-neutral-400">
+      <span v-if="canEditContent" class="flex-shrink-0 text-[11px] text-neutral-400">
         {{ saveStatusLabel }}
       </span>
 
       <button
-        v-if="reportStore.saveError"
+        v-if="canEditContent && reportStore.saveError"
         type="button"
         class="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-500/10"
         title="保存失败，点击重试"
@@ -235,7 +239,7 @@ onBeforeRouteLeave(async () => {
         <ExclamationCircleIcon class="h-4 w-4" />
       </button>
       <span
-        v-if="reportStore.saveError"
+        v-if="canEditContent && reportStore.saveError"
         class="hidden max-w-[140px] flex-shrink-0 truncate text-[11px] text-red-500 sm:inline"
         :title="reportStore.saveError"
       >
@@ -287,7 +291,7 @@ onBeforeRouteLeave(async () => {
         </AppButton>
 
         <AppButton
-          v-if="!isMobile && !previewing"
+          v-if="canEditContent && !isMobile && !previewing"
           size="sm"
           variant="secondary"
           @click="focusAiInput"
@@ -297,7 +301,7 @@ onBeforeRouteLeave(async () => {
         </AppButton>
 
         <AppButton
-          v-if="!isMobile && !previewing"
+          v-if="canEditContent && !isMobile && !previewing"
           size="sm"
           variant="secondary"
           @click="templateOpen = true"
@@ -317,9 +321,18 @@ onBeforeRouteLeave(async () => {
       当前为移动端只读预览，请使用桌面端编辑报告。
     </div>
 
-    <!-- AI 指令栏：移动端、预览模式与加载中隐藏 -->
+    <!-- 查看者只读提示 -->
     <div
-      v-if="!isMobile && !previewing && !loading"
+      v-if="!canEditContent && !isMobile"
+      class="flex flex-shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+    >
+      <ExclamationCircleIcon class="h-4 w-4 flex-shrink-0" />
+      当前角色为查看者，报告内容只读；你仍可以在右侧导出报告。
+    </div>
+
+    <!-- AI 指令栏：移动端、预览模式、查看者与加载中隐藏 -->
+    <div
+      v-if="canEditContent && !isMobile && !previewing && !loading"
       class="flex flex-shrink-0 items-center gap-2 border-b border-neutral-200 bg-white px-4 py-2 dark:border-neutral-800 dark:bg-[color:var(--color-surface)]"
     >
       <SparklesIcon class="h-4 w-4 flex-shrink-0 text-brand-500 dark:text-brand-400" />
@@ -342,7 +355,7 @@ onBeforeRouteLeave(async () => {
     <!-- 主体：组件面板 / 画布 / 导出设置 -->
     <div class="flex min-h-0 flex-1">
       <BlockPalette
-        v-if="!isMobile && !previewing && !loading"
+        v-if="editable"
         class="border-r border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-[color:var(--color-surface)]"
         @drag-start="beginHistory"
         @add="addBlock"
@@ -377,6 +390,8 @@ onBeforeRouteLeave(async () => {
         :cover-config="coverConfig"
         :settings="settings"
         :before-export="saveNow"
+        :can-share="canEditContent"
+        :readonly="!canEditContent"
         @update:cover-config="updateCover"
         @update:settings="updateSettings"
         @share="handleShare"
@@ -385,7 +400,7 @@ onBeforeRouteLeave(async () => {
 
     <!-- 组件配置抽屉 -->
     <BlockConfigPanel
-      v-if="!isMobile && !previewing"
+      v-if="editable"
       :open="configOpen"
       :block="configBlock"
       :cover-config="coverConfig"

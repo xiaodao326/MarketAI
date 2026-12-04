@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useFormValidation, validators } from '@/composables/useFormValidation'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -10,6 +10,7 @@ import {
 } from '@heroicons/vue/24/outline'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const { errors, validate, clearErrors } = useFormValidation()
 
@@ -77,7 +78,9 @@ async function handleSubmit() {
       password: form.password,
       nickname: form.nickname,
     })
-    router.push('/dashboard')
+    // 邀请接受页会通过 redirect 带回 token，注册后回到原页面继续接受邀请
+    const redirect = (route.query.redirect as string) || '/dashboard'
+    router.push(redirect)
   } catch (e: unknown) {
     serverError.value = (e as Error).message || '注册失败,请重试'
   } finally {

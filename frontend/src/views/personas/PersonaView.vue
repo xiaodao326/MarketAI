@@ -14,12 +14,15 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
 import type { Persona, UpdatePersonaPayload } from '@/types/persona'
 
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+// 查看者只读：隐藏生成/新增/编辑/删除入口
+const { canEditContent } = usePermission()
 
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
@@ -128,10 +131,10 @@ onMounted(async () => {
         >
           <ArrowPathIcon :class="['w-4 h-4', loading && 'animate-spin']" />
         </button>
-        <AppButton variant="secondary" @click="handleManualAdd">
+        <AppButton v-if="canEditContent" variant="secondary" @click="handleManualAdd">
           <PlusIcon class="w-4 h-4" />手动添加
         </AppButton>
-        <AppButton variant="gradient" @click="showGenerateModal = true">
+        <AppButton v-if="canEditContent" variant="gradient" @click="showGenerateModal = true">
           <SparklesIcon class="w-4 h-4" />AI 生成
         </AppButton>
       </template>
@@ -155,7 +158,7 @@ onMounted(async () => {
         description="让 AI 基于项目上下文自动生成 4 个具有差异化的目标画像,或手动添加"
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="showGenerateModal = true">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="showGenerateModal = true">
             <SparklesIcon class="w-4 h-4" />让 AI 帮你生成画像
           </AppButton>
         </template>
@@ -188,7 +191,7 @@ onMounted(async () => {
         v-for="p in personas"
         :key="p.id"
         :persona="p"
-        editable
+        :editable="canEditContent"
         @update="handleUpdate"
         @delete="handleDelete"
       />

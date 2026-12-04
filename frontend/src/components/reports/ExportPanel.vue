@@ -18,10 +18,16 @@ const props = withDefaults(
     reportId: number
     /** 导出前保存报告，返回 false 时中止导出 */
     beforeExport: () => Promise<boolean>
+    /** 是否展示分享入口（查看者只读时隐藏） */
+    canShare?: boolean
+    /** 只读模式下隐藏会修改报告内容的品牌与定时配置 */
+    readonly?: boolean
   }>(),
   {
     coverConfig: () => ({}),
     settings: () => ({}),
+    canShare: true,
+    readonly: false,
   },
 )
 
@@ -313,8 +319,8 @@ onBeforeUnmount(revokeLocalPreview)
         </div>
       </section>
 
-      <!-- 品牌定制 -->
-      <section>
+      <!-- 品牌定制：只读模式隐藏，避免查看者修改报告封面配置 -->
+      <section v-if="!readonly">
         <h3 class="mb-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
           品牌定制
         </h3>
@@ -379,8 +385,8 @@ onBeforeUnmount(revokeLocalPreview)
         </div>
       </section>
 
-      <!-- 定时生成：占位 -->
-      <section>
+      <!-- 定时生成：占位，只读模式隐藏 -->
+      <section v-if="!readonly">
         <h3 class="mb-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
           定时生成
         </h3>
@@ -425,6 +431,7 @@ onBeforeUnmount(revokeLocalPreview)
         {{ starting ? '导出中…' : '开始导出' }}
       </AppButton>
       <AppButton
+        v-if="canShare"
         block
         size="sm"
         variant="secondary"

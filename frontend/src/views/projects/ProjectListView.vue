@@ -14,10 +14,13 @@ import AppBadge from '@/components/ui/AppBadge.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { usePermission } from '@/composables/usePermission'
 import { confirm, toast } from '@/utils/feedback'
 
 const router = useRouter()
 const projectStore = useProjectStore()
+// 查看者只读：隐藏新建与归档入口
+const { canEditContent } = usePermission()
 
 const searchKeyword = ref('')
 const statusFilter = ref<number | undefined>(undefined)
@@ -106,7 +109,7 @@ onMounted(() => loadProjects().catch(() => {}))
   <div class="max-w-[1400px] mx-auto">
     <PageHeader title="分析项目" subtitle="管理你的所有市场分析项目">
       <template #actions>
-        <AppButton variant="gradient" @click="showCreateModal = true">
+        <AppButton v-if="canEditContent" variant="gradient" @click="showCreateModal = true">
           <PlusIcon class="w-4 h-4" />新建项目
         </AppButton>
       </template>
@@ -162,7 +165,7 @@ onMounted(() => loadProjects().catch(() => {}))
         :description="searchKeyword || statusFilter !== undefined ? '没有匹配的项目,试试调整筛选条件' : '输入目标市场关键词,创建你的第一个分析项目'"
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="showCreateModal = true">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="showCreateModal = true">
             <PlusIcon class="w-4 h-4" />开始新项目
           </AppButton>
         </template>
@@ -229,6 +232,7 @@ onMounted(() => loadProjects().catch(() => {}))
             </span>
           </div>
           <button
+            v-if="canEditContent"
             class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10"
             :disabled="deletingId === project.id"
             title="归档项目"
