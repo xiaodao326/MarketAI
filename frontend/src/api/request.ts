@@ -63,6 +63,22 @@ const instance = createClient(import.meta.env.VITE_API_BASE_URL || '/api/v1')
 // v2 客户端 — 与 v1 共用同一套拦截器
 const v2Instance = createClient('/api/v2')
 
+// 公开接口客户端 — 不带 JWT，也不做 401 跳转（分享页等无需登录的场景）
+const publicInstance: AxiosInstance = axios.create({
+  baseURL: '/api/v2',
+  timeout: 15000,
+  headers: { 'Content-Type': 'application/json' },
+})
+
+publicInstance.interceptors.response.use((response: AxiosResponse<ApiResponse>) => {
+  const { code, message } = response.data
+  if (code !== 0) {
+    // 保留业务错误码，调用方可据此区分「需要密码」(7009) 与「密码错误」(7010)
+    return Promise.reject(Object.assign(new Error(message || '请求失败'), { code }))
+  }
+  return response
+})
+
 export async function get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
   const res = await instance.get<ApiResponse<T>>(url, { params })
   return res.data.data
@@ -95,6 +111,24 @@ export async function v2post<T>(url: string, data?: unknown, config?: AxiosReque
 
 export async function v2put<T>(url: string, data?: unknown): Promise<T> {
   const res = await v2Instance.put<ApiResponse<T>>(url, data)
+  return res.data.data
+}
+
+export async function v2del<T>(url: string): Promise<T> {
+  const res = await v2Instance.delete<ApiResponse<T>>(url)
+  return res.data.data
+}
+
+/**
+ * 公开 GET 请求：不带 JWT，也不触发 401 跳转。
+ * 业务错误（code !== 0）以带 code 属性的 Error 抛出，便于分享页区分密码状态。
+ */
+export async function publicGet<T>(
+  url: string,
+  params?: Record<string, unknown>,
+  headers?: Record<string, string>,
+): Promise<T> {
+  const res = await publicInstance.get<ApiResponse<T>>(url, { params, headers })
   return res.data.data
 }
 

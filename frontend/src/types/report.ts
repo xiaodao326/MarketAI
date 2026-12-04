@@ -87,3 +87,55 @@ export interface UpdateReportPayload {
   blocks?: ReportBlock[]
   settings?: ReportSettings
 }
+
+export type ExportFormat = 'pdf' | 'ppt' | 'excel'
+
+export interface ExportOptions {
+  showDataSources?: boolean
+  showCharts?: boolean
+  showLogo?: boolean
+  includeRawAppendix?: boolean
+}
+
+export interface ExportTask {
+  taskId: number
+  format: ExportFormat
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  progress: number
+  fileName?: string
+  downloadUrl?: string
+  error?: string
+  expiresAt?: string
+  createdAt?: string
+  completedAt?: string
+}
+
+export interface ShareSettings {
+  shareUrl: string
+  token: string
+  permission: 'view'
+  hasPassword: boolean
+}
+
+export interface ShareRender {
+  id: number
+  title: string
+  description?: string
+  coverConfig: CoverConfig
+  settings: ReportSettings
+  blocks: ReportBlock[]
+  permission: 'view'
+  version: number
+  createdAt?: string
+  updatedAt?: string
+  watermark: string
+}
+
+export interface ShareAccessLog {
+  id: number
+  ip?: string
+  userAgent?: string
+  referer?: string
+  status: string
+  createdAt: string
+}

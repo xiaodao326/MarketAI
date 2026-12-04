@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import type { CoverConfig, ReportSettings } from '@/types/report'
+import { useReportExport } from '@/composables/useReportExport'
+import type {
+  CoverConfig,
+  ExportFormat,
+  ExportOptions,
+  ExportTask,
+  ReportSettings,
+} from '@/types/report'
 import { toast } from '@/utils/feedback'
 
 const props = withDefaults(
   defineProps<{
     coverConfig: CoverConfig
     settings: ReportSettings
+    reportId: number
+    /** 导出前保存报告，返回 false 时中止导出 */
+    beforeExport: () => Promise<boolean>
   }>(),
   {
     coverConfig: () => ({}),
@@ -18,18 +28,15 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:coverConfig': [patch: Partial<CoverConfig>]
   'update:settings': [patch: Partial<ReportSettings>]
-  export: []
   share: []
 }>()
 
-type ExportFormat = 'pdf' | 'ppt' | 'excel' | 'link'
 type ContentSetting = 'showDataSources' | 'showCharts' | 'showLogo'
 
 const FORMAT_OPTIONS: Array<{ key: ExportFormat; label: string }> = [
   { key: 'pdf', label: 'PDF' },
   { key: 'ppt', label: 'PPT' },
   { key: 'excel', label: 'Excel' },
-  { key: 'link', label: '在线链接' },
 ]
 
 const CONTENT_OPTIONS: Array<{ key: ContentSetting; label: string }> = [
@@ -38,16 +45,79 @@ const CONTENT_OPTIONS: Array<{ key: ContentSetting; label: string }> = [
   { key: 'showLogo', label: '品牌标识' },
 ]
 
-/** 导出格式仅为本地状态，本阶段不发起导出请求 */
+/** 可多选导出格式，点击导出时逐个创建任务 */
 const formats = reactive<Record<ExportFormat, boolean>>({
   pdf: true,
   ppt: false,
   excel: false,
-  link: false,
 })
 
-/** 原始数据附录仅作本地占位，不写入报告设置 */
+/** 原始数据附录作为本次导出选项，不写入报告设置 */
 const includeRawAppendix = ref(false)
+
+const reportIdRef = computed(() => props.reportId)
+const { tasks, active, start } = useReportExport(reportIdRef)
+/** 创建任务期间禁用导出按钮，避免重复提交 */
+const starting = ref(false)
+
+const selectedFormats = computed<ExportFormat[]>(() =>
+  FORMAT_OPTIONS.filter((option) => formats[option.key]).map((option) => option.key),
+)
+
+const FORMAT_LABELS: Record<ExportFormat, string> = {
+  pdf: 'PDF',
+  ppt: 'PPT',
+  excel: 'Excel',
+}
+
+const STATUS_LABELS: Record<ExportTask['status'], string> = {
+  pending: '排队中',
+  running: '生成中',
+  completed: '已完成',
+  failed: '失败',
+}
+
+function buildOptions(): ExportOptions {
+  return {
+    showDataSources: isSettingEnabled('showDataSources'),
+    showCharts: isSettingEnabled('showCharts'),
+    showLogo: isSettingEnabled('showLogo'),
+    includeRawAppendix: includeRawAppendix.value,
+  }
+}
+
+async function handleExport(): Promise<void> {
+  if (starting.value) return
+  if (!selectedFormats.value.length) {
+    toast.warning('请至少选择一种导出格式')
+    return
+  }
+  starting.value = true
+  try {
+    // 先保存，保存失败或仍有未保存内容时中止，避免导出旧快照
+    if (!(await props.beforeExport())) return
+    const options = buildOptions()
+    for (const format of selectedFormats.value) {
+      await start(format, options)
+    }
+    toast.success('导出任务已创建，完成后将自动下载')
+  } catch (e: unknown) {
+    toast.error(e instanceof Error ? e.message : '导出任务创建失败')
+  } finally {
+    starting.value = false
+  }
+}
+
+function taskProgress(task: ExportTask): number {
+  if (task.status === 'completed') return 100
+  return Math.max(0, Math.min(task.progress ?? 0, 100))
+}
+
+function statusClass(status: ExportTask['status']): string {
+  if (status === 'completed') return 'text-emerald-500'
+  if (status === 'failed') return 'text-red-500'
+  return 'text-neutral-400'
+}
 
 const scheduleEnabled = ref(false)
 const cron = ref('')
@@ -146,6 +216,55 @@ onBeforeUnmount(revokeLocalPreview)
             <span>{{ option.label }}</span>
           </label>
         </div>
+      </section>
+
+      <!-- 导出任务进度 -->
+      <section v-if="tasks.length">
+        <h3 class="mb-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+          导出任务
+        </h3>
+        <ul class="space-y-2">
+          <li
+            v-for="task in tasks"
+            :key="task.taskId"
+            class="space-y-1"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="truncate font-medium text-neutral-600 dark:text-neutral-300">
+                {{ FORMAT_LABELS[task.format] }}
+              </span>
+              <span
+                class="flex-shrink-0 text-[10px]"
+                :class="statusClass(task.status)"
+              >
+                {{ STATUS_LABELS[task.status] }}
+              </span>
+            </div>
+            <div
+              v-if="task.status === 'pending' || task.status === 'running'"
+              class="h-1 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700"
+            >
+              <div
+                class="h-full rounded-full bg-brand-500 transition-all"
+                :style="{ width: `${taskProgress(task)}%` }"
+              />
+            </div>
+            <p
+              v-if="task.status === 'failed' && task.error"
+              class="line-clamp-2 text-[10px] leading-relaxed text-red-500"
+              :title="task.error"
+            >
+              {{ task.error }}
+            </p>
+            <p
+              v-else-if="task.status === 'completed' && task.fileName"
+              class="truncate text-[10px] text-neutral-400"
+              :title="task.fileName"
+            >
+              {{ task.fileName }}
+            </p>
+          </li>
+        </ul>
       </section>
 
       <!-- 内容选项 -->
@@ -275,13 +394,21 @@ onBeforeUnmount(revokeLocalPreview)
 
     <!-- 底部操作 -->
     <div class="space-y-2 border-t border-neutral-200 p-3 dark:border-neutral-800">
+      <p
+        v-if="active.length"
+        class="text-center text-[10px] text-neutral-400"
+      >
+        正在生成 {{ active.length }} 个导出文件…
+      </p>
       <AppButton
         block
         size="sm"
         variant="primary"
-        @click="emit('export')"
+        :loading="starting"
+        :disabled="starting"
+        @click="handleExport"
       >
-        导出 PDF
+        {{ starting ? '导出中…' : '开始导出' }}
       </AppButton>
       <AppButton
         block

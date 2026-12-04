@@ -71,6 +71,8 @@ const configOpen = computed(() => configBlock.value !== null)
 
 const templateOpen = ref(false)
 const versionOpen = ref(false)
+// 分享弹窗在后续任务接入，先保留开关状态
+const shareOpen = ref(false)
 const aiCommand = ref('')
 const aiInput = ref<HTMLInputElement | null>(null)
 
@@ -127,12 +129,9 @@ async function handleTemplateSelect(template: ReportTemplate): Promise<void> {
   templateOpen.value = false
 }
 
-function handleExport(): void {
-  toast.info('导出能力将在后续版本接入')
-}
-
 function handleShare(): void {
-  toast.info('分享能力将在后续版本接入')
+  shareOpen.value = true
+  toast.info('分享管理将在后续版本接入')
 }
 
 /** 全局快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+Z 撤销，加 Shift 重做 */
@@ -356,11 +355,12 @@ onBeforeRouteLeave(async () => {
 
       <ExportPanel
         v-if="!isMobile && !previewing && !loading"
+        :report-id="reportId"
         :cover-config="coverConfig"
         :settings="settings"
+        :before-export="saveNow"
         @update:cover-config="updateCover"
         @update:settings="updateSettings"
-        @export="handleExport"
         @share="handleShare"
       />
     </div>
