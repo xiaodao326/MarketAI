@@ -150,6 +150,8 @@ function isSettingEnabled(key: ContentSetting): boolean {
 }
 
 function onContentChange(key: ContentSetting, event: Event): void {
+  // 只读（viewer）模式不写入报告设置，避免触发后端 8004
+  if (props.readonly) return
   emit('update:settings', { [key]: (event.target as HTMLInputElement).checked })
 }
 
@@ -296,12 +298,16 @@ onBeforeUnmount(revokeLocalPreview)
           <label
             v-for="option in CONTENT_OPTIONS"
             :key="option.key"
-            class="flex cursor-pointer items-center gap-1.5 text-neutral-600 dark:text-neutral-300"
+            :class="[
+              'flex items-center gap-1.5 text-neutral-600 dark:text-neutral-300',
+              readonly ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+            ]"
           >
             <input
               type="checkbox"
               class="h-3.5 w-3.5 accent-brand-500"
               :checked="isSettingEnabled(option.key)"
+              :disabled="readonly"
               @change="onContentChange(option.key, $event)"
             >
             <span>{{ option.label }}</span>

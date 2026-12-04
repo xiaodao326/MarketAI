@@ -844,7 +844,7 @@ X-Share-Password: optional
 - 前端在所有 `/api/v1`、`/api/v2` 资源请求上附加 `X-Team-Id: <teamId>`。
 - 后端 `TeamSecurityFilter`（位于 `JwtAuthenticationFilter` 之后）解析顺序：`X-Team-Id` → Redis `active_team:{userId}` → 用户首个 active 团队；Header 存在但不是该团队 active 成员时**不回退**，直接 `8002`。
 - 团队鉴权失败统一返回 HTTP 200 + `Result.fail(8xxx, ...)`，不写真实 403，避免前端把 403 当作登录失效清除 token；只有 Spring Security 的未认证仍走 HTTP 401。
-- 无任何 active 团队成员关系返回 `8010`；资源 `team_id` 与当前上下文不一致返回 `8002`（不泄露资源是否存在）；资源不存在仍返回 `2001` / `7001`。
+- 无任何 active 团队成员关系返回 `8010`；资源 `team_id` 与当前上下文不一致返回 `8002`；资源不存在仍返回 `2001` / `7001`。由于「不存在」返回 `2001`/`7001`、「属于其他团队」返回 `8002`，调用方可以区分两者，因此 **`8002` 并不用于隐藏资源是否存在**。
 - 团队路径 `/api/v2/teams/{id}/**` 直接按路径 teamId 校验 active 成员并写入上下文；`POST /teams/{id}/switch`、创建团队、接受邀请会把激活团队写入 Redis。
 - 公开/非团队路径跳过过滤器：`/api/v1/auth/**`、`/api/v2/invitations/**`、`/api/v2/share/**`、`/api/v2/reports/exports/*/download`、`/api/v1/llm/**`、Swagger/Actuator/WS，以及数据源管理中不触达项目的全局/用户级接口。
 

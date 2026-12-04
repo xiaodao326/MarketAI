@@ -4,20 +4,28 @@ import type { ApiResponse } from '@/types'
 import { toast } from '@/utils/feedback'
 
 let sessionExpiredNotified = false
+let teamErrorNotified = false
 
 /** 团队上下文失效: 无权访问当前团队 / 尚未选择团队 */
 const TEAM_ERROR_CODES = new Set([8002, 8010])
 
 /**
  * 团队请求失败时清空本地团队状态并回到工作台重新选择团队。
- * 已经在工作台时不再跳转, 避免页面自身请求反复失败造成刷新循环。
+ * 通过 DOM 事件通知 Pinia store 重置内存状态, 避免 request ↔ store 循环依赖。
+ * 3 秒内只提示一次, 工作台自身请求失败时也不会反复弹 toast。
  */
 function handleTeamError(code: number, message: string): void {
   if (!TEAM_ERROR_CODES.has(code)) return
   localStorage.removeItem('marketai_team')
   localStorage.removeItem('marketai_team_id')
-  if (window.location.pathname !== '/dashboard') {
+  window.dispatchEvent(new CustomEvent('team-context-invalid'))
+  if (!teamErrorNotified) {
+    teamErrorNotified = true
     toast.warning(message || '团队状态已失效，请重新选择团队')
+    setTimeout(() => { teamErrorNotified = false }, 3000)
+  }
+  // 已经在工作台时不跳转, 避免页面自身请求反复失败造成刷新循环
+  if (window.location.pathname !== '/dashboard') {
     window.location.href = '/dashboard'
   }
 }

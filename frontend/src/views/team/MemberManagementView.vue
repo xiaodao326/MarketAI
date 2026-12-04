@@ -41,8 +41,16 @@ function isOwner(member: TeamMember): boolean {
   return member.userId === props.team.ownerUserId
 }
 
+/** 当前登录用户是否为团队所有者 */
+const isCurrentUserOwner = computed(
+  () => selfId.value !== null && selfId.value === props.team.ownerUserId,
+)
+
 function canModify(member: TeamMember): boolean {
-  return props.canManage && !isOwner(member) && member.userId !== selfId.value
+  if (!props.canManage || isOwner(member) || member.userId === selfId.value) return false
+  // 非 owner 的 admin 不能管理其他 admin，与后端 8004 规则保持一致
+  if (member.role === 'admin' && !isCurrentUserOwner.value) return false
+  return true
 }
 
 function memberInitial(member: TeamMember): string {

@@ -198,7 +198,7 @@ ThreadLocal；Filter `finally` 清理；异步 Consumer（Insight/Persona/Compet
 - 其他 `/api/v1/**` 与 `/api/v2/reports/**` 资源路径：按 6.1 解析 teamId，校验成员，写上下文；无团队上下文返回 HTTP 200 + 8010。
 - Filter 失败时注入 `HandlerExceptionResolver` 或直接写 `Result` JSON（HTTP 200），不要抛到 Servlet 容器变成 500。
 - 资源级 `team_id` 检查由 `TeamAccessService` 完成；Filter 不按 URL 猜 project/report ID。
-- 团队/资源不匹配统一 `8002 TEAM_FORBIDDEN`（不返回 2002/7002 以避免泄露资源存在性）；资源不存在仍 2001/7001。
+- 团队/资源不匹配统一 `8002 TEAM_FORBIDDEN`（不返回 2002/7002）；资源不存在仍 2001/7001。注意 `8002` 并不能隐藏资源存在性——调用方仍可通过 2001/7001 与 8002 的差异区分「不存在」和「属于其他团队」。
 
 ### 6.4 `@RequireRole` AOP
 

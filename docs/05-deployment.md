@@ -76,13 +76,16 @@ vim docker/.env
 | `MARKETAI_TEAM_INVITE_BASE_URL` | `http://localhost:5173/invitation/accept` | 邀请链接前端基础地址，实际链接为 `{inviteBaseUrl}?token=...`；**生产必须改为实际前端域名** |
 | `MARKETAI_TEAM_INVITATION_EXPIRY_DAYS` | `7` | 邀请有效期（天） |
 | `MARKETAI_TEAM_FROM_ADDRESS` | `noreply@marketai.local` | 邀请邮件发件人地址 |
-| `SPRING_MAIL_HOST` | 未设置 | SMTP 主机；未设置时不会创建 `JavaMailSender`，邀请邮件只记录 INFO 日志，接口仍返回邀请链接 |
+| `SPRING_MAIL_HOST` | 未设置 | SMTP 主机；未设置或为空时视为未配置 SMTP，邀请邮件只记录 INFO 日志，接口仍返回邀请链接 |
 | `SPRING_MAIL_PORT` | `25`（Spring Boot 默认） | SMTP 端口 |
 | `SPRING_MAIL_USERNAME` / `SPRING_MAIL_PASSWORD` | 未设置 | SMTP 账号与密码 |
 | `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` | 未设置 | 需要认证时设为 `true` |
 | `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | 未设置 | 使用 STARTTLS 时设为 `true` |
 
 SMTP 是**可选能力**：未配置时邀请创建与接受不受影响，前端始终展示并可复制邀请链接；邮件发送失败只记 WARN，不导致邀请接口失败。
+
+> **注意：`.env` 只有被 `docker-compose.yml` 的 `environment:`（或 `env_file:`）显式引用时才会进入容器。**
+> 仅写入 `docker/.env` 但 compose 未声明的变量不会生效。团队协作相关变量已在 `docker/docker-compose.yml` 的 `backend.environment` 中显式引用；新增配置时需要同时修改 compose 与 `.env.example`。
 
 生产 compose 使用命名卷 `export_data` 挂载到容器 `/app/exports`（`MARKETAI_EXPORT_STORAGE_DIR=/app/exports`），容器重启或重建后导出文件仍然保留。镜像构建时已创建该目录并把属主改为非 root 的 `marketai` 用户；这是对最初宿主机 bind mount（`./data/exports:/app/exports`）方案的**刻意调整**，避免宿主机目录通常由 root/宿主 UID 拥有而导致容器内写入时报 `AccessDeniedException`。
 
@@ -287,6 +290,10 @@ docker exec -i marketai-mysql mysql -u root -p marketai \
 
 # 4. 再启动新版后端
 docker compose -f docker/docker-compose.yml up -d --build
+
+# 5. 部署后检查：确认容器内拿到生产域名，而不是 localhost 默认值
+docker compose -f docker/docker-compose.yml exec backend sh -c 'echo $MARKETAI_TEAM_INVITE_BASE_URL'
+# 再在团队设置里创建一条测试邀请，确认返回的 inviteUrl 以生产域名开头
 ```
 
 迁移脚本执行顺序与语义：
@@ -325,7 +332,7 @@ docker compose -f docker/docker-compose.yml logs backend | grep "Started"
 
 ## 环境变量参考
 
-见 `docker/.env.example` 完整模板。团队协作相关变量为 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS` 与可选的 `SPRING_MAIL_*`（见上文表格）。
+见 `docker/.env.example` 完整模板。团队协作相关变量为 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS` 与可选的 `SPRING_MAIL_*`（见上文表格）。这些变量已由 `docker/docker-compose.yml` 的 `backend.environment` 引用；只写进 `.env` 而未在 compose 中声明不会生效。
 
 ## 资源估算
 

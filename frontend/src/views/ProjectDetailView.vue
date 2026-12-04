@@ -20,8 +20,8 @@ import { confirm, toast } from '@/utils/feedback'
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
-// 查看者只读：隐藏编辑与归档入口
-const { canEditContent } = usePermission()
+// 编辑需 editor+，归档（删除）仅 admin
+const { canEditContent, canManageTeam } = usePermission()
 
 const project = ref<Project | null>(null)
 const loading = ref(true)
@@ -180,11 +180,14 @@ onMounted(() => loadProject())
               </span>
             </div>
           </div>
-          <div v-if="canEditContent" class="flex items-center gap-2 flex-shrink-0">
-            <AppButton variant="secondary" size="sm" @click="showEditModal = true">
+          <div
+            v-if="canEditContent || canManageTeam"
+            class="flex items-center gap-2 flex-shrink-0"
+          >
+            <AppButton v-if="canEditContent" variant="secondary" size="sm" @click="showEditModal = true">
               <PencilIcon class="w-3.5 h-3.5" />编辑
             </AppButton>
-            <AppButton variant="ghost" size="sm" @click="handleArchive">
+            <AppButton v-if="canManageTeam" variant="ghost" size="sm" @click="handleArchive">
               <TrashIcon class="w-3.5 h-3.5" />归档
             </AppButton>
           </div>

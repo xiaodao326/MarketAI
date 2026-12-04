@@ -19,8 +19,8 @@ import { confirm, toast } from '@/utils/feedback'
 
 const router = useRouter()
 const projectStore = useProjectStore()
-// 查看者只读：隐藏新建与归档入口
-const { canEditContent } = usePermission()
+// 新建/编辑需 editor+，归档（删除）仅 admin
+const { canEditContent, canManageTeam } = usePermission()
 
 const searchKeyword = ref('')
 const statusFilter = ref<number | undefined>(undefined)
@@ -232,7 +232,7 @@ onMounted(() => loadProjects().catch(() => {}))
             </span>
           </div>
           <button
-            v-if="canEditContent"
+            v-if="canManageTeam"
             class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10"
             :disabled="deletingId === project.id"
             title="归档项目"

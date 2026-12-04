@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import {
+  ArrowLeftOnRectangleIcon,
   ArrowPathIcon,
   CheckBadgeIcon,
   ClipboardDocumentIcon,
@@ -15,7 +16,8 @@ import AppCard from '@/components/ui/AppCard.vue'
 import InviteMemberModal from '@/components/team/InviteMemberModal.vue'
 import MemberManagementView from './MemberManagementView.vue'
 import { teamApi } from '@/api/team'
-import { useTeamStore } from '@/stores/team'
+import { clearStoredTeam, useTeamStore } from '@/stores/team'
+import { useUserStore } from '@/stores/user'
 import { usePermission } from '@/composables/usePermission'
 import { confirm, toast } from '@/utils/feedback'
 import type { Invitation, TeamBrandConfig, TeamDetail, TeamRole } from '@/types/team'
@@ -44,6 +46,7 @@ const PLAN_LABELS: Record<string, string> = {
 }
 
 const teamStore = useTeamStore()
+const userStore = useUserStore()
 const { canManageTeam, currentRole } = usePermission()
 
 const activeTab = ref<TabKey>('info')
@@ -56,6 +59,12 @@ const inviteOpen = ref(false)
 
 const savingInfo = ref(false)
 const savingBrand = ref(false)
+const leaving = ref(false)
+
+/** 团队所有者不能退出团队，后端仍以 8005 为最终保护 */
+const isOwner = computed(
+  () => !!team.value && userStore.userInfo?.userId === team.value.ownerUserId,
+)
 
 const infoForm = reactive({ name: '', description: '' })
 const brandForm = reactive({ logo: '', primaryColor: '', watermark: '' })
@@ -184,6 +193,26 @@ async function saveBrand(): Promise<void> {
     toast.error(e instanceof Error && e.message ? e.message : '保存失败')
   } finally {
     savingBrand.value = false
+  }
+}
+
+async function handleLeave(): Promise<void> {
+  if (!team.value || leaving.value || isOwner.value) return
+  const ok = await confirm(
+    `退出「${team.value.name}」后，你将无法继续访问该团队的项目与报告，需要重新接受邀请才能加入。`,
+    '退出团队',
+    { confirmText: '退出', danger: true },
+  )
+  if (!ok) return
+  leaving.value = true
+  try {
+    await teamApi.leave(team.value.id)
+    clearStoredTeam()
+    toast.success('已退出团队')
+    window.location.href = '/dashboard'
+  } catch (e: unknown) {
+    toast.error(e instanceof Error && e.message ? e.message : '退出团队失败')
+    leaving.value = false
   }
 }
 
@@ -332,6 +361,26 @@ onMounted(loadTeam)
           <div v-if="canManageTeam" class="flex justify-end">
             <AppButton variant="gradient" :loading="savingInfo" :disabled="savingInfo" @click="saveInfo">
               保存信息
+            </AppButton>
+          </div>
+
+          <!-- 非 owner 成员可以主动退出团队 -->
+          <div
+            v-if="!isOwner"
+            class="flex flex-wrap items-center justify-between gap-3 border-t border-[color:var(--color-border)] pt-5"
+          >
+            <div>
+              <p class="text-[13px] font-medium text-neutral-700 dark:text-neutral-300">退出团队</p>
+              <p class="mt-0.5 text-xs text-neutral-500">退出后需要新的邀请才能重新加入该团队。</p>
+            </div>
+            <AppButton
+              variant="danger"
+              size="sm"
+              :loading="leaving"
+              :disabled="leaving"
+              @click="handleLeave"
+            >
+              <ArrowLeftOnRectangleIcon class="h-4 w-4" />退出团队
             </AppButton>
           </div>
         </div>

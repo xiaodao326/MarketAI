@@ -28,6 +28,13 @@ export const useTeamStore = defineStore('team', () => {
   const members = ref<TeamMember[]>([])
   const loading = ref(false)
 
+  // request.ts 无法直接依赖 store（会形成循环导入），通过 DOM 事件通知重置内存状态
+  window.addEventListener('team-context-invalid', () => {
+    teams.value = []
+    currentTeam.value = null
+    members.value = []
+  })
+
   // 内存状态与 localStorage 保持同步，请求拦截器统一从 localStorage 读取 X-Team-Id
   function applyCurrentTeam(team: Team | null): void {
     currentTeam.value = team
