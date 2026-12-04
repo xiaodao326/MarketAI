@@ -5,7 +5,10 @@ import com.marketai.backend.ai.datasource.DataSourceConnector;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
+import com.marketai.backend.security.TeamAccessService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -27,13 +30,17 @@ public class DataSourceController {
 
     private final CollectorService collectorService;
     private final List<DataSourceConnector> connectors;
+    private final TeamAccessService teamAccessService;
 
     @PostMapping("/collect/{projectId}")
-    @Operation(summary = "手动触发采集", description = "异步采集指定项目所有关键词的最近 7 天趋势数据")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "手动触发采集", description = "异步采集当前团队指定项目所有关键词的最近 7 天趋势数据")
     public Result<String> triggerCollect(
             @PathVariable Long projectId,
             @AuthenticationPrincipal User user) {
         if (user == null) throw new BusinessException(ResultCode.UNAUTHORIZED);
+        // 采集触达项目数据, 必须校验项目属于当前团队且角色不低于 editor
+        teamAccessService.requireProject(projectId, Role.EDITOR);
         log.info("[API] 手动触发采集: projectId={}, userId={}", projectId, user.getId());
         CompletableFuture.runAsync(() -> collectorService.collectForProject(projectId));
         return Result.success("采集任务已触发, 数据将在后台写入");

@@ -10,17 +10,21 @@ import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.datasource.UpdateDataSourceConfigRequest;
 import com.marketai.backend.dto.datasource.UpdateUserDataSourceRequest;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.DataSourceUserConfig;
 import com.marketai.backend.entity.DataSyncLog;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Team;
 import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.DataSourceUserConfigMapper;
 import com.marketai.backend.mapper.DataSyncLogMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TeamMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.vo.datasource.DataSourceStatsVO;
 import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
 import com.marketai.backend.vo.datasource.DataSourceVO;
@@ -61,6 +65,8 @@ public class DataSourceManagementService {
     private final DataSourceUserConfigMapper userConfigMapper;
     private final DataSyncLogMapper dataSyncLogMapper;
     private final ProjectMapper projectMapper;
+    private final TeamMapper teamMapper;
+    private final TeamAccessService teamAccessService;
     private final DataSourceRegistry registry;
     private final ConfigCryptoService crypto;
     private final SyncLogger syncLogger;
@@ -305,6 +311,20 @@ public class DataSourceManagementService {
     }
 
     /**
+     * 项目数据源配置归属用户：优先项目所属团队 owner，团队缺失时回退项目创建者。
+     */
+    private Long resolveConfigUserId(Project project) {
+        if (project.getTeamId() == null) {
+            return project.getUserId();
+        }
+        Team team = teamMapper.selectById(project.getTeamId());
+        if (team == null || team.getOwnerUserId() == null) {
+            return project.getUserId();
+        }
+        return team.getOwnerUserId();
+    }
+
+    /**
      * 按编码获取数据源，不存在时抛 6001。
      */
     public DataSourceInfo requireSource(String code) {
@@ -317,36 +337,39 @@ public class DataSourceManagementService {
     }
 
     /**
-     * 校验项目存在且属于当前用户：不存在抛 2001，非本人抛 2002。
+     * 解析指定项目的有效数据源配置。
+     *
+     * <p>先按当前团队校验项目与 editor 角色，再使用项目所属团队 owner 的用户配置；
+     * 项目创建者可能已被移出团队，不能作为配置归属。</p>
      */
-    public void assertProjectOwner(Long userId, Long projectId) {
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) {
-            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        }
-        if (!Objects.equals(project.getUserId(), userId)) {
-            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
-        }
+    public Optional<ResolvedSource> resolveForProject(String code, Long projectId) {
+        Project project = teamAccessService.requireProject(projectId, Role.EDITOR);
+        return resolve(code, resolveConfigUserId(project));
     }
 
     /**
      * 分页查询同步日志。管理员查看全部；普通用户只查看自己项目的日志。
-     * 仅普通用户传入 projectId 时校验项目归属，管理员可按任意项目过滤。
+     * 普通用户传入 projectId 时按当前团队校验项目与 viewer 角色，管理员可按任意项目过滤。
      */
     public Page<SyncLogVO> listLogs(Long userId, boolean admin, int page, int size,
                                     Long sourceId, Long projectId, String status) {
         if (!admin && projectId != null) {
-            assertProjectOwner(userId, projectId);
+            teamAccessService.requireProject(projectId, Role.VIEWER);
         }
 
         Collection<Long> allowedProjectIds = null;
         if (!admin) {
-            List<Project> projects = projectMapper.selectList(
-                    new LambdaQueryWrapper<Project>().eq(Project::getUserId, userId));
-            allowedProjectIds = projects == null ? List.of() : projects.stream()
-                    .map(Project::getId)
-                    .filter(Objects::nonNull)
-                    .toList();
+            if (projectId != null) {
+                // 项目已通过团队校验, 仅允许该项目的日志
+                allowedProjectIds = List.of(projectId);
+            } else {
+                List<Project> projects = projectMapper.selectList(
+                        new LambdaQueryWrapper<Project>().eq(Project::getUserId, userId));
+                allowedProjectIds = projects == null ? List.of() : projects.stream()
+                        .map(Project::getId)
+                        .filter(Objects::nonNull)
+                        .toList();
+            }
             if (allowedProjectIds.isEmpty()) {
                 return emptyLogPage(page, size);
             }

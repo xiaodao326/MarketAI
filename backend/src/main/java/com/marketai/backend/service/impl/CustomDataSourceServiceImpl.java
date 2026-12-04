@@ -9,13 +9,13 @@ import com.marketai.backend.ai.datasource.custom.CustomFileParser;
 import com.marketai.backend.ai.datasource.custom.ParsedFile;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.datasource.CustomUploadRequest;
 import com.marketai.backend.entity.DataSourceInfo;
-import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.TrendData;
 import com.marketai.backend.mapper.DataSourceMapper;
-import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.CustomDataSourceService;
 import com.marketai.backend.vo.datasource.CustomParseResultVO;
 import com.marketai.backend.vo.datasource.CustomUploadResultVO;
@@ -36,12 +36,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * 自定义上传服务实现。
  * <p>
- * 文件解析委托给 {@link CustomFileParser} 策略集合；本类负责列映射校验、项目归属校验、
+ * 文件解析委托给 {@link CustomFileParser} 策略集合；本类负责列映射校验、项目团队权限校验、
  * 逐行数值/日期校验，并批量写入 {@code trend_data}。非法行不阻断整批导入。
  */
 @Service
@@ -72,7 +71,7 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT);
 
-    private final ProjectMapper projectMapper;
+    private final TeamAccessService teamAccessService;
     private final DataSourceMapper dataSourceMapper;
     private final TrendDataMapper trendDataMapper;
     private final ObjectMapper objectMapper;
@@ -94,19 +93,14 @@ public class CustomDataSourceServiceImpl implements CustomDataSourceService {
     }
 
     @Override
-    public CustomUploadResultVO upload(Long userId, Long projectId, MultipartFile file,
+    public CustomUploadResultVO upload(Long projectId, MultipartFile file,
                                        String columnMappingJson) {
         // 列映射先校验，避免无效请求继续读取文件或访问数据库
         CustomUploadRequest request = parseColumnMapping(projectId, columnMappingJson);
         validateFile(file);
 
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) {
-            throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        }
-        if (!Objects.equals(project.getUserId(), userId)) {
-            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
-        }
+        // 上传写入项目数据, 项目必须属于当前团队且角色不低于 editor
+        teamAccessService.requireProject(projectId, Role.EDITOR);
 
         // 自定义上传不要求全局启用，只要求数据源行存在
         DataSourceInfo source = dataSourceMapper.selectOne(

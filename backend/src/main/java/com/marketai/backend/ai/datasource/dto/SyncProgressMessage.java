@@ -26,6 +26,9 @@ public class SyncProgressMessage {
 
     private Long projectId;
 
+    /** 项目所属团队 ID, 项目级事件推送给团队 active 成员 */
+    private Long teamId;
+
     private String keyword;
 
     /** 已处理关键词数 */

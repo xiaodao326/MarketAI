@@ -10,8 +10,10 @@ import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
 import com.marketai.backend.ai.datasource.ws.SyncProgressWebSocketHandler;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Team;
 import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TeamMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,6 +66,9 @@ class CollectorServiceTest {
     private ProjectMapper projectMapper;
 
     @Mock
+    private TeamMapper teamMapper;
+
+    @Mock
     private CollectorQueue collectorQueue;
 
     @Mock
@@ -86,7 +91,7 @@ class CollectorServiceTest {
         config.setSyncSemaphorePermits(5);
         connector = mock(DataSourceConnector.class);
         service = new CollectorService(managementService, registry, dataSourceMapper, projectMapper,
-                collectorQueue, syncLogger, healthChecker, progressHandler, config);
+                teamMapper, collectorQueue, syncLogger, healthChecker, progressHandler, config);
         // 测试中关闭重试退避等待，避免真实睡眠
         ReflectionTestUtils.setField(service, "retryBackoffMs", 0L);
 
@@ -301,6 +306,65 @@ class CollectorServiceTest {
     }
 
     @Test
+    void shouldResolveConfigWithTeamOwnerInsteadOfCreator() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = teamProject(100L, 1L, 5L, "AI客服");
+        stubCommonForTeam(project, 5L, 90L);
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("base_url", "team-owner");
+        when(managementService.resolve(CODE, 90L))
+                .thenReturn(Optional.of(resolved(connector, true, config)));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), eq(config)))
+                .thenReturn(result(point("AI客服")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        // 采集配置按团队 owner 解析, 不使用项目创建者
+        verify(managementService).resolve(CODE, 90L);
+        verify(managementService, never()).resolve(CODE, 1L);
+        verify(connector).fetchForProjectResult(eq(project), any(LocalDate.class),
+                any(LocalDate.class), eq(config));
+        verify(collectorQueue).enqueue(any(TrendDataPoint.class));
+    }
+
+    @Test
+    void shouldStillCollectWhenCreatorHasBeenRemovedFromTeam() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        // 创建者 1 已不在团队中, 团队 owner 为 90
+        Project project = teamProject(100L, 1L, 5L, "AI客服");
+        stubCommonForTeam(project, 5L, 90L);
+        when(managementService.resolve(CODE, 90L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        verify(collectorQueue).enqueue(any(TrendDataPoint.class));
+        verify(syncLogger).finish(ctx, 1, "success", null);
+    }
+
+    @Test
+    void shouldSendTeamProgressWithTeamIdToTeamMembers() {
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        Project project = teamProject(100L, 1L, 5L, "AI客服");
+        stubCommonForTeam(project, 5L, 90L);
+        when(managementService.resolve(CODE, 90L))
+                .thenReturn(Optional.of(resolved(connector, true, Map.of())));
+        when(connector.fetchForProjectResult(eq(project), any(LocalDate.class), any(LocalDate.class), anyMap()))
+                .thenReturn(result(point("AI客服")));
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        ArgumentCaptor<SyncProgressMessage> captor = ArgumentCaptor.forClass(SyncProgressMessage.class);
+        verify(progressHandler).broadcastToTeam(eq(5L), captor.capture());
+        SyncProgressMessage progress = captor.getValue();
+        assertThat(progress.getTeamId()).isEqualTo(5L);
+        assertThat(progress.getProjectId()).isEqualTo(100L);
+        verify(progressHandler, never()).broadcastToUser(any(), any());
+    }
+
+    @Test
     void shouldNotLeakKeywordOrProjectIdInAggregateBroadcast() {
         when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
         Project project = project(100L, 7L, "AI客服");
@@ -493,6 +557,24 @@ class CollectorServiceTest {
                 .keywords(Arrays.asList(keywords))
                 .status(1)
                 .build();
+    }
+
+    private Project teamProject(Long id, Long userId, Long teamId, String... keywords) {
+        return Project.builder()
+                .id(id)
+                .userId(userId)
+                .teamId(teamId)
+                .keywords(Arrays.asList(keywords))
+                .status(1)
+                .build();
+    }
+
+    private void stubCommonForTeam(Project project, Long teamId, Long ownerUserId) {
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.of(connector));
+        when(projectMapper.selectList(any())).thenReturn(List.of(project));
+        when(teamMapper.selectById(teamId))
+                .thenReturn(Team.builder().id(teamId).ownerUserId(ownerUserId).build());
     }
 
     private ResolvedSource resolved(DataSourceConnector resolvedConnector, boolean enabled,

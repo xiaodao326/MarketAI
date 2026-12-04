@@ -15,14 +15,13 @@ public interface CustomDataSourceService {
     CustomParseResultVO parse(MultipartFile file);
 
     /**
-     * 按列映射把文件数据导入当前项目的趋势数据。
+     * 按列映射把文件数据导入当前团队的项目趋势数据。
      * <p>
-     * 会校验项目归属与 {@code custom_upload} 数据源是否存在；非法行不阻断整批导入。
+     * 会校验项目团队归属与 {@code custom_upload} 数据源是否存在；非法行不阻断整批导入。
      *
-     * @param userId           当前登录用户 ID
      * @param projectId        目标项目 ID
      * @param file             上传文件
      * @param columnMappingJson 列映射 JSON：{"keyword":"列名","value":"列名","date":"列名"}
      */
-    CustomUploadResultVO upload(Long userId, Long projectId, MultipartFile file, String columnMappingJson);
+    CustomUploadResultVO upload(Long projectId, MultipartFile file, String columnMappingJson);
 }

@@ -257,6 +257,21 @@ class TeamSecurityFilterTest {
     }
 
     @Test
+    @DisplayName("带 projectId 的数据源同步与日志需要团队上下文")
+    void shouldRequireTeamForProjectScopedDatasourceRequests() {
+        MockHttpServletRequest sync = request("/api/v2/datasources/weibo/sync");
+        sync.setParameter("projectId", "100");
+        MockHttpServletRequest logs = request("/api/v2/datasources/sync-logs");
+        logs.setParameter("projectId", "100");
+        MockHttpServletRequest syncWithoutProject = request("/api/v2/datasources/weibo/sync");
+
+        assertThat(filter.shouldNotFilter(sync)).isFalse();
+        assertThat(filter.shouldNotFilter(logs)).isFalse();
+        // 无 projectId 的全量同步仍按全局管理员能力处理
+        assertThat(filter.shouldNotFilter(syncWithoutProject)).isTrue();
+    }
+
+    @Test
     @DisplayName("自定义数据源路径需要团队上下文")
     void shouldRequireTeamForCustomDatasourcePath() throws Exception {
         MockHttpServletRequest request = request("/api/v2/datasources/custom/parse");

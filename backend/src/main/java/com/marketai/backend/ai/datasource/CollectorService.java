@@ -11,8 +11,10 @@ import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
 import com.marketai.backend.ai.datasource.ws.SyncProgressWebSocketHandler;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Team;
 import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TeamMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -30,9 +32,10 @@ import java.util.concurrent.Semaphore;
 /**
  * 数据采集主流程服务。
  *
- * <p>按「数据源 + 项目所有者」解析有效配置后采集：每个项目使用其 owner 的启用状态与
- * 合并配置；同一数据源的并发采集受信号量限制；同步过程写入日志、反馈健康状态并通过
- * WebSocket 广播进度。源、项目级别的失败彼此隔离，单点失败不影响其余采集。</p>
+ * <p>按「数据源 + 项目所属团队 owner」解析有效配置后采集：每个项目使用团队 owner 的
+ * 启用状态与合并配置（项目创建者可能已被移出团队）；同一数据源的并发采集受信号量限制；
+ * 同步过程写入日志、反馈健康状态并通过 WebSocket 推送给团队成员。源、项目级别的失败
+ * 彼此隔离，单点失败不影响其余采集。</p>
  */
 @Slf4j
 @Service
@@ -56,6 +59,7 @@ public class CollectorService {
     private final DataSourceRegistry registry;
     private final DataSourceMapper dataSourceMapper;
     private final ProjectMapper projectMapper;
+    private final TeamMapper teamMapper;
     private final CollectorQueue collectorQueue;
     private final SyncLogger syncLogger;
     private final HealthChecker healthChecker;
@@ -74,6 +78,7 @@ public class CollectorService {
                             DataSourceRegistry registry,
                             DataSourceMapper dataSourceMapper,
                             ProjectMapper projectMapper,
+                            TeamMapper teamMapper,
                             CollectorQueue collectorQueue,
                             SyncLogger syncLogger,
                             HealthChecker healthChecker,
@@ -83,6 +88,7 @@ public class CollectorService {
         this.registry = registry;
         this.dataSourceMapper = dataSourceMapper;
         this.projectMapper = projectMapper;
+        this.teamMapper = teamMapper;
         this.collectorQueue = collectorQueue;
         this.syncLogger = syncLogger;
         this.healthChecker = healthChecker;
@@ -196,8 +202,8 @@ public class CollectorService {
                     if (outcome.errorMessage() != null) {
                         errors.add(outcome.errorMessage());
                     }
-                    broadcastProgress(project.getUserId(), code, projectId, processed, total,
-                            outcome.errorMessage());
+                    broadcastProjectEvent(project, "sync_progress", code, processed, total,
+                            STATUS_RUNNING, outcome.errorMessage());
                 } catch (Exception e) {
                     // 单项目异常不影响后续项目
                     failureCount++;
@@ -205,7 +211,8 @@ public class CollectorService {
                     String message = "项目 " + projectId + " 采集失败: " + e.getMessage();
                     errors.add(message);
                     log.warn("[采集] source={}, projectId={}, error={}", code, projectId, e.getMessage());
-                    broadcastProgress(project.getUserId(), code, projectId, processed, total, message);
+                    broadcastProjectEvent(project, "sync_progress", code, processed, total,
+                            STATUS_RUNNING, message);
                 }
             }
 
@@ -269,7 +276,7 @@ public class CollectorService {
             log.warn("[采集] 项目不存在: projectId={}", projectId);
             return;
         }
-        Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
+        Optional<ResolvedSource> resolved = managementService.resolve(code, resolveConfigUserId(project));
         if (resolved.isEmpty()) {
             log.warn("[采集] 数据源不存在: code={}", code);
             return;
@@ -293,8 +300,7 @@ public class CollectorService {
         syncSemaphore.acquireUninterruptibly();
         try {
             updateLastSync(sourceId);
-            Long ownerId = project.getUserId();
-            broadcastToUser(ownerId, "sync_started", code, projectId, null, 0, total, STATUS_RUNNING, null);
+            broadcastProjectEvent(project, "sync_started", code, 0, total, STATUS_RUNNING, null);
             try {
                 ProjectOutcome outcome = collectProject(resolvedSource, sourceId, project);
                 records = outcome.records();
@@ -307,26 +313,28 @@ public class CollectorService {
                 if (outcome.errorMessage() != null) {
                     errors.add(outcome.errorMessage());
                 }
-                broadcastProgress(ownerId, code, projectId, processed, total, outcome.errorMessage());
+                broadcastProjectEvent(project, "sync_progress", code, processed, total,
+                        STATUS_RUNNING, outcome.errorMessage());
             } catch (Exception e) {
                 failureCount++;
                 processed++;
                 String message = "项目 " + projectId + " 采集失败: " + e.getMessage();
                 errors.add(message);
-                broadcastProgress(ownerId, code, projectId, processed, total, message);
+                broadcastProjectEvent(project, "sync_progress", code, processed, total,
+                        STATUS_RUNNING, message);
             }
 
             String status = resolveStatus(successCount, partialCount, failureCount);
             String errorMessage = errors.isEmpty() ? null : String.join("; ", errors);
             syncLogger.finish(ctx, records, status, errorMessage);
             // 项目级采集不反馈全局数据源健康状态, 只有源级 collectSourceForAllProjects 才更新
-            broadcastToUser(ownerId, STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
-                    code, projectId, null, processed, total, status, errorMessage);
+            broadcastProjectEvent(project, STATUS_FAILED.equals(status) ? "sync_failed" : "sync_completed",
+                    code, processed, total, status, errorMessage);
         } catch (Exception e) {
             log.error("[采集] 项目数据源采集流程异常: code={}, projectId={}", code, projectId, e);
             syncLogger.finish(ctx, records, STATUS_FAILED, e.getMessage());
-            broadcastToUser(project.getUserId(), "sync_failed", code, projectId, null,
-                    processed, total, STATUS_FAILED, e.getMessage());
+            broadcastProjectEvent(project, "sync_failed", code, processed, total,
+                    STATUS_FAILED, e.getMessage());
         } finally {
             syncSemaphore.release();
         }
@@ -464,7 +472,9 @@ public class CollectorService {
         int resolveFailures = 0;
         for (Project project : selectActiveProjects()) {
             try {
-                Optional<ResolvedSource> resolved = managementService.resolve(code, project.getUserId());
+                // 采集配置按项目所属团队 owner 解析；项目创建者可能已被移出团队
+                Optional<ResolvedSource> resolved = managementService.resolve(code,
+                        resolveConfigUserId(project));
                 if (resolved.isEmpty() || !resolved.get().isEnabled()
                         || resolved.get().getConnector() == null) {
                     continue;
@@ -504,40 +514,55 @@ public class CollectorService {
     }
 
     /**
-     * 向项目所有者推送项目级进度, 避免跨租户泄露项目与关键词数据。
+     * 向项目所属团队的 active 成员推送项目级事件, 避免跨团队泄露项目数据。
+     * 遗留项目没有 teamId 时回退推送给创建者, 保证进度不丢失。
      */
-    private void broadcastProgress(Long ownerId, String code, Long projectId,
-                                   int processed, int total, String message) {
-        broadcastToUser(ownerId, "sync_progress", code, projectId, null, processed, total,
-                STATUS_RUNNING, message);
+    private void broadcastProjectEvent(Project project, String type, String code,
+                                       int processed, int total, String status, String message) {
+        Long teamId = project.getTeamId();
+        SyncProgressMessage event = message(type, code, project.getId(), teamId, null,
+                processed, total, status, message);
+        if (teamId != null) {
+            progressHandler.broadcastToTeam(teamId, event);
+        } else {
+            progressHandler.broadcastToUser(project.getUserId(), event);
+        }
     }
 
     /**
-     * 广播源级聚合事件（不含 keyword/projectId）；处理器内部已隔离发送异常。
+     * 解析项目数据源配置应归属的用户: 优先项目所属团队的 owner, 团队缺失时回退创建者。
+     */
+    private Long resolveConfigUserId(Project project) {
+        if (project.getTeamId() == null) {
+            return project.getUserId();
+        }
+        Team team = teamMapper.selectById(project.getTeamId());
+        if (team == null || team.getOwnerUserId() == null) {
+            return project.getUserId();
+        }
+        return team.getOwnerUserId();
+    }
+
+    /**
+     * 广播源级聚合事件（不含 keyword/projectId/teamId）；处理器内部已隔离发送异常。
      */
     private void broadcast(String type, String code, Long projectId, String keyword,
                            int processed, int total, String status, String message) {
-        progressHandler.broadcast(message(type, code, projectId, keyword, processed, total, status, message));
-    }
-
-    /**
-     * 只向指定用户推送项目级事件；处理器内部已隔离发送异常。
-     */
-    private void broadcastToUser(Long userId, String type, String code, Long projectId, String keyword,
-                                 int processed, int total, String status, String message) {
-        progressHandler.broadcastToUser(userId,
-                message(type, code, projectId, keyword, processed, total, status, message));
+        progressHandler.broadcast(message(type, code, projectId, null, keyword, processed, total,
+                status, message));
     }
 
     /**
      * 构造 WebSocket 进度消息。
      */
-    private SyncProgressMessage message(String type, String code, Long projectId, String keyword,
-                                        int processed, int total, String status, String detail) {
+    private SyncProgressMessage message(String type, String code, Long projectId, Long teamId,
+                                        String keyword, int processed, int total,
+                                        String status, String detail) {
         return SyncProgressMessage.builder()
                 .type(type)
                 .sourceCode(code)
                 .projectId(projectId)
+                .teamId(teamId)
                 .keyword(keyword)
                 .processed(processed)
                 .total(total)

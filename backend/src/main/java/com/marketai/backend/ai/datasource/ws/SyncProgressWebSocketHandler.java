@@ -1,8 +1,11 @@
 package com.marketai.backend.ai.datasource.ws;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
+import com.marketai.backend.entity.TeamMember;
+import com.marketai.backend.mapper.TeamMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -10,27 +13,33 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * 数据源同步进度 WebSocket 处理器。
  *
  * <p>握手认证由 {@link WebSocketAuthInterceptor} 完成, 并把 userId 写入会话属性。
- * 项目级进度只推送给项目所有者 ({@link #broadcastToUser}), 源级聚合事件
- * (不含 keyword/projectId) 才允许广播给所有连接。发送失败时移除会话并记 debug
+ * 项目级进度推送给项目所属团队的 active 成员 ({@link #broadcastToTeam}), 源级聚合事件
+ * (不含 keyword/projectId/teamId) 才允许广播给所有连接。发送失败时移除会话并记 debug
  * 日志, 不影响采集流程。</p>
  */
 @Slf4j
 @Component
 public class SyncProgressWebSocketHandler extends TextWebSocketHandler {
 
+    private static final String ACTIVE_STATUS = "active";
+
     private final ObjectMapper objectMapper;
+    private final TeamMemberMapper teamMemberMapper;
     private final Set<WebSocketSession> sessions = ConcurrentHashMap.newKeySet();
 
-    public SyncProgressWebSocketHandler(ObjectMapper objectMapper) {
+    public SyncProgressWebSocketHandler(ObjectMapper objectMapper, TeamMemberMapper teamMemberMapper) {
         this.objectMapper = objectMapper;
+        this.teamMemberMapper = teamMemberMapper;
     }
 
     @Override
@@ -52,8 +61,9 @@ public class SyncProgressWebSocketHandler extends TextWebSocketHandler {
         if (message == null) {
             return;
         }
-        if (message.getProjectId() != null || message.getKeyword() != null) {
-            log.warn("[数据源同步] 聚合广播消息包含项目或关键词字段, 已丢弃: type={}, sourceCode={}",
+        if (message.getProjectId() != null || message.getKeyword() != null
+                || message.getTeamId() != null) {
+            log.warn("[数据源同步] 聚合广播消息包含项目、团队或关键词字段, 已丢弃: type={}, sourceCode={}",
                     message.getType(), message.getSourceCode());
             return;
         }
@@ -82,6 +92,50 @@ public class SyncProgressWebSocketHandler extends TextWebSocketHandler {
             if (userId.equals(sessionUserId)) {
                 send(session, json);
             }
+        }
+    }
+
+    /**
+     * 只向指定团队的 active 成员推送项目级消息; 团队成员查询或发送失败不影响采集。
+     */
+    public void broadcastToTeam(Long teamId, SyncProgressMessage message) {
+        if (teamId == null || message == null) {
+            return;
+        }
+        String json = serialize(message);
+        if (json == null) {
+            return;
+        }
+        Set<Long> memberUserIds = listActiveMemberUserIds(teamId);
+        if (memberUserIds.isEmpty()) {
+            return;
+        }
+        for (WebSocketSession session : sessions) {
+            if (memberUserIds.contains(sessionUserId(session))) {
+                send(session, json);
+            }
+        }
+    }
+
+    /**
+     * 查询团队 active 成员的 userId 集合; 查询异常时返回空集合, 避免影响采集流程。
+     */
+    private Set<Long> listActiveMemberUserIds(Long teamId) {
+        try {
+            List<TeamMember> members = teamMemberMapper.selectList(new LambdaQueryWrapper<TeamMember>()
+                    .eq(TeamMember::getTeamId, teamId)
+                    .eq(TeamMember::getStatus, ACTIVE_STATUS));
+            if (members == null) {
+                return Set.of();
+            }
+            return members.stream()
+                    .map(TeamMember::getUserId)
+                    .filter(userId -> userId != null)
+                    .collect(Collectors.toSet());
+        } catch (Exception e) {
+            log.warn("[数据源同步] 查询团队成员失败, 跳过本次推送: teamId={}, error={}",
+                    teamId, e.getMessage());
+            return Set.of();
         }
     }
 

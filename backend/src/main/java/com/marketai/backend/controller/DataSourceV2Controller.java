@@ -113,9 +113,8 @@ public class DataSourceV2Controller {
                                @RequestParam(required = false) Long projectId) {
         checkAuth(user);
         if (projectId != null) {
-            // 项目级同步：校验项目归属，并使用项目 owner 视角的有效配置
-            managementService.assertProjectOwner(user.getId(), projectId);
-            Optional<ResolvedSource> resolved = managementService.resolve(code, user.getId());
+            // 项目级同步：校验项目团队/editor 角色，并使用项目团队 owner 视角的有效配置
+            Optional<ResolvedSource> resolved = managementService.resolveForProject(code, projectId);
             assertSyncable(resolved);
             if (!collectorService.triggerProjectSourceAsync(projectId, code, "manual")) {
                 throw new BusinessException(ResultCode.DATASOURCE_SYNC_RUNNING);

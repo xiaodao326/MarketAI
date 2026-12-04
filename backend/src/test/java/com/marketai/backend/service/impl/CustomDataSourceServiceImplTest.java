@@ -6,12 +6,14 @@ import com.marketai.backend.ai.datasource.custom.CsvFileParser;
 import com.marketai.backend.ai.datasource.custom.ExcelFileParser;
 import com.marketai.backend.ai.datasource.custom.JsonFileParser;
 import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.TrendData;
 import com.marketai.backend.mapper.DataSourceMapper;
-import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.vo.datasource.CustomParseResultVO;
 import com.marketai.backend.vo.datasource.CustomUploadResultVO;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +56,7 @@ class CustomDataSourceServiceImplTest {
     private static final long SOURCE_ID = 99L;
 
     @Mock
-    private ProjectMapper projectMapper;
+    private TeamAccessService teamAccessService;
 
     @Mock
     private DataSourceMapper dataSourceMapper;
@@ -71,7 +73,7 @@ class CustomDataSourceServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new CustomDataSourceServiceImpl(
-                projectMapper,
+                teamAccessService,
                 dataSourceMapper,
                 trendDataMapper,
                 objectMapper,
@@ -91,7 +93,7 @@ class CustomDataSourceServiceImplTest {
                 + "AI写作,88.5,2026/12/02\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(2);
         assertThat(result.getImportedRows()).isEqualTo(2);
@@ -131,7 +133,7 @@ class CustomDataSourceServiceImplTest {
                 + "AI绘画,30,not-a-date\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(3);
         assertThat(result.getImportedRows()).isEqualTo(1);
@@ -154,7 +156,7 @@ class CustomDataSourceServiceImplTest {
                 + "AI客服,120,2026-12-01\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(2);
         assertThat(result.getImportedRows()).isEqualTo(1);
@@ -170,7 +172,7 @@ class CustomDataSourceServiceImplTest {
         String csv = "keyword,value,date\nAI客服,9999999999999.999,2026-12-01\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(1);
         assertThat(result.getImportedRows()).isZero();
@@ -191,7 +193,7 @@ class CustomDataSourceServiceImplTest {
                 + "D,120,2026-12-01\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(4);
         assertThat(result.getImportedRows()).isEqualTo(1);
@@ -213,7 +215,7 @@ class CustomDataSourceServiceImplTest {
                 + "C,3,2024-02-29\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(3);
         assertThat(result.getImportedRows()).isEqualTo(1);
@@ -236,17 +238,17 @@ class CustomDataSourceServiceImplTest {
     }
 
     @Test
-    @DisplayName("非项目所有者返回 2002")
-    void shouldRejectNonOwner() throws Exception {
-        when(projectMapper.selectById(PROJECT_ID))
-                .thenReturn(Project.builder().id(PROJECT_ID).userId(2L).build());
+    @DisplayName("项目不属于当前团队返回 8002")
+    void shouldRejectForeignTeamProject() throws Exception {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
         assertThatThrownBy(() -> service.upload(
-                OWNER_ID, PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
+                PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
                 mapping("keyword", "value", "date")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
-                .isEqualTo(2002);
+                .isEqualTo(8002);
 
         verifyNoInteractions(trendDataMapper);
     }
@@ -254,10 +256,11 @@ class CustomDataSourceServiceImplTest {
     @Test
     @DisplayName("项目不存在返回 2001")
     void shouldRejectMissingProject() throws Exception {
-        when(projectMapper.selectById(PROJECT_ID)).thenReturn(null);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.PROJECT_NOT_FOUND));
 
         assertThatThrownBy(() -> service.upload(
-                OWNER_ID, PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
+                PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
                 mapping("keyword", "value", "date")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
@@ -272,23 +275,23 @@ class CustomDataSourceServiceImplTest {
         String mapping = "{\"keyword\":\"keyword\",\"value\":\"value\"}";
 
         assertThatThrownBy(() -> service.upload(
-                OWNER_ID, PROJECT_ID, csvFile("keyword,value\nA,1\n"), mapping))
+                PROJECT_ID, csvFile("keyword,value\nA,1\n"), mapping))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
                 .isEqualTo(6003);
 
-        verifyNoInteractions(projectMapper, dataSourceMapper, trendDataMapper);
+        verifyNoInteractions(teamAccessService, dataSourceMapper, trendDataMapper);
     }
 
     @Test
     @DisplayName("custom_upload 数据源不存在返回 6001")
     void shouldRejectMissingCustomUploadSource() throws Exception {
-        when(projectMapper.selectById(PROJECT_ID))
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
                 .thenReturn(Project.builder().id(PROJECT_ID).userId(OWNER_ID).build());
         when(dataSourceMapper.selectOne(any())).thenReturn(null);
 
         assertThatThrownBy(() -> service.upload(
-                OWNER_ID, PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
+                PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
                 mapping("keyword", "value", "date")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
@@ -349,7 +352,7 @@ class CustomDataSourceServiceImplTest {
         SyncLogger.SyncContext ctx = syncContext();
         when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
 
-        service.upload(OWNER_ID, PROJECT_ID,
+        service.upload(PROJECT_ID,
                 csvFile("keyword,value,date\nA,1,2026-12-01\nB,2,2026-12-02\n"),
                 mapping("keyword", "value", "date"));
 
@@ -365,7 +368,7 @@ class CustomDataSourceServiceImplTest {
         SyncLogger.SyncContext ctx = syncContext();
         when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
 
-        service.upload(OWNER_ID, PROJECT_ID,
+        service.upload(PROJECT_ID,
                 csvFile("keyword,value,date\nA,1,2026-12-01\nB,abc,2026-12-02\n"),
                 mapping("keyword", "value", "date"));
 
@@ -380,7 +383,7 @@ class CustomDataSourceServiceImplTest {
         SyncLogger.SyncContext ctx = syncContext();
         when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
 
-        service.upload(OWNER_ID, PROJECT_ID,
+        service.upload(PROJECT_ID,
                 csvFile("keyword,value,date\nA,1,2026-12-01\nA,1,2026-12-01\n"),
                 mapping("keyword", "value", "date"));
 
@@ -394,7 +397,7 @@ class CustomDataSourceServiceImplTest {
         SyncLogger.SyncContext ctx = syncContext();
         when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
 
-        service.upload(OWNER_ID, PROJECT_ID,
+        service.upload(PROJECT_ID,
                 csvFile("keyword,value,date\nA,abc,2026-12-01\nB,30,not-a-date\n"),
                 mapping("keyword", "value", "date"));
 
@@ -408,7 +411,7 @@ class CustomDataSourceServiceImplTest {
         SyncLogger.SyncContext ctx = syncContext();
         when(syncLogger.start(SOURCE_ID, PROJECT_ID, "manual")).thenReturn(ctx);
 
-        CustomUploadResultVO result = service.upload(OWNER_ID, PROJECT_ID,
+        CustomUploadResultVO result = service.upload(PROJECT_ID,
                 csvFile("keyword,value,date\n"), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isZero();
@@ -421,7 +424,7 @@ class CustomDataSourceServiceImplTest {
         stubProjectAndSource();
 
         assertThatThrownBy(() -> service.upload(
-                OWNER_ID, PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
+                PROJECT_ID, csvFile("keyword,value,date\nA,1,2026-12-01\n"),
                 mapping("keyword", "value", "missing")))
                 .isInstanceOf(BusinessException.class)
                 .extracting("code")
@@ -435,7 +438,7 @@ class CustomDataSourceServiceImplTest {
     }
 
     private void stubProjectAndSource() {
-        when(projectMapper.selectById(PROJECT_ID))
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
                 .thenReturn(Project.builder().id(PROJECT_ID).userId(OWNER_ID).build());
         when(dataSourceMapper.selectOne(any()))
                 .thenReturn(DataSourceInfo.builder()

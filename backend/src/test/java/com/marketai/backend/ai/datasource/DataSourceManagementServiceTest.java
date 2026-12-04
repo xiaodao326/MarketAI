@@ -1,6 +1,7 @@
 package com.marketai.backend.ai.datasource;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -9,17 +10,23 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.datasource.UpdateDataSourceConfigRequest;
 import com.marketai.backend.dto.datasource.UpdateUserDataSourceRequest;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.DataSourceUserConfig;
 import com.marketai.backend.entity.DataSyncLog;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Team;
 import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.DataSourceUserConfigMapper;
 import com.marketai.backend.mapper.DataSyncLogMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.mapper.TeamMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.vo.datasource.DataSourceStatsVO;
 import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
 import com.marketai.backend.vo.datasource.DataSourceVO;
@@ -68,6 +75,12 @@ class DataSourceManagementServiceTest {
     private ProjectMapper projectMapper;
 
     @Mock
+    private TeamMapper teamMapper;
+
+    @Mock
+    private TeamAccessService teamAccessService;
+
+    @Mock
     private DataSourceRegistry registry;
 
     @Mock
@@ -85,7 +98,8 @@ class DataSourceManagementServiceTest {
     void setUp() {
         service = new DataSourceManagementService(
                 dataSourceMapper, userConfigMapper, dataSyncLogMapper, projectMapper,
-                registry, crypto, syncLogger, trendDataMapper, new ObjectMapper());
+                teamMapper, teamAccessService, registry, crypto, syncLogger, trendDataMapper,
+                new ObjectMapper());
     }
 
     @Test
@@ -439,21 +453,51 @@ class DataSourceManagementServiceTest {
     }
 
     @Test
-    @DisplayName("项目不存在时抛 2001")
+    @DisplayName("项目不存在时按团队校验抛 2001")
     void shouldRejectMissingProject() {
-        when(projectMapper.selectById(100L)).thenReturn(null);
+        when(teamAccessService.requireProject(100L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.PROJECT_NOT_FOUND));
 
-        assertThatThrownBy(() -> service.assertProjectOwner(1L, 100L))
+        assertThatThrownBy(() -> service.resolveForProject("weibo", 100L))
                 .extracting("code").isEqualTo(2001);
     }
 
     @Test
-    @DisplayName("非项目所有者时抛 2002")
+    @DisplayName("项目不属于当前团队时抛 8002")
     void shouldRejectForeignProject() {
-        when(projectMapper.selectById(100L)).thenReturn(Project.builder().id(100L).userId(2L).build());
+        when(teamAccessService.requireProject(100L, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
-        assertThatThrownBy(() -> service.assertProjectOwner(1L, 100L))
-                .extracting("code").isEqualTo(2002);
+        assertThatThrownBy(() -> service.resolveForProject("weibo", 100L))
+                .extracting("code").isEqualTo(8002);
+    }
+
+    @Test
+    @DisplayName("项目级同步配置使用团队 owner 的用户配置")
+    void shouldResolveProjectConfigWithTeamOwner() {
+        Project project = Project.builder().id(100L).teamId(5L).userId(1L).build();
+        when(teamAccessService.requireProject(100L, Role.EDITOR)).thenReturn(project);
+        when(teamMapper.selectById(5L)).thenReturn(Team.builder().id(5L).ownerUserId(90L).build());
+        DataSourceInfo source = source(1L, "weibo", true, "{}");
+        when(dataSourceMapper.selectOne(any())).thenReturn(source);
+        when(userConfigMapper.selectOne(any())).thenReturn(null);
+        when(crypto.decryptSensitive(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(registry.getConnector("weibo")).thenReturn(Optional.empty());
+
+        // 纯单元测试没有 MyBatis 上下文，手动初始化实体表信息以解析 Lambda 列名与参数
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), DataSourceUserConfig.class);
+
+        service.resolveForProject("weibo", 100L);
+
+        // 必须按团队 owner 查询用户配置, 而不是项目创建者
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Wrapper<DataSourceUserConfig>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userConfigMapper).selectOne(captor.capture());
+        AbstractWrapper<DataSourceUserConfig, ?, ?> wrapper = (AbstractWrapper<DataSourceUserConfig, ?, ?>) captor.getValue();
+        wrapper.getSqlSegment();
+        assertThat(wrapper.getParamNameValuePairs().values()).contains(90L);
+        verify(teamMapper).selectById(5L);
     }
 
     @Test
@@ -491,12 +535,13 @@ class DataSourceManagementServiceTest {
     }
 
     @Test
-    @DisplayName("普通用户按项目查询日志前校验项目归属")
-    void shouldVerifyProjectOwnershipBeforeListingLogs() {
-        when(projectMapper.selectById(100L)).thenReturn(Project.builder().id(100L).userId(2L).build());
+    @DisplayName("普通用户按项目查询日志前校验团队权限")
+    void shouldVerifyProjectTeamBeforeListingLogs() {
+        when(teamAccessService.requireProject(100L, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
         assertThatThrownBy(() -> service.listLogs(1L, false, 1, 10, null, 100L, null))
-                .extracting("code").isEqualTo(2002);
+                .extracting("code").isEqualTo(8002);
         verifyNoInteractions(syncLogger);
     }
 
@@ -511,7 +556,8 @@ class DataSourceManagementServiceTest {
                 mock(ApplicationEventPublisher.class));
         DataSourceManagementService adminService = new DataSourceManagementService(
                 dataSourceMapper, userConfigMapper, dataSyncLogMapper, projectMapper,
-                registry, crypto, realLogger, trendDataMapper, new ObjectMapper());
+                teamMapper, teamAccessService, registry, crypto, realLogger, trendDataMapper,
+                new ObjectMapper());
         when(dataSourceMapper.selectList(any())).thenReturn(List.of(source(1L, "weibo", true, "{}")));
         when(logMapper.selectPage(any(), any())).thenReturn(new Page<>(1, 10, 0));
 
@@ -521,6 +567,7 @@ class DataSourceManagementServiceTest {
         verify(logMapper).selectPage(any(), captor.capture());
         assertThat(captor.getValue().getSqlSegment()).contains("project_id");
         verify(projectMapper, never()).selectById(any());
+        verifyNoInteractions(teamAccessService);
     }
 
     @Test

@@ -75,7 +75,9 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
 
     private static final String DATASOURCES_PREFIX = "/api/v2/datasources";
     private static final String CUSTOM_DATASOURCES_PREFIX = "/api/v2/datasources/custom";
+    private static final String SYNC_LOGS_PATH = "/api/v2/datasources/sync-logs";
     private static final String DATASOURCE_STATUS_PREFIX = "/api/v1/datasource/status";
+    private static final String PROJECT_ID_PARAM = "projectId";
 
     private final TeamMemberMapper teamMemberMapper;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -87,9 +89,9 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        // 数据源管理是全局/用户级能力, 但自定义上传需要团队上下文
+        // 数据源管理是全局/用户级能力, 但自定义上传及带 projectId 的同步/日志需要团队上下文
         if (isPathWithin(path, DATASOURCES_PREFIX) && !isPathWithin(path, CUSTOM_DATASOURCES_PREFIX)) {
-            return true;
+            return !isProjectScopedDatasourceRequest(request, path);
         }
         if (isPathWithin(path, DATASOURCE_STATUS_PREFIX)) {
             return true;
@@ -128,7 +130,8 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
                 return;
             }
 
-            if (RESOURCE_PREFIXES.stream().noneMatch(prefix -> isPathWithin(path, prefix))) {
+            if (RESOURCE_PREFIXES.stream().noneMatch(prefix -> isPathWithin(path, prefix))
+                    && !isProjectScopedDatasourceRequest(request, path)) {
                 filterChain.doFilter(request, response);
                 return;
             }
@@ -242,6 +245,18 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json;charset=UTF-8");
         objectMapper.writeValue(response.getWriter(), Result.fail(code, message));
+    }
+
+    /**
+     * 数据源路径中只有「项目级同步」与「带 projectId 的同步日志」需要团队上下文。
+     * 无 projectId 的管理接口保持全局/用户级语义, 继续跳过过滤器。
+     */
+    private boolean isProjectScopedDatasourceRequest(HttpServletRequest request, String path) {
+        String projectId = request.getParameter(PROJECT_ID_PARAM);
+        if (!StringUtils.hasText(projectId)) {
+            return false;
+        }
+        return isPathWithin(path, SYNC_LOGS_PATH) || path.endsWith("/sync");
     }
 
     /** 路径等于前缀或位于前缀子路径下, 避免 /a 误匹配 /ab。 */

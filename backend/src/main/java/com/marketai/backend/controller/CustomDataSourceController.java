@@ -21,7 +21,7 @@ import org.springframework.web.multipart.MultipartFile;
 /**
  * 自定义数据上传接口：文件解析预览与按列映射导入。
  *
- * <p>仅做登录态校验，项目归属与数据校验由 {@link CustomDataSourceService} 完成。</p>
+ * <p>仅做登录态校验，项目团队权限与数据校验由 {@link CustomDataSourceService} 完成。</p>
  */
 @RestController
 @RequestMapping("/api/v2/datasources/custom")
@@ -40,14 +40,13 @@ public class CustomDataSourceController {
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "导入自定义数据", description = "按列映射导入 CSV/Excel/JSON 到指定项目，仅项目所有者可用")
+    @Operation(summary = "导入自定义数据", description = "按列映射导入 CSV/Excel/JSON 到当前团队的指定项目，需 editor/admin")
     public Result<CustomUploadResultVO> upload(@AuthenticationPrincipal User user,
                                                @RequestParam("file") MultipartFile file,
                                                @RequestParam Long projectId,
                                                @RequestParam String columnMapping) {
         checkAuth(user);
-        return Result.success(customDataSourceService.upload(
-                user.getId(), projectId, file, columnMapping));
+        return Result.success(customDataSourceService.upload(projectId, file, columnMapping));
     }
 
     /**

@@ -5,12 +5,13 @@ import com.marketai.backend.ai.datasource.SyncLogger;
 import com.marketai.backend.ai.datasource.custom.CsvFileParser;
 import com.marketai.backend.ai.datasource.custom.ExcelFileParser;
 import com.marketai.backend.ai.datasource.custom.JsonFileParser;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.DataSourceInfo;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.TrendData;
 import com.marketai.backend.mapper.DataSourceMapper;
-import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.impl.CustomDataSourceServiceImpl;
 import com.marketai.backend.vo.datasource.CustomParseResultVO;
 import com.marketai.backend.vo.datasource.CustomUploadResultVO;
@@ -63,7 +64,7 @@ class CustomUploadIntegrationTest {
     private static final long SOURCE_ID = 99L;
 
     @Mock
-    private ProjectMapper projectMapper;
+    private TeamAccessService teamAccessService;
 
     @Mock
     private DataSourceMapper dataSourceMapper;
@@ -81,7 +82,7 @@ class CustomUploadIntegrationTest {
     void setUp() {
         objectMapper = new ObjectMapper();
         service = new CustomDataSourceServiceImpl(
-                projectMapper,
+                teamAccessService,
                 dataSourceMapper,
                 trendDataMapper,
                 objectMapper,
@@ -121,7 +122,7 @@ class CustomUploadIntegrationTest {
                 + "AI写作,88.5,2026/12/02\n";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
+                PROJECT_ID, csvFile(csv), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(2);
         assertThat(result.getImportedRows()).isEqualTo(2);
@@ -166,7 +167,7 @@ class CustomUploadIntegrationTest {
 
         // 第三行 value 非数字，应记入 invalidRows 而不阻断前两行
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, file, mapping("keyword", "value", "date"));
+                PROJECT_ID, file, mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(3);
         assertThat(result.getImportedRows()).isEqualTo(2);
@@ -200,7 +201,7 @@ class CustomUploadIntegrationTest {
                 + "]";
 
         CustomUploadResultVO result = service.upload(
-                OWNER_ID, PROJECT_ID, jsonFile(json), mapping("keyword", "value", "date"));
+                PROJECT_ID, jsonFile(json), mapping("keyword", "value", "date"));
 
         assertThat(result.getTotalRows()).isEqualTo(2);
         assertThat(result.getImportedRows()).isEqualTo(1);
@@ -218,7 +219,7 @@ class CustomUploadIntegrationTest {
     }
 
     private void stubProjectAndSource() {
-        when(projectMapper.selectById(PROJECT_ID))
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
                 .thenReturn(Project.builder().id(PROJECT_ID).userId(OWNER_ID).build());
         when(dataSourceMapper.selectOne(any()))
                 .thenReturn(DataSourceInfo.builder()
