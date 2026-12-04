@@ -44,7 +44,8 @@ watch(
 watch(
   () => props.editable,
   (value) => {
-    editor.value?.setEditable(value)
+    // 第二个参数传 false，避免切换编辑/预览时触发 update 事件造成误标脏
+    editor.value?.setEditable(value, false)
   },
 )
 
