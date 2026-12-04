@@ -256,13 +256,27 @@ onBeforeUnmount(revokeLocalPreview)
             >
               {{ task.error }}
             </p>
-            <p
-              v-else-if="task.status === 'completed' && task.fileName"
-              class="truncate text-[10px] text-neutral-400"
-              :title="task.fileName"
+            <div
+              v-else-if="task.status === 'completed'"
+              class="flex items-center gap-2"
             >
-              {{ task.fileName }}
-            </p>
+              <span
+                class="min-w-0 flex-1 truncate text-[10px] text-neutral-400"
+                :title="task.fileName"
+              >
+                {{ task.fileName || '导出完成' }}
+              </span>
+              <a
+                v-if="task.downloadUrl"
+                :href="task.downloadUrl"
+                :download="task.fileName"
+                target="_blank"
+                rel="noopener"
+                class="flex-shrink-0 text-[10px] font-medium text-brand-500 hover:text-brand-600 dark:text-brand-400 dark:hover:text-brand-300"
+              >
+                下载
+              </a>
+            </div>
           </li>
         </ul>
       </section>

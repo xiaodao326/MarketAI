@@ -3,6 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 import { useWebSocket } from '@vueuse/core'
 import { reportApi } from '@/api/report'
 import type { ExportFormat, ExportOptions, ExportTask } from '@/types/report'
+import { toast } from '@/utils/feedback'
 
 /** 轮询兜底间隔：WS 断开或消息丢失时仍能恢复任务状态 */
 const POLL_INTERVAL_MS = 3000
@@ -39,6 +40,8 @@ export function useReportExport(reportId: Ref<number>): UseReportExportReturn {
   // 已触发过下载的任务，避免 WS 与轮询重复打开下载页
   const downloaded = new Set<number>()
   let pollTimer: ReturnType<typeof setInterval> | null = null
+  // 轮询请求进行中标记，避免慢请求与下一次 3 秒 tick 重叠
+  let polling = false
   let disposed = false
 
   // token 为空时不建立连接，避免无效握手
@@ -66,9 +69,14 @@ export function useReportExport(reportId: Ref<number>): UseReportExportReturn {
 
   function triggerDownload(task: ExportTask): void {
     if (!task.downloadUrl || downloaded.has(task.taskId)) return
-    downloaded.add(task.taskId)
     // 下载地址是相对路径，拼接站点 origin 后在新标签页打开
-    window.open(new URL(task.downloadUrl, window.location.origin).toString(), '_blank')
+    const opened = window.open(new URL(task.downloadUrl, window.location.origin).toString(), '_blank')
+    if (opened) {
+      downloaded.add(task.taskId)
+      return
+    }
+    // 非用户手势触发的 window.open 常被拦截；不标记已下载，用户可改用列表中的手动下载
+    toast.info('自动下载被浏览器拦截，请点击下载')
   }
 
   function updateFromMessage(message: ExportProgressPatch): void {
@@ -89,23 +97,30 @@ export function useReportExport(reportId: Ref<number>): UseReportExportReturn {
   }
 
   async function pollActive(): Promise<void> {
-    if (disposed) return
+    if (disposed || polling) return
     const pending = tasks.value.filter(isActiveTask)
     if (!pending.length) {
       stopPolling()
       return
     }
+    polling = true
     const id = reportId.value
-    await Promise.all(
-      pending.map(async (task) => {
-        try {
-          const latest = await reportApi.getExportTask(id, task.taskId)
-          updateFromMessage(latest)
-        } catch {
-          // 单次查询失败不终止轮询，下一轮继续重试
-        }
-      }),
-    )
+    try {
+      await Promise.all(
+        pending.map(async (task) => {
+          try {
+            const latest = await reportApi.getExportTask(id, task.taskId)
+            // 请求返回时组件可能已卸载，不再触发状态更新与自动下载
+            if (disposed) return
+            updateFromMessage(latest)
+          } catch {
+            // 单次查询失败不终止轮询，下一轮继续重试
+          }
+        }),
+      )
+    } finally {
+      polling = false
+    }
   }
 
   async function start(format: ExportFormat, options: ExportOptions): Promise<void> {
