@@ -59,18 +59,62 @@ class SharePublicControllerTest {
     }
 
     @Test
-    @DisplayName("IP 优先取 X-Forwarded-For 首个值")
-    void shouldUseFirstForwardedForIp() {
+    @DisplayName("伪造的 X-Forwarded-For 首值被忽略，使用代理追加的最后一跳")
+    void shouldIgnoreSpoofedFirstForwardedForValue() {
         MockHttpServletRequest request = request("10.0.0.1", UA, REFERER);
-        request.addHeader("X-Forwarded-For", "203.0.113.9, 10.0.0.1");
+        // 攻击者伪造首值，真实客户端地址由可信代理追加在末尾
+        request.addHeader("X-Forwarded-For", "1.1.1.1, 203.0.113.9");
         when(shareService.renderPublic(TOKEN, null, "203.0.113.9", UA, REFERER))
                 .thenReturn(ShareRenderVO.builder().id(1L).build());
 
         controller.view(TOKEN, null, request);
 
-        // Mockito 校验调用参数；若不匹配则返回 null 导致断言失败
         org.mockito.Mockito.verify(shareService)
                 .renderPublic(TOKEN, null, "203.0.113.9", UA, REFERER);
+    }
+
+    @Test
+    @DisplayName("X-Real-IP 优先于 X-Forwarded-For")
+    void shouldPreferRealIpHeader() {
+        MockHttpServletRequest request = request("10.0.0.1", UA, REFERER);
+        request.addHeader("X-Real-IP", "198.51.100.5");
+        request.addHeader("X-Forwarded-For", "1.1.1.1, 203.0.113.9");
+        when(shareService.renderPublic(TOKEN, null, "198.51.100.5", UA, REFERER))
+                .thenReturn(ShareRenderVO.builder().id(1L).build());
+
+        controller.view(TOKEN, null, request);
+
+        org.mockito.Mockito.verify(shareService)
+                .renderPublic(TOKEN, null, "198.51.100.5", UA, REFERER);
+    }
+
+    @Test
+    @DisplayName("无 X-Real-IP 时取 X-Forwarded-For 最后一个非空跳")
+    void shouldUseLastForwardedForHop() {
+        MockHttpServletRequest request = request("10.0.0.1", UA, REFERER);
+        request.addHeader("X-Forwarded-For", "1.1.1.1, 10.0.0.1, 203.0.113.9");
+        when(shareService.renderPublic(TOKEN, null, "203.0.113.9", UA, REFERER))
+                .thenReturn(ShareRenderVO.builder().id(1L).build());
+
+        controller.view(TOKEN, null, request);
+
+        org.mockito.Mockito.verify(shareService)
+                .renderPublic(TOKEN, null, "203.0.113.9", UA, REFERER);
+    }
+
+    @Test
+    @DisplayName("解析出的 IP 截断到 45 字符")
+    void shouldTruncateLongIp() {
+        String longIp = "1".repeat(60);
+        MockHttpServletRequest request = request("10.0.0.1", UA, REFERER);
+        request.addHeader("X-Real-IP", longIp);
+        when(shareService.renderPublic(TOKEN, null, "1".repeat(45), UA, REFERER))
+                .thenReturn(ShareRenderVO.builder().id(1L).build());
+
+        controller.view(TOKEN, null, request);
+
+        org.mockito.Mockito.verify(shareService)
+                .renderPublic(TOKEN, null, "1".repeat(45), UA, REFERER);
     }
 
     @Test

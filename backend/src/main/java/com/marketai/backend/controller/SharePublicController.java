@@ -25,6 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "公开分享", description = "无需登录的只读分享页")
 public class SharePublicController {
 
+    /** 与 report_share_access_logs.ip 列宽保持一致 */
+    private static final int IP_MAX_LENGTH = 45;
+
     private final ShareLinkService shareLinkService;
 
     @GetMapping("/{token}")
@@ -44,16 +47,36 @@ public class SharePublicController {
     }
 
     /**
-     * 优先取 X-Forwarded-For 首个地址，否则使用连接远端地址。
+     * 解析客户端 IP，只信任代理写入的地址。
+     *
+     * <p>Nginx 会设置 X-Real-IP=$remote_addr，并追加 X-Forwarded-For；
+     * 客户端可伪造 X-Forwarded-For 首值，因此优先 X-Real-IP，其次取 XFF 最后一跳
+     * （可信代理追加的地址），最后回退 remote addr。截断到列宽，避免撞库绕过限流。</p>
      */
     private String resolveIp(HttpServletRequest request) {
+        String realIp = request.getHeader("X-Real-IP");
+        if (StringUtils.hasText(realIp)) {
+            return truncateIp(realIp.trim());
+        }
+
         String forwarded = request.getHeader("X-Forwarded-For");
         if (StringUtils.hasText(forwarded)) {
-            String first = forwarded.split(",")[0].trim();
-            if (StringUtils.hasText(first)) {
-                return first;
+            String[] hops = forwarded.split(",");
+            for (int i = hops.length - 1; i >= 0; i--) {
+                String hop = hops[i].trim();
+                if (StringUtils.hasText(hop)) {
+                    return truncateIp(hop);
+                }
             }
         }
-        return request.getRemoteAddr();
+
+        return truncateIp(request.getRemoteAddr());
+    }
+
+    private String truncateIp(String ip) {
+        if (ip == null || ip.length() <= IP_MAX_LENGTH) {
+            return ip;
+        }
+        return ip.substring(0, IP_MAX_LENGTH);
     }
 }

@@ -153,7 +153,8 @@ public class ShareLinkService {
                 throw new BusinessException(ResultCode.SHARE_PASSWORD_REQUIRED);
             }
             rateLimiter.checkAllowed(token, ip);
-            if (!passwordEncoder.matches(password, report.getSharePassword())) {
+            // 设置密码时已去除首尾空白，校验时保持一致
+            if (!passwordEncoder.matches(password.trim(), report.getSharePassword())) {
                 rateLimiter.recordFailure(token, ip);
                 writeLog(report, token, ip, userAgent, referer, STATUS_PASSWORD_INVALID);
                 throw new BusinessException(ResultCode.SHARE_PASSWORD_INVALID);
@@ -212,11 +213,17 @@ public class ShareLinkService {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
-        if (raw.length() < PASSWORD_MIN_LENGTH || raw.length() > PASSWORD_MAX_LENGTH) {
+        // 统一去除首尾空白，纯空白密码等价于空密码会创建永远无法打开的分享，直接拒绝
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "分享密码不能为空白字符");
+        }
+        if (trimmed.length() < PASSWORD_MIN_LENGTH || trimmed.length() > PASSWORD_MAX_LENGTH) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
                     "分享密码长度应为 4-64 个字符");
         }
-        return passwordEncoder.encode(raw);
+        return passwordEncoder.encode(trimmed);
     }
 
     /**

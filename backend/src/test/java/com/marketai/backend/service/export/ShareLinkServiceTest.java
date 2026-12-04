@@ -163,6 +163,52 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    @DisplayName("纯空白密码返回 400，避免创建永远无法打开的分享")
+    void shouldRejectWhitespaceOnlyPassword() {
+        Report report = report();
+        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+
+        ShareCreateRequest request = new ShareCreateRequest();
+        request.setPassword("    ");
+
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", 400);
+
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(reportMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("设置密码时去除首尾空白后再 BCrypt 编码")
+    void shouldTrimPasswordBeforeEncoding() {
+        Report report = report();
+        when(reportMapper.selectById(REPORT_ID)).thenReturn(report);
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+        when(passwordEncoder.encode("secret")).thenReturn(PASSWORD_HASH);
+
+        ShareCreateRequest request = new ShareCreateRequest();
+        request.setPassword("  secret  ");
+
+        service.create(USER_ID, REPORT_ID, request);
+
+        verify(passwordEncoder).encode("secret");
+    }
+
+    @Test
+    @DisplayName("校验密码时同样去除首尾空白")
+    void shouldTrimPasswordBeforeMatch() {
+        when(reportMapper.selectOne(any())).thenReturn(sharedReport(true));
+        when(passwordEncoder.matches("secret", PASSWORD_HASH)).thenReturn(true);
+        when(renderService.renderForShare(any(Report.class), any(ReportBlockValidator.class)))
+                .thenReturn(ShareRenderVO.builder().id(REPORT_ID).build());
+
+        service.renderPublic(TOKEN, "  secret  ", IP, "ua", "referer");
+
+        verify(passwordEncoder).matches("secret", PASSWORD_HASH);
+    }
+
+    @Test
     @DisplayName("权限非 view 时返回 400")
     void shouldRejectNonViewPermission() {
         when(reportMapper.selectById(REPORT_ID)).thenReturn(report());
