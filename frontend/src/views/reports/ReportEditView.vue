@@ -137,6 +137,8 @@ function handleShare(): void {
 
 /** 全局快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+Z 撤销，加 Shift 重做 */
 function handleKeydown(event: KeyboardEvent): void {
+  // 只读模式（预览/移动端）不处理任何编辑快捷键，也不拦截浏览器默认行为
+  if (!editable.value) return
   if (!event.metaKey && !event.ctrlKey) return
   const key = event.key.toLowerCase()
   if (key === 's') {
