@@ -37,6 +37,12 @@ const FALLBACK_ITEMS: OpportunityItem[] = [
   { title: '团队协作分享', impact: 3, effort: 4 },
 ]
 
+/** 标题优先使用 config.title，留空时回退默认文案 */
+const heading = computed(() => {
+  const value = props.config.title
+  return typeof value === 'string' && value.trim() !== '' ? value : '机会矩阵'
+})
+
 const items = computed<OpportunityItem[]>(() => {
   const raw = props.data.items
   if (!Array.isArray(raw)) return FALLBACK_ITEMS
@@ -78,7 +84,7 @@ const quadrants = computed<Quadrant[]>(() => {
 <template>
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
     <div class="flex items-center justify-between gap-3">
-      <p class="text-sm font-medium text-neutral-700">机会矩阵</p>
+      <p class="text-sm font-medium text-neutral-700">{{ heading }}</p>
       <div class="flex gap-3 text-[11px] text-neutral-400">
         <span>纵轴：影响</span>
         <span>横轴：成本</span>

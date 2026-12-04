@@ -11,6 +11,11 @@ defineProps<{
 <template>
   <div class="rounded-lg border border-neutral-200 bg-white p-4">
     <p class="mb-3 text-sm font-medium text-neutral-700">趋势图</p>
-    <ReportChart type="line" :config="config" :data="data" />
+    <ReportChart
+      type="line"
+      :config="config"
+      :data="data"
+      :area="config.chartType === 'area'"
+    />
   </div>
 </template>

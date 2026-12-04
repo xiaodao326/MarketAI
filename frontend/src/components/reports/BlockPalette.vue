@@ -35,6 +35,7 @@ function handleAdd(type: ReportBlockType): void {
       :group="{ name: 'report-blocks', pull: 'clone', put: false }"
       :sort="false"
       :clone="cloneDefinition"
+      ghost-class="block-ghost"
       :disabled="disabled"
       @start="emit('drag-start')"
     >

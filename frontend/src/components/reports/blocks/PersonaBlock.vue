@@ -37,6 +37,12 @@ const FALLBACK_PERSONAS: PersonaItem[] = [
   },
 ]
 
+/** 标题优先使用 config.title，留空时回退默认文案 */
+const heading = computed(() => {
+  const value = props.config.title
+  return typeof value === 'string' && value.trim() !== '' ? value : '用户画像'
+})
+
 const personas = computed<PersonaItem[]>(() => {
   const raw = props.data.personas
   if (!Array.isArray(raw)) return FALLBACK_PERSONAS
@@ -55,7 +61,7 @@ const personas = computed<PersonaItem[]>(() => {
 
 <template>
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
-    <p class="text-sm font-medium text-neutral-700">用户画像</p>
+    <p class="text-sm font-medium text-neutral-700">{{ heading }}</p>
 
     <div class="mt-4 grid gap-4 sm:grid-cols-2">
       <div

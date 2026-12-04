@@ -33,6 +33,12 @@ const score = computed(() => {
   return clamp(Math.round(raw), 0, 100)
 })
 
+/** 配置了数据源 ID 时在标题旁展示 */
+const dataSourceId = computed(() => {
+  const value = props.config.dataSourceId
+  return typeof value === 'string' ? value.trim() : ''
+})
+
 const breakdown = computed<ScoreItem[]>(() => {
   const raw = props.data.breakdown
   if (!Array.isArray(raw)) return FALLBACK_BREAKDOWN
@@ -53,7 +59,15 @@ const dashOffset = computed(() => CIRCUMFERENCE * (1 - score.value / 100))
 
 <template>
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
-    <p class="text-sm font-medium text-neutral-700">综合评分</p>
+    <div class="flex items-center justify-between gap-3">
+      <p class="text-sm font-medium text-neutral-700">综合评分</p>
+      <span
+        v-if="dataSourceId"
+        class="flex-shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand-600 dark:bg-brand-500/10 dark:text-brand-300"
+      >
+        数据源 #{{ dataSourceId }}
+      </span>
+    </div>
 
     <div class="mt-4 flex flex-col items-center gap-6 sm:flex-row">
       <!-- 环形分数 -->

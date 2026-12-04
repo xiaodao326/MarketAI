@@ -9,6 +9,8 @@ const props = defineProps<{
   type: ChartType
   config: Record<string, unknown>
   data: Record<string, unknown>
+  /** 折线图是否使用面积填充 */
+  area?: boolean
 }>()
 
 const chartEl = ref<HTMLDivElement>()
@@ -261,7 +263,7 @@ function buildOption(): EChartsCoreOption {
           itemStyle: { color, borderRadius: [4, 4, 0, 0] },
         }
       }
-      return {
+      const line = {
         name: s.name,
         type: 'line',
         smooth: true,
@@ -272,6 +274,11 @@ function buildOption(): EChartsCoreOption {
         emphasis: { showSymbol: true, scale: 1.5 },
         itemStyle: { color },
         lineStyle: { color, width: 2.5 },
+      }
+      // 仅面积图补充渐变填充，折线图保持纯线条
+      if (!props.area) return line
+      return {
+        ...line,
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: color + '28' },

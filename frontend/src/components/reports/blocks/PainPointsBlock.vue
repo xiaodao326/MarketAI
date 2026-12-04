@@ -41,6 +41,19 @@ const FALLBACK_ITEMS: PainItem[] = [
   },
 ]
 
+/** 标题优先使用 config.title，留空时回退默认文案 */
+const heading = computed(() => {
+  const value = props.config.title
+  return typeof value === 'string' && value.trim() !== '' ? value : '用户痛点'
+})
+
+/** config.maxItems 为数字时限制展示条数，范围 1–50 */
+const maxItems = computed<number | null>(() => {
+  const value = props.config.maxItems
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.min(50, Math.max(1, Math.round(value)))
+})
+
 const items = computed<PainItem[]>(() => {
   const raw = props.data.items
   if (!Array.isArray(raw)) return FALLBACK_ITEMS
@@ -49,7 +62,8 @@ const items = computed<PainItem[]>(() => {
     severity: typeof item.severity === 'number' ? clampSeverity(item.severity) : 0,
     description: typeof item.description === 'string' ? item.description : '',
   }))
-  return parsed.length > 0 ? parsed : FALLBACK_ITEMS
+  if (parsed.length === 0) return FALLBACK_ITEMS
+  return maxItems.value === null ? parsed : parsed.slice(0, maxItems.value)
 })
 
 /** 严重度颜色：越严重越偏红 */
@@ -62,7 +76,7 @@ function severityBarClass(severity: number): string {
 
 <template>
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
-    <p class="text-sm font-medium text-neutral-700">用户痛点</p>
+    <p class="text-sm font-medium text-neutral-700">{{ heading }}</p>
 
     <ul class="mt-4 space-y-4">
       <li v-for="(item, index) in items" :key="`${item.title}-${index}`">
