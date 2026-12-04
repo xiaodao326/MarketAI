@@ -38,6 +38,9 @@ public class SecurityConfig {
                 ).permitAll()
                 // WebSocket 握手由 WebSocketAuthInterceptor 负责认证
                 .requestMatchers("/ws/**").permitAll()
+                // 公开分享页与导出下载：分享依赖 shareToken，下载依赖不可猜的 downloadToken
+                .requestMatchers("/api/v2/share/**",
+                        "/api/v2/reports/exports/*/download").permitAll()
                 // 其余需要认证
                 .anyRequest().authenticated()
             )
