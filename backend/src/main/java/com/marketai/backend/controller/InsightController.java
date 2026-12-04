@@ -2,8 +2,10 @@ package com.marketai.backend.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.marketai.backend.common.Result;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.insight.CreateInsightRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.InsightService;
 import com.marketai.backend.vo.insight.CreateInsightResponse;
 import com.marketai.backend.vo.insight.InsightReportSummaryVO;
@@ -29,6 +31,7 @@ public class InsightController {
     private final InsightService insightService;
 
     @PostMapping
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "创建分析任务", description = "立即返回 taskId，后台异步处理")
     public Result<CreateInsightResponse> create(
             @Valid @RequestBody CreateInsightRequest request,

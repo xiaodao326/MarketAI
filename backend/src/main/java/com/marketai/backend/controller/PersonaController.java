@@ -2,9 +2,11 @@ package com.marketai.backend.controller;
 
 import com.marketai.backend.ai.persona.dto.PersonaGenerateRequest;
 import com.marketai.backend.common.Result;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.persona.CreatePersonaRequest;
 import com.marketai.backend.dto.persona.UpdatePersonaRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.PersonaService;
 import com.marketai.backend.vo.persona.CreatePersonaTaskResponse;
 import com.marketai.backend.vo.persona.PersonaTaskStatusVO;
@@ -29,6 +31,7 @@ public class PersonaController {
     private final PersonaService personaService;
 
     @PostMapping("/generate")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "触发 AI 生成画像", description = "异步任务,立即返回 taskId")
     public Result<CreatePersonaTaskResponse> generate(
             @Valid @RequestBody PersonaGenerateRequest request,
@@ -61,6 +64,7 @@ public class PersonaController {
     }
 
     @PostMapping
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "手动创建画像")
     public Result<PersonaVO> create(
             @Valid @RequestBody CreatePersonaRequest request,
@@ -69,6 +73,7 @@ public class PersonaController {
     }
 
     @PutMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "更新画像", description = "部分字段更新,只传需要修改的字段")
     public Result<PersonaVO> update(
             @PathVariable Long id,
@@ -78,6 +83,7 @@ public class PersonaController {
     }
 
     @DeleteMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "删除画像")
     public Result<Void> delete(
             @PathVariable Long id,

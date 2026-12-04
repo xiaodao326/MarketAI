@@ -1,20 +1,25 @@
-package com.marketai.backend.service;
+package com.marketai.backend.service.impl;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.marketai.backend.ai.insight.InsightAnalyzer;
 import com.marketai.backend.ai.insight.InsightTaskQueue;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.insight.CreateInsightRequest;
 import com.marketai.backend.entity.AnalysisTask;
+import com.marketai.backend.entity.InsightReport;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.AnalysisTaskMapper;
 import com.marketai.backend.mapper.InsightReportMapper;
 import com.marketai.backend.mapper.ProjectMapper;
-import com.marketai.backend.service.impl.InsightServiceImpl;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.vo.insight.CreateInsightResponse;
+import com.marketai.backend.vo.insight.InsightReportVO;
+import com.marketai.backend.vo.insight.TaskStatusVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -42,6 +47,7 @@ class InsightServiceImplTest {
     @Mock private ProjectMapper       projectMapper;
     @Mock private InsightTaskQueue    taskQueue;
     @Mock private InsightAnalyzer     analyzer;
+    @Mock private TeamAccessService   teamAccessService;
 
     @InjectMocks
     private InsightServiceImpl insightService;
@@ -64,6 +70,7 @@ class InsightServiceImplTest {
         project = new Project();
         project.setId(PROJECT_ID);
         project.setUserId(USER_ID);
+        project.setTeamId(100L);
         project.setName("测试项目");
         project.setIndustry("企业服务");
         project.setTargetMarket("中国");
@@ -77,9 +84,9 @@ class InsightServiceImplTest {
     class CreateTaskTest {
 
         @Test
-        @DisplayName("正常创建 — 返回 taskId 和 pending 状态")
+        @DisplayName("团队编辑者正常创建 — 返回 taskId 和 pending 状态")
         void shouldCreateTaskAndReturnPending() {
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(taskMapper.countActiveTasks(USER_ID, "insight")).thenReturn(0);
             when(taskMapper.insert(any())).thenReturn(1);
             doNothing().when(taskQueue).enqueue(any());
@@ -94,10 +101,12 @@ class InsightServiceImplTest {
             assertThat(resp.getStatus()).isEqualTo("pending");
             assertThat(resp.getEstimatedSeconds()).isEqualTo(60);
 
+            // 项目权限走团队校验, 写操作要求编辑者角色
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.EDITOR);
             // 验证任务入队
             verify(taskQueue).enqueue(any());
 
-            // 验证持久化的任务字段
+            // 验证持久化的任务字段: userId 仅记录任务创建者
             ArgumentCaptor<AnalysisTask> captor = ArgumentCaptor.forClass(AnalysisTask.class);
             verify(taskMapper).insert(captor.capture());
             AnalysisTask saved = captor.getValue();
@@ -110,7 +119,7 @@ class InsightServiceImplTest {
         @Test
         @DisplayName("估算时间 — lite=30s, standard=60s, full=120s")
         void shouldReturnCorrectEstimatedSeconds() {
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(taskMapper.countActiveTasks(USER_ID, "insight")).thenReturn(0);
             when(taskMapper.insert(any())).thenReturn(1);
 
@@ -128,7 +137,8 @@ class InsightServiceImplTest {
         @Test
         @DisplayName("项目不存在 — 抛出 PROJECT_NOT_FOUND")
         void shouldThrowWhenProjectNotFound() {
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(null);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                    .thenThrow(new BusinessException(ResultCode.PROJECT_NOT_FOUND));
 
             CreateInsightRequest req = new CreateInsightRequest();
             req.setProjectId(PROJECT_ID);
@@ -140,12 +150,10 @@ class InsightServiceImplTest {
         }
 
         @Test
-        @DisplayName("其他用户的项目 — 抛出 PROJECT_FORBIDDEN")
-        void shouldThrowWhenProjectBelongsToOtherUser() {
-            Project otherProject = new Project();
-            otherProject.setId(PROJECT_ID);
-            otherProject.setUserId(999L); // 其他用户
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(otherProject);
+        @DisplayName("跨团队项目 — 抛出 8002")
+        void shouldThrowWhenProjectBelongsToOtherTeam() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
             CreateInsightRequest req = new CreateInsightRequest();
             req.setProjectId(PROJECT_ID);
@@ -153,7 +161,25 @@ class InsightServiceImplTest {
 
             assertThatThrownBy(() -> insightService.createTask(req, user))
                     .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining(ResultCode.PROJECT_FORBIDDEN.getMessage());
+                    .hasFieldOrPropertyWithValue("code", 8002);
+        }
+
+        @Test
+        @DisplayName("viewer 不能创建任务 — 抛出 8004 且不落库")
+        void shouldRejectViewerCreate() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+            CreateInsightRequest req = new CreateInsightRequest();
+            req.setProjectId(PROJECT_ID);
+            req.setProductDescription("测试");
+
+            assertThatThrownBy(() -> insightService.createTask(req, user))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", 8004);
+
+            verify(taskMapper, never()).insert(any());
+            verify(taskQueue, never()).enqueue(any());
         }
     }
 
@@ -166,7 +192,7 @@ class InsightServiceImplTest {
         @Test
         @DisplayName("并发任务达 3 个 — 抛出 INSIGHT_TASK_LIMIT (429)")
         void shouldThrowWhenActiveTasksReachLimit() {
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(taskMapper.countActiveTasks(USER_ID, "insight")).thenReturn(3);
 
             CreateInsightRequest req = new CreateInsightRequest();
@@ -182,7 +208,7 @@ class InsightServiceImplTest {
         @Test
         @DisplayName("并发任务 2 个 — 可以继续创建")
         void shouldAllowCreationWhenUnderLimit() {
-            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
             when(taskMapper.countActiveTasks(USER_ID, "insight")).thenReturn(2);
             when(taskMapper.insert(any())).thenReturn(1);
 
@@ -191,6 +217,86 @@ class InsightServiceImplTest {
             req.setProductDescription("测试");
 
             assertThatNoException().isThrownBy(() -> insightService.createTask(req, user));
+        }
+    }
+
+    // ── 任务状态 / 报告读取 ────────────────────────────────────
+
+    @Nested
+    @DisplayName("读取接口")
+    class ReadTest {
+
+        @Test
+        @DisplayName("任务状态按团队可见 — 非创建者也能读取")
+        void shouldExposeTaskToTeamMembers() {
+            AnalysisTask task = AnalysisTask.builder()
+                    .id(1L).userId(999L).projectId(PROJECT_ID)
+                    .taskType("insight").status("completed").progress(100)
+                    .resultId(5L)
+                    .build();
+            when(taskMapper.selectById(1L)).thenReturn(task);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER)).thenReturn(project);
+
+            TaskStatusVO vo = insightService.getTaskStatus(1L, user);
+
+            assertThat(vo.getStatus()).isEqualTo("completed");
+            assertThat(vo.getResultId()).isEqualTo(5L);
+            // 任务 userId 不再作为归属校验依据
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.VIEWER);
+        }
+
+        @Test
+        @DisplayName("跨团队任务状态 — 抛出 8002")
+        void shouldRejectTaskFromAnotherTeam() {
+            AnalysisTask task = AnalysisTask.builder()
+                    .id(1L).userId(999L).projectId(PROJECT_ID)
+                    .taskType("insight").status("running")
+                    .build();
+            when(taskMapper.selectById(1L)).thenReturn(task);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER))
+                    .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
+
+            assertThatThrownBy(() -> insightService.getTaskStatus(1L, user))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", 8002);
+        }
+
+        @Test
+        @DisplayName("任务不存在 — 抛出 3001")
+        void shouldRejectMissingTask() {
+            when(taskMapper.selectById(42L)).thenReturn(null);
+
+            assertThatThrownBy(() -> insightService.getTaskStatus(42L, user))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", 3001);
+        }
+
+        @Test
+        @DisplayName("报告按团队可见")
+        void shouldExposeReportToTeamMembers() {
+            InsightReport report = InsightReport.builder()
+                    .id(3L).projectId(PROJECT_ID).title("报告").status("completed")
+                    .createdAt(LocalDateTime.now()).build();
+            when(reportMapper.selectById(3L)).thenReturn(report);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER)).thenReturn(project);
+
+            InsightReportVO vo = insightService.getReport(3L, user);
+
+            assertThat(vo.getId()).isEqualTo(3L);
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.VIEWER);
+        }
+
+        @Test
+        @DisplayName("报告列表按团队可见")
+        void shouldListReportsForTeam() {
+            when(teamAccessService.requireProject(PROJECT_ID, Role.VIEWER)).thenReturn(project);
+            Page<InsightReport> dbPage = new Page<>(1, 10, 0);
+            when(reportMapper.selectPage(any(), any())).thenReturn(dbPage);
+
+            Page<?> result = insightService.listProjectReports(PROJECT_ID, 1, 10, user);
+
+            assertThat(result.getTotal()).isZero();
+            verify(teamAccessService).requireProject(PROJECT_ID, Role.VIEWER);
         }
     }
 

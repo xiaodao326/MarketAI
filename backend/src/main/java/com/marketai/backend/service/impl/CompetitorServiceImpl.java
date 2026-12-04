@@ -9,6 +9,7 @@ import com.marketai.backend.ai.competitor.CompetitorTaskQueue;
 import com.marketai.backend.ai.competitor.dto.CompetitorAnalysisResult;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.competitor.AnalyzeCompetitorsRequest;
 import com.marketai.backend.dto.competitor.UpdateCompetitorRequest;
 import com.marketai.backend.entity.AnalysisTask;
@@ -20,6 +21,7 @@ import com.marketai.backend.mapper.AnalysisTaskMapper;
 import com.marketai.backend.mapper.CompetitorMapper;
 import com.marketai.backend.mapper.CompetitorReportMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.CompetitorService;
 import com.marketai.backend.vo.competitor.AnalyzeCompetitorsResponse;
 import com.marketai.backend.vo.competitor.CompetitorTaskStatusVO;
@@ -56,14 +58,13 @@ public class CompetitorServiceImpl implements CompetitorService {
     private final CompetitorTaskQueue    taskQueue;
     private final CompetitorAnalyzer     analyzer;
     private final ObjectMapper           objectMapper;
+    private final TeamAccessService      teamAccessService;
 
     // ── 对外接口 ──────────────────────────────────────────────
 
     @Override
     public AnalyzeCompetitorsResponse createTask(AnalyzeCompetitorsRequest req, User user) {
-        Project project = projectMapper.selectById(req.getProjectId());
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        Project project = teamAccessService.requireProject(req.getProjectId(), Role.EDITOR);
 
         // 关键前置: 项目必须配置过竞品名单
         if (project.getCompetitors() == null || project.getCompetitors().isEmpty()) {
@@ -106,7 +107,8 @@ public class CompetitorServiceImpl implements CompetitorService {
     public CompetitorTaskStatusVO getTaskStatus(Long taskId, User user) {
         AnalysisTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BusinessException(ResultCode.COMPETITOR_TASK_NOT_FOUND);
-        if (!task.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 任务可见性跟随项目所属团队, 不再限制为任务创建者
+        teamAccessService.requireProject(task.getProjectId(), Role.VIEWER);
 
         return CompetitorTaskStatusVO.builder()
                 .taskId(task.getId())
@@ -119,7 +121,7 @@ public class CompetitorServiceImpl implements CompetitorService {
 
     @Override
     public List<CompetitorVO> listProjectCompetitors(Long projectId, User user) {
-        checkProjectOwnership(projectId, user);
+        teamAccessService.requireProject(projectId, Role.VIEWER);
 
         List<Competitor> list = competitorMapper.selectList(
                 new LambdaQueryWrapper<Competitor>()
@@ -134,7 +136,7 @@ public class CompetitorServiceImpl implements CompetitorService {
     public CompetitorVO getCompetitor(Long id, User user) {
         Competitor c = competitorMapper.selectById(id);
         if (c == null) throw new BusinessException(ResultCode.COMPETITOR_NOT_FOUND);
-        checkProjectOwnership(c.getProjectId(), user);
+        teamAccessService.requireProject(c.getProjectId(), Role.VIEWER);
         return toVO(c);
     }
 
@@ -142,7 +144,7 @@ public class CompetitorServiceImpl implements CompetitorService {
     public CompetitorVO updateCompetitor(Long id, UpdateCompetitorRequest req, User user) {
         Competitor c = competitorMapper.selectById(id);
         if (c == null) throw new BusinessException(ResultCode.COMPETITOR_NOT_FOUND);
-        checkProjectOwnership(c.getProjectId(), user);
+        teamAccessService.requireProject(c.getProjectId(), Role.EDITOR);
 
         if (req.getName() != null) c.setName(req.getName());
         if (req.getLogoUrl() != null) c.setLogoUrl(req.getLogoUrl());
@@ -165,7 +167,7 @@ public class CompetitorServiceImpl implements CompetitorService {
 
     @Override
     public FeatureMatrixVO getFeatureMatrix(Long projectId, User user) {
-        checkProjectOwnership(projectId, user);
+        teamAccessService.requireProject(projectId, Role.VIEWER);
 
         CompetitorReport report = reportMapper.selectOne(
                 new LambdaQueryWrapper<CompetitorReport>().eq(CompetitorReport::getProjectId, projectId));
@@ -186,7 +188,7 @@ public class CompetitorServiceImpl implements CompetitorService {
 
     @Override
     public List<DifferentiationInsightVO> getInsights(Long projectId, User user) {
-        checkProjectOwnership(projectId, user);
+        teamAccessService.requireProject(projectId, Role.VIEWER);
 
         CompetitorReport report = reportMapper.selectOne(
                 new LambdaQueryWrapper<CompetitorReport>().eq(CompetitorReport::getProjectId, projectId));
@@ -335,12 +337,6 @@ public class CompetitorServiceImpl implements CompetitorService {
             map.put(features.get(i), scoreRow.get(i));
         }
         return map;
-    }
-
-    private void checkProjectOwnership(Long projectId, User user) {
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
     }
 
     private CompetitorVO toVO(Competitor c) {

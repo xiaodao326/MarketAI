@@ -10,6 +10,7 @@ import com.marketai.backend.ai.insight.InsightTaskQueue;
 import com.marketai.backend.ai.insight.dto.InsightResult;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.insight.CreateInsightRequest;
 import com.marketai.backend.entity.AnalysisTask;
 import com.marketai.backend.entity.InsightReport;
@@ -18,6 +19,7 @@ import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.AnalysisTaskMapper;
 import com.marketai.backend.mapper.InsightReportMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.InsightService;
 import com.marketai.backend.vo.insight.CreateInsightResponse;
 import com.marketai.backend.vo.insight.InsightReportSummaryVO;
@@ -48,15 +50,14 @@ public class InsightServiceImpl implements InsightService {
     private final InsightTaskQueue    taskQueue;
     private final InsightAnalyzer     analyzer;
     private final ObjectMapper        objectMapper;
+    private final TeamAccessService   teamAccessService;
 
     // ── 对外接口 ──────────────────────────────────────────────
 
     @Override
     public CreateInsightResponse createTask(CreateInsightRequest req, User user) {
-        // 1. 验证项目归属
-        Project project = projectMapper.selectById(req.getProjectId());
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 1. 校验项目属于当前团队且具备编辑权限
+        teamAccessService.requireProject(req.getProjectId(), Role.EDITOR);
 
         // 2. 限流：每用户最多 3 个并发任务
         int active = taskMapper.countActiveTasks(user.getId(), TASK_TYPE);
@@ -99,7 +100,8 @@ public class InsightServiceImpl implements InsightService {
     public TaskStatusVO getTaskStatus(Long taskId, User user) {
         AnalysisTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BusinessException(ResultCode.INSIGHT_TASK_NOT_FOUND);
-        if (!task.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 任务可见性跟随项目所属团队, 不再限制为任务创建者
+        teamAccessService.requireProject(task.getProjectId(), Role.VIEWER);
 
         return TaskStatusVO.builder()
                 .taskId(task.getId())
@@ -115,19 +117,15 @@ public class InsightServiceImpl implements InsightService {
         InsightReport report = reportMapper.selectById(reportId);
         if (report == null) throw new BusinessException(ResultCode.INSIGHT_REPORT_NOT_FOUND);
 
-        // 验证项目归属
-        Project project = projectMapper.selectById(report.getProjectId());
-        if (project == null || !project.getUserId().equals(user.getId()))
-            throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 校验报告所属项目在当前团队内
+        teamAccessService.requireProject(report.getProjectId(), Role.VIEWER);
 
         return toReportVO(report);
     }
 
     @Override
     public Page<InsightReportSummaryVO> listProjectReports(Long projectId, int page, int size, User user) {
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        teamAccessService.requireProject(projectId, Role.VIEWER);
 
         Page<InsightReport> dbPage = reportMapper.selectPage(
                 new Page<>(page, size),

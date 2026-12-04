@@ -10,6 +10,7 @@ import com.marketai.backend.ai.persona.dto.PersonaGenerateRequest;
 import com.marketai.backend.ai.persona.dto.PersonaResult;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.persona.CreatePersonaRequest;
 import com.marketai.backend.dto.persona.UpdatePersonaRequest;
 import com.marketai.backend.entity.AnalysisTask;
@@ -19,6 +20,7 @@ import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.AnalysisTaskMapper;
 import com.marketai.backend.mapper.PersonaMapper;
 import com.marketai.backend.mapper.ProjectMapper;
+import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.service.PersonaService;
 import com.marketai.backend.vo.persona.CreatePersonaTaskResponse;
 import com.marketai.backend.vo.persona.PersonaTaskStatusVO;
@@ -50,14 +52,13 @@ public class PersonaServiceImpl implements PersonaService {
     private final PersonaTaskQueue   taskQueue;
     private final PersonaGenerator   generator;
     private final ObjectMapper       objectMapper;
+    private final TeamAccessService  teamAccessService;
 
     // ── 对外接口 ──────────────────────────────────────────────
 
     @Override
     public CreatePersonaTaskResponse createTask(PersonaGenerateRequest req, User user) {
-        Project project = projectMapper.selectById(req.getProjectId());
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        teamAccessService.requireProject(req.getProjectId(), Role.EDITOR);
 
         int count = req.getCount() != null ? req.getCount() : 4;
         if (count < 3 || count > 5) throw new BusinessException(ResultCode.PERSONA_COUNT_INVALID);
@@ -99,7 +100,8 @@ public class PersonaServiceImpl implements PersonaService {
     public PersonaTaskStatusVO getTaskStatus(Long taskId, User user) {
         AnalysisTask task = taskMapper.selectById(taskId);
         if (task == null) throw new BusinessException(ResultCode.PERSONA_TASK_NOT_FOUND);
-        if (!task.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        // 任务可见性跟随项目所属团队, 不再限制为任务创建者
+        teamAccessService.requireProject(task.getProjectId(), Role.VIEWER);
 
         return PersonaTaskStatusVO.builder()
                 .taskId(task.getId())
@@ -112,7 +114,7 @@ public class PersonaServiceImpl implements PersonaService {
 
     @Override
     public List<PersonaVO> listProjectPersonas(Long projectId, User user) {
-        checkProjectOwnership(projectId, user);
+        teamAccessService.requireProject(projectId, Role.VIEWER);
 
         List<Persona> list = personaMapper.selectList(
                 new LambdaQueryWrapper<Persona>()
@@ -129,13 +131,14 @@ public class PersonaServiceImpl implements PersonaService {
     public PersonaVO getPersona(Long id, User user) {
         Persona p = personaMapper.selectById(id);
         if (p == null) throw new BusinessException(ResultCode.PERSONA_NOT_FOUND);
-        checkProjectOwnership(p.getProjectId(), user);
+        // 读取画像只需项目可见
+        teamAccessService.requireProject(p.getProjectId(), Role.VIEWER);
         return toVO(p);
     }
 
     @Override
     public PersonaVO createPersona(CreatePersonaRequest req, User user) {
-        checkProjectOwnership(req.getProjectId(), user);
+        teamAccessService.requireProject(req.getProjectId(), Role.EDITOR);
 
         Persona p = Persona.builder()
                 .projectId(req.getProjectId())
@@ -162,7 +165,7 @@ public class PersonaServiceImpl implements PersonaService {
     public PersonaVO updatePersona(Long id, UpdatePersonaRequest req, User user) {
         Persona p = personaMapper.selectById(id);
         if (p == null) throw new BusinessException(ResultCode.PERSONA_NOT_FOUND);
-        checkProjectOwnership(p.getProjectId(), user);
+        teamAccessService.requireProject(p.getProjectId(), Role.EDITOR);
 
         if (req.getName() != null) p.setName(req.getName());
         if (req.getRole() != null) p.setRole(req.getRole());
@@ -185,7 +188,7 @@ public class PersonaServiceImpl implements PersonaService {
     public void deletePersona(Long id, User user) {
         Persona p = personaMapper.selectById(id);
         if (p == null) throw new BusinessException(ResultCode.PERSONA_NOT_FOUND);
-        checkProjectOwnership(p.getProjectId(), user);
+        teamAccessService.requireProject(p.getProjectId(), Role.EDITOR);
         personaMapper.deleteById(id);
     }
 
@@ -320,12 +323,6 @@ public class PersonaServiceImpl implements PersonaService {
                         .ne(Persona::getId, keepId)
                         .eq(Persona::getIsPrimary, 1)
                         .set(Persona::getIsPrimary, 0));
-    }
-
-    private void checkProjectOwnership(Long projectId, User user) {
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(user.getId())) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
     }
 
     private PersonaVO toVO(Persona p) {

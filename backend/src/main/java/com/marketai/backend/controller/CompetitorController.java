@@ -1,9 +1,11 @@
 package com.marketai.backend.controller;
 
 import com.marketai.backend.common.Result;
+import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.competitor.AnalyzeCompetitorsRequest;
 import com.marketai.backend.dto.competitor.UpdateCompetitorRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.security.RequireRole;
 import com.marketai.backend.service.CompetitorService;
 import com.marketai.backend.vo.competitor.AnalyzeCompetitorsResponse;
 import com.marketai.backend.vo.competitor.CompetitorTaskStatusVO;
@@ -30,6 +32,7 @@ public class CompetitorController {
     private final CompetitorService competitorService;
 
     @PostMapping("/analyze")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "触发竞品分析", description = "项目必须已配置 competitors 名单")
     public Result<AnalyzeCompetitorsResponse> analyze(
             @Valid @RequestBody AnalyzeCompetitorsRequest request,
@@ -62,6 +65,7 @@ public class CompetitorController {
     }
 
     @PutMapping("/{id}")
+    @RequireRole(Role.EDITOR)
     @Operation(summary = "更新竞品信息", description = "部分字段更新, 只传需要修改的字段")
     public Result<CompetitorVO> update(
             @PathVariable Long id,
