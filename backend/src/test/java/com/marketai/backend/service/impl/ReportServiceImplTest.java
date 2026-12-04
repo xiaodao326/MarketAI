@@ -333,6 +333,24 @@ class ReportServiceImplTest {
     }
 
     @Test
+    @DisplayName("归档时清空分享 token、密码并回到 view 权限")
+    void shouldClearShareSettingsOnArchive() {
+        Report existing = report(1L, USER_ID, 3);
+        existing.setStatus("draft");
+        existing.setShareToken("share-token");
+        existing.setSharePassword("$2a$10$hash");
+        existing.setSharePermission("view");
+        when(reportMapper.selectById(1L)).thenReturn(existing);
+        when(reportMapper.updateById(any(Report.class))).thenReturn(1);
+
+        service.archive(USER_ID, 1L);
+
+        assertThat(existing.getShareToken()).isNull();
+        assertThat(existing.getSharePassword()).isNull();
+        assertThat(existing.getSharePermission()).isEqualTo("view");
+    }
+
+    @Test
     @DisplayName("归档他人报告返回 7002")
     void shouldRejectArchiveForAnotherUser() {
         when(reportMapper.selectById(1L)).thenReturn(report(1L, USER_ID, 1));
@@ -417,6 +435,9 @@ class ReportServiceImplTest {
         assertThat(tableInfo).isNotNull();
         assertThat(updateStrategyOf(tableInfo, "description")).isEqualTo(FieldStrategy.ALWAYS);
         assertThat(updateStrategyOf(tableInfo, "templateCode")).isEqualTo(FieldStrategy.ALWAYS);
+        // 关闭分享/清除密码依赖 null 能真正落库
+        assertThat(updateStrategyOf(tableInfo, "shareToken")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "sharePassword")).isEqualTo(FieldStrategy.ALWAYS);
     }
 
     @Test

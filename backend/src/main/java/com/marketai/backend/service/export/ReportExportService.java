@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.config.ReportExportProperties;
+import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ExportReportRequest;
 import com.marketai.backend.dto.export.ReportExportOptions;
 import com.marketai.backend.dto.export.ReportSnapshot;
@@ -66,6 +67,7 @@ public class ReportExportService {
     private final ReportRenderService renderService;
     private final ObjectMapper objectMapper;
     private final ReportExportProperties properties;
+    private final ShareLinkProperties shareLinkProperties;
     private final ApplicationEventPublisher eventPublisher;
     private final ExecutorService executorService;
     private final Map<String, ReportExporter> exporters;
@@ -78,6 +80,7 @@ public class ReportExportService {
                                List<ReportExporter> exporters,
                                ObjectMapper objectMapper,
                                ReportExportProperties properties,
+                               ShareLinkProperties shareLinkProperties,
                                ApplicationEventPublisher eventPublisher,
                                @Qualifier("reportExportExecutor") ExecutorService executorService) {
         this.reportMapper = reportMapper;
@@ -86,6 +89,7 @@ public class ReportExportService {
         this.renderService = renderService;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.shareLinkProperties = shareLinkProperties;
         this.eventPublisher = eventPublisher;
         this.executorService = executorService;
         // 按格式建立导出器索引；格式重复时保留第一个实现
@@ -160,6 +164,7 @@ public class ReportExportService {
             ReportSnapshot snapshot = readJson(task.getReportSnapshot(), ReportSnapshot.class);
             ReportExportOptions options = readJson(task.getOptions(), ReportExportOptions.class);
             ReportRenderVO rendered = renderService.render(snapshot, options);
+            attachShareUrl(rendered, snapshot);
             updateProgress(task, 30);
 
             ReportExporter exporter = exporters.get(task.getFormat());
@@ -262,6 +267,22 @@ public class ReportExportService {
             merged.setIncludeRawAppendix(requested.getIncludeRawAppendix());
         }
         return merged;
+    }
+
+    /**
+     * 快照携带分享 token 时，在渲染结果上补充完整分享链接，供 Excel 概览等导出器使用。
+     */
+    private void attachShareUrl(ReportRenderVO rendered, ReportSnapshot snapshot) {
+        if (rendered == null || snapshot == null
+                || !StringUtils.hasText(snapshot.getShareToken())) {
+            return;
+        }
+        String base = shareLinkProperties.getBaseUrl() == null
+                ? "" : shareLinkProperties.getBaseUrl();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        rendered.setShareUrl(base + "/share/" + snapshot.getShareToken());
     }
 
     private String normalizeFormat(String format) {

@@ -38,6 +38,9 @@ public class ReportSnapshot {
 
     private Integer version;
 
+    /** 分享 token，导出时用于在概览页输出分享链接 */
+    private String shareToken;
+
     /**
      * 从报告实体构建快照，JSON 列统一经 {@link ReportBlockValidator} 解析与校验。
      */
@@ -54,6 +57,7 @@ public class ReportSnapshot {
                 .settings(validator.readSettings(report.getSettings()))
                 .blocks(validator.parseBlocks(report.getBlocks()))
                 .version(report.getVersion())
+                .shareToken(report.getShareToken())
                 .build();
     }
 }

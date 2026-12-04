@@ -36,6 +36,9 @@ public class ReportRenderVO {
 
     private Integer version;
 
+    /** 分享链接，仅当报告已开启分享时由导出服务填充 */
+    private String shareUrl;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

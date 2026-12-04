@@ -48,9 +48,12 @@ public class Report {
     /** draft/published/archived */
     private String status;
 
+    /** 允许更新为空（关闭分享时清空 token） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String shareToken;
 
-    /** 分享密码 BCrypt 哈希 */
+    /** 分享密码 BCrypt 哈希，允许更新为空（关闭分享/清除密码） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String sharePassword;
 
     /** view/comment/edit */

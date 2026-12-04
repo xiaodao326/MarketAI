@@ -3,6 +3,7 @@ package com.marketai.backend.service.export;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.config.ReportExportProperties;
+import com.marketai.backend.config.ShareLinkProperties;
 import com.marketai.backend.dto.export.ExportReportRequest;
 import com.marketai.backend.dto.export.ReportExportOptions;
 import com.marketai.backend.dto.export.ReportSnapshot;
@@ -25,8 +26,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.context.ApplicationEventPublisher;
 
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -56,6 +61,8 @@ class ReportExportServiceTest {
     private static final Long REPORT_ID = 10L;
     private static final Long TASK_ID = 5L;
     private static final String DOWNLOAD_TOKEN = "download-token";
+    private static final String SHARE_TOKEN = "share-token-43-chars";
+    private static final String SHARE_BASE_URL = "https://app.marketai.test";
 
     @Mock
     private ReportMapper reportMapper;
@@ -81,6 +88,8 @@ class ReportExportServiceTest {
     private ObjectMapper objectMapper;
     private ReportBlockValidator blockValidator;
     private ReportExportTaskService taskService;
+    private ReportExportProperties properties;
+    private ShareLinkProperties shareLinkProperties;
     private ReportExportService service;
 
     @BeforeEach
@@ -89,8 +98,10 @@ class ReportExportServiceTest {
         blockValidator = new ReportBlockValidator(objectMapper);
         taskService = new ReportExportTaskService(taskMapper);
 
-        ReportExportProperties properties = new ReportExportProperties();
+        properties = new ReportExportProperties();
         properties.setStorageDir(storageDir.toString());
+        shareLinkProperties = new ShareLinkProperties();
+        shareLinkProperties.setBaseUrl(SHARE_BASE_URL);
 
         when(pdfExporter.format()).thenReturn("pdf");
         when(pdfExporter.extension()).thenReturn("pdf");
@@ -103,6 +114,7 @@ class ReportExportServiceTest {
                 List.of(pdfExporter),
                 objectMapper,
                 properties,
+                shareLinkProperties,
                 eventPublisher,
                 executor);
     }
@@ -221,6 +233,41 @@ class ReportExportServiceTest {
     }
 
     @Test
+    @DisplayName("快照包含分享 token 时 Excel 概览输出分享链接")
+    void shouldWriteShareUrlIntoExcelOverview() throws Exception {
+        ReportExportTask task = pendingTask(SHARE_TOKEN);
+        task.setFormat("excel");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(task);
+        ReportRenderVO rendered = ReportRenderVO.builder()
+                .id(REPORT_ID)
+                .title("市场分析报告")
+                .blocks(List.of())
+                .version(3)
+                .build();
+        when(renderService.render(any(ReportSnapshot.class), any(ReportExportOptions.class)))
+                .thenReturn(rendered);
+
+        ExcelExporter excelExporter = new ExcelExporter(objectMapper);
+        ReportExportService excelService = new ReportExportService(
+                reportMapper,
+                blockValidator,
+                taskService,
+                renderService,
+                List.of(excelExporter),
+                objectMapper,
+                properties,
+                shareLinkProperties,
+                eventPublisher,
+                executor);
+
+        excelService.runTask(TASK_ID);
+
+        assertThat(task.getStatus()).isEqualTo("completed");
+        assertThat(readOverviewValue(task.getFilePath(), "分享链接"))
+                .isEqualTo(SHARE_BASE_URL + "/share/" + SHARE_TOKEN);
+    }
+
+    @Test
     @DisplayName("其他用户查询任务返回 7011")
     void shouldRejectOtherUsersTask() {
         ReportExportTask task = pendingTask();
@@ -288,6 +335,10 @@ class ReportExportServiceTest {
     }
 
     private ReportExportTask pendingTask() {
+        return pendingTask(null);
+    }
+
+    private ReportExportTask pendingTask(String shareToken) {
         ReportSnapshot snapshot = ReportSnapshot.builder()
                 .reportId(REPORT_ID)
                 .projectId(2L)
@@ -296,6 +347,7 @@ class ReportExportServiceTest {
                 .settings(new ReportSettings())
                 .blocks(List.of())
                 .version(3)
+                .shareToken(shareToken)
                 .build();
         return ReportExportTask.builder()
                 .id(TASK_ID)
@@ -320,6 +372,22 @@ class ReportExportServiceTest {
         task.setFileSize(7L);
         task.setCompletedAt(LocalDateTime.now());
         return task;
+    }
+
+    /** 读取“报告概览”sheet 中指定标签右侧的文本值。 */
+    private String readOverviewValue(String filePath, String label) throws Exception {
+        try (InputStream in = Files.newInputStream(Path.of(filePath));
+             XSSFWorkbook workbook = new XSSFWorkbook(in)) {
+            Sheet sheet = workbook.getSheet("报告概览");
+            for (int i = 0; i <= sheet.getLastRowNum(); i++) {
+                Row row = sheet.getRow(i);
+                if (row != null && row.getCell(0) != null
+                        && label.equals(row.getCell(0).getStringCellValue())) {
+                    return row.getCell(1) == null ? null : row.getCell(1).getStringCellValue();
+                }
+            }
+            return null;
+        }
     }
 
     private String writeJson(Object value) {

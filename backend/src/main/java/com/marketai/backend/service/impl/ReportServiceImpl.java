@@ -162,6 +162,10 @@ public class ReportServiceImpl extends ServiceImpl<ReportMapper, Report> impleme
             return;
         }
         report.setStatus(ARCHIVED_STATUS);
+        // 归档即关闭分享，已有分享链接访问统一返回 7008
+        report.setShareToken(null);
+        report.setSharePassword(null);
+        report.setSharePermission(DEFAULT_SHARE_PERMISSION);
         // 归档同样由数据库刷新 updated_at，保证列表按最近操作排序
         updateById(report);
     }

@@ -427,11 +427,10 @@ public class ExcelExporter implements ReportExporter {
     }
 
     /**
-     * 分享链接：当前 {@link ReportRenderVO} 不携带 shareToken，因此默认不输出；
-     * 后续若 VO 增加分享字段，在这里拼接完整地址即可。
+     * 分享链接：由 {@code ReportExportService} 在渲染后根据快照 token 填充。
      */
     private String shareLink(ReportRenderVO report) {
-        return null;
+        return report == null ? null : report.getShareUrl();
     }
 
     private String toJson(Object value) {
