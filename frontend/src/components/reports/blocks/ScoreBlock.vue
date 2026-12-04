@@ -13,8 +13,10 @@ const props = withDefaults(
     editable: boolean
     /** 预览模式下由设置项控制；编辑模式始终显示 */
     showDataSources?: boolean
+    /** 公开分享页为 false：数据缺失时显示“暂无数据”，不回退示例 */
+    useDemoData?: boolean
   }>(),
-  { showDataSources: true },
+  { showDataSources: true, useDemoData: true },
 )
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,9 +34,11 @@ const FALLBACK_BREAKDOWN: ScoreItem[] = [
   { name: '用户口碑', value: 85 },
 ]
 
-const score = computed(() => {
+const score = computed<number | null>(() => {
   const raw = props.data.score
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 82
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return props.useDemoData ? 82 : null
+  }
   return clamp(Math.round(raw), 0, 100)
 })
 
@@ -45,8 +49,9 @@ const dataSourceId = computed(() => {
 })
 
 const breakdown = computed<ScoreItem[]>(() => {
+  const fallback = props.useDemoData ? FALLBACK_BREAKDOWN : []
   const raw = props.data.breakdown
-  if (!Array.isArray(raw)) return FALLBACK_BREAKDOWN
+  if (!Array.isArray(raw)) return fallback
   const items = raw.filter(isRecord).map((item) => ({
     name: typeof item.name === 'string' && item.name ? item.name : '分项',
     value:
@@ -54,12 +59,12 @@ const breakdown = computed<ScoreItem[]>(() => {
         ? clamp(Math.round(item.value), 0, 100)
         : 0,
   }))
-  return items.length > 0 ? items : FALLBACK_BREAKDOWN
+  return items.length > 0 ? items : fallback
 })
 
 const RADIUS = 52
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
-const dashOffset = computed(() => CIRCUMFERENCE * (1 - score.value / 100))
+const dashOffset = computed(() => CIRCUMFERENCE * (1 - (score.value ?? 0) / 100))
 </script>
 
 <template>
@@ -74,7 +79,7 @@ const dashOffset = computed(() => CIRCUMFERENCE * (1 - score.value / 100))
       </span>
     </div>
 
-    <div class="mt-4 flex flex-col items-center gap-6 sm:flex-row">
+    <div v-if="score !== null" class="mt-4 flex flex-col items-center gap-6 sm:flex-row">
       <!-- 环形分数 -->
       <div class="relative flex-shrink-0">
         <svg width="132" height="132" viewBox="0 0 132 132">
@@ -124,6 +129,13 @@ const dashOffset = computed(() => CIRCUMFERENCE * (1 - score.value / 100))
           </div>
         </div>
       </div>
+    </div>
+
+    <div
+      v-else
+      class="mt-4 flex min-h-[132px] items-center justify-center rounded-lg border border-dashed border-neutral-200 text-sm text-neutral-400"
+    >
+      暂无数据
     </div>
   </div>
 </template>

@@ -14,11 +14,16 @@ interface Quadrant {
   items: OpportunityItem[]
 }
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    /** 公开分享页为 false：数据缺失时显示“暂无数据”，不回退示例 */
+    useDemoData?: boolean
+  }>(),
+  { useDemoData: true },
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -44,14 +49,15 @@ const heading = computed(() => {
 })
 
 const items = computed<OpportunityItem[]>(() => {
+  const fallback = props.useDemoData ? FALLBACK_ITEMS : []
   const raw = props.data.items
-  if (!Array.isArray(raw)) return FALLBACK_ITEMS
+  if (!Array.isArray(raw)) return fallback
   const parsed = raw.filter(isRecord).map((item) => ({
     title: typeof item.title === 'string' && item.title ? item.title : '未命名机会',
     impact: clampLevel(item.impact),
     effort: clampLevel(item.effort),
   }))
-  return parsed.length > 0 ? parsed : FALLBACK_ITEMS
+  return parsed.length > 0 ? parsed : fallback
 })
 
 /** 按影响（纵轴）与成本（横轴）划分四象限 */
@@ -91,7 +97,10 @@ const quadrants = computed<Quadrant[]>(() => {
       </div>
     </div>
 
-    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+    <div
+      v-if="items.length > 0"
+      class="mt-4 grid gap-3 sm:grid-cols-2"
+    >
       <div
         v-for="quadrant in quadrants"
         :key="quadrant.key"
@@ -116,6 +125,13 @@ const quadrants = computed<Quadrant[]>(() => {
           <li v-if="quadrant.items.length === 0" class="text-[11px] text-neutral-400">暂无</li>
         </ul>
       </div>
+    </div>
+
+    <div
+      v-else
+      class="mt-4 flex min-h-[120px] items-center justify-center rounded-lg border border-dashed border-neutral-200 text-sm text-neutral-400"
+    >
+      暂无数据
     </div>
   </div>
 </template>

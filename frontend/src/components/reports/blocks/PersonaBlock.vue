@@ -9,11 +9,16 @@ interface PersonaItem {
   quote: string
 }
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    /** 公开分享页为 false：数据缺失时显示“暂无数据”，不回退示例 */
+    useDemoData?: boolean
+  }>(),
+  { useDemoData: true },
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -44,8 +49,9 @@ const heading = computed(() => {
 })
 
 const personas = computed<PersonaItem[]>(() => {
+  const fallback = props.useDemoData ? FALLBACK_PERSONAS : []
   const raw = props.data.personas
-  if (!Array.isArray(raw)) return FALLBACK_PERSONAS
+  if (!Array.isArray(raw)) return fallback
   const items = raw.filter(isRecord).map((item) => ({
     name: typeof item.name === 'string' && item.name ? item.name : '未命名用户',
     role: typeof item.role === 'string' ? item.role : '',
@@ -55,7 +61,7 @@ const personas = computed<PersonaItem[]>(() => {
       : [],
     quote: typeof item.quote === 'string' ? item.quote : '',
   }))
-  return items.length > 0 ? items : FALLBACK_PERSONAS
+  return items.length > 0 ? items : fallback
 })
 </script>
 
@@ -63,7 +69,10 @@ const personas = computed<PersonaItem[]>(() => {
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
     <p class="text-sm font-medium text-neutral-700">{{ heading }}</p>
 
-    <div class="mt-4 grid gap-4 sm:grid-cols-2">
+    <div
+      v-if="personas.length > 0"
+      class="mt-4 grid gap-4 sm:grid-cols-2"
+    >
       <div
         v-for="(persona, index) in personas"
         :key="`${persona.name}-${index}`"
@@ -100,6 +109,13 @@ const personas = computed<PersonaItem[]>(() => {
           “{{ persona.quote }}”
         </p>
       </div>
+    </div>
+
+    <div
+      v-else
+      class="mt-4 flex min-h-[120px] items-center justify-center rounded-lg border border-dashed border-neutral-200 text-sm text-neutral-400"
+    >
+      暂无数据
     </div>
   </div>
 </template>

@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    /** 公开分享页为 false：数据缺失时显示“暂无数据”，不回退示例 */
+    useDemoData?: boolean
+  }>(),
+  { useDemoData: true },
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -36,9 +41,10 @@ const columns = computed<string[]>(() => {
   return firstRow ? Object.keys(firstRow) : ['指标', '数值', '变化']
 })
 
-/** 空数据渲染两行稳定示例，列名沿用表头 */
+/** 空数据时：编辑/预览渲染两行稳定示例，公开分享页保持为空 */
 const displayRows = computed<Array<Record<string, string | number>>>(() => {
   if (rows.value.length > 0) return rows.value
+  if (!props.useDemoData) return []
   return [1, 2].map((index) => {
     const row: Record<string, string | number> = {}
     columns.value.forEach((column, columnIndex) => {
@@ -67,6 +73,14 @@ const displayRows = computed<Array<Record<string, string | number>>>(() => {
           </tr>
         </thead>
         <tbody>
+          <tr v-if="displayRows.length === 0">
+            <td
+              :colspan="columns.length"
+              class="px-3 py-8 text-center text-sm text-neutral-400"
+            >
+              暂无数据
+            </td>
+          </tr>
           <tr
             v-for="(row, rowIndex) in displayRows"
             :key="rowIndex"

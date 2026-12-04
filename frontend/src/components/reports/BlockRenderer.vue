@@ -28,10 +28,13 @@ const props = withDefaults(
     showLogo?: boolean
     /** 预览模式下的数据来源注释开关；编辑模式由画布传 true */
     showDataSources?: boolean
+    /** 是否在 block.data 为空时回退示例数据；公开分享页传 false，避免展示虚构内容 */
+    useDemoData?: boolean
   }>(),
   {
     showLogo: true,
     showDataSources: true,
+    useDemoData: true,
   },
 )
 
@@ -65,8 +68,8 @@ function resolveComponent(type: string): Component | undefined {
 
 const blockComponent = computed(() => resolveComponent(props.block.type))
 
-/** block.data 为空时由注册表生成稳定示例数据 */
-const resolvedData = computed(() => getPreviewData(props.block))
+/** block.data 为空时：编辑/预览回退示例数据，公开分享页直接使用原始数据 */
+const resolvedData = computed(() => (props.useDemoData ? getPreviewData(props.block) : props.block.data))
 
 /** 封面/评分 block 额外接收展示开关，其他 block 只接收 config/data/editable */
 const extraProps = computed(() => {
@@ -99,6 +102,7 @@ function handleConfigUpdate(patch: Record<string, unknown>): void {
       :config="block.config"
       :data="resolvedData"
       :editable="editable"
+      :use-demo-data="useDemoData"
       v-bind="extraProps"
       @update:config="handleConfigUpdate"
     />

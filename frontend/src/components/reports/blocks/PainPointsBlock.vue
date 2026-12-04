@@ -7,11 +7,16 @@ interface PainItem {
   description: string
 }
 
-const props = defineProps<{
-  config: Record<string, unknown>
-  data: Record<string, unknown>
-  editable: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: Record<string, unknown>
+    data: Record<string, unknown>
+    editable: boolean
+    /** 公开分享页为 false：数据缺失时显示“暂无数据”，不回退示例 */
+    useDemoData?: boolean
+  }>(),
+  { useDemoData: true },
+)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -55,14 +60,15 @@ const maxItems = computed<number | null>(() => {
 })
 
 const items = computed<PainItem[]>(() => {
+  const fallback = props.useDemoData ? FALLBACK_ITEMS : []
   const raw = props.data.items
-  if (!Array.isArray(raw)) return FALLBACK_ITEMS
+  if (!Array.isArray(raw)) return fallback
   const parsed = raw.filter(isRecord).map((item) => ({
     title: typeof item.title === 'string' && item.title ? item.title : '未命名痛点',
     severity: typeof item.severity === 'number' ? clampSeverity(item.severity) : 0,
     description: typeof item.description === 'string' ? item.description : '',
   }))
-  if (parsed.length === 0) return FALLBACK_ITEMS
+  if (parsed.length === 0) return fallback
   return maxItems.value === null ? parsed : parsed.slice(0, maxItems.value)
 })
 
@@ -78,7 +84,7 @@ function severityBarClass(severity: number): string {
   <div class="rounded-lg border border-neutral-200 bg-white p-5">
     <p class="text-sm font-medium text-neutral-700">{{ heading }}</p>
 
-    <ul class="mt-4 space-y-4">
+    <ul v-if="items.length > 0" class="mt-4 space-y-4">
       <li v-for="(item, index) in items" :key="`${item.title}-${index}`">
         <div class="flex items-center justify-between gap-3">
           <p class="text-sm font-medium text-neutral-900">{{ item.title }}</p>
@@ -101,5 +107,12 @@ function severityBarClass(severity: number): string {
         </p>
       </li>
     </ul>
+
+    <div
+      v-else
+      class="mt-4 flex min-h-[120px] items-center justify-center rounded-lg border border-dashed border-neutral-200 text-sm text-neutral-400"
+    >
+      暂无数据
+    </div>
   </div>
 </template>

@@ -19,16 +19,21 @@ import ReportCanvas from '@/components/reports/ReportCanvas.vue'
 import ExportPanel from '@/components/reports/ExportPanel.vue'
 import BlockConfigPanel from '@/components/reports/BlockConfigPanel.vue'
 import TemplateSelector from '@/components/reports/TemplateSelector.vue'
+import ShareDialog from '@/components/reports/ShareDialog.vue'
 import { useReportEditor } from '@/composables/useReportEditor'
 import { useReportStore } from '@/stores/report'
 import { confirm, toast } from '@/utils/feedback'
-import type { ReportTemplate } from '@/types/report'
+import type { ReportTemplate, ShareSettings } from '@/types/report'
 
 const route = useRoute()
 const router = useRouter()
 const reportStore = useReportStore()
 
 const reportId = computed(() => Number(route.params.id))
+
+// 分享状态以报告详情为准，分享弹窗创建/关闭后同步回 store
+const shareToken = computed(() => reportStore.currentReport?.shareToken ?? null)
+const shareHasPassword = computed(() => reportStore.currentReport?.hasSharePassword ?? false)
 
 const {
   blocks,
@@ -71,7 +76,6 @@ const configOpen = computed(() => configBlock.value !== null)
 
 const templateOpen = ref(false)
 const versionOpen = ref(false)
-// 分享弹窗在后续任务接入，先保留开关状态
 const shareOpen = ref(false)
 const aiCommand = ref('')
 const aiInput = ref<HTMLInputElement | null>(null)
@@ -131,7 +135,21 @@ async function handleTemplateSelect(template: ReportTemplate): Promise<void> {
 
 function handleShare(): void {
   shareOpen.value = true
-  toast.info('分享管理将在后续版本接入')
+}
+
+/** 分享创建/修改/关闭后同步报告详情中的分享字段，不触碰未保存的编辑内容 */
+function handleShareUpdated(settings: ShareSettings | null): void {
+  const report = reportStore.currentReport
+  if (!report) return
+  if (settings) {
+    report.shareToken = settings.token
+    report.sharePermission = settings.permission
+    report.hasSharePassword = settings.hasPassword
+  } else {
+    report.shareToken = null
+    report.sharePermission = 'view'
+    report.hasSharePassword = false
+  }
 }
 
 /** 全局快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+Z 撤销，加 Shift 重做 */
@@ -382,6 +400,16 @@ onBeforeRouteLeave(async () => {
       :open="templateOpen"
       @close="templateOpen = false"
       @select="handleTemplateSelect"
+    />
+
+    <!-- 分享管理 -->
+    <ShareDialog
+      :open="shareOpen"
+      :report-id="reportId"
+      :share-token="shareToken"
+      :has-password="shareHasPassword"
+      @close="shareOpen = false"
+      @updated="handleShareUpdated"
     />
 
     <!-- 版本历史弹窗（占位） -->
