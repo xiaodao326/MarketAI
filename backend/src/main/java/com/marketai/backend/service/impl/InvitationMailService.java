@@ -6,8 +6,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.util.HtmlUtils;
 
 import java.io.IOException;
@@ -31,7 +33,10 @@ public class InvitationMailService {
     public void sendInvitation(String toEmail, String teamName, String inviterName,
                                String role, String inviteUrl) {
         JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
-        if (mailSender == null) {
+        // docker compose 会传入空的 SPRING_MAIL_* 变量, 空 host 视为未配置 SMTP
+        boolean hostMissing = mailSender instanceof JavaMailSenderImpl impl
+                && !StringUtils.hasText(impl.getHost());
+        if (mailSender == null || hostMissing) {
             log.info("未配置 SMTP, 跳过邀请邮件: to={}, inviteUrl={}", toEmail, inviteUrl);
             return;
         }

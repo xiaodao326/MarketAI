@@ -179,6 +179,7 @@ public class InvitationServiceImpl implements InvitationService {
                 .eq(TeamMember::getTeamId, team.getId())
                 .eq(TeamMember::getUserId, userId));
         if (member == null) {
+            // 全新成员使用邀请中的角色
             member = TeamMember.builder()
                     .teamId(team.getId())
                     .userId(userId)
@@ -188,9 +189,13 @@ public class InvitationServiceImpl implements InvitationService {
                     .build();
             teamMemberMapper.insert(member);
         } else if (!STATUS_ACTIVE.equals(member.getStatus())) {
-            // invited/removed 重新激活; 已 active 的成员保持原角色, 直接标记邀请已接受
+            // 已有成员行保留当前角色: 管理员可能已在接受前修改过角色,
+            // 旧邀请不应覆盖; 被移除的成员仅当仍有 pending 邀请时才能重新激活
+            if (STATUS_REMOVED.equals(member.getStatus())
+                    && !hasPendingInvitation(team.getId(), invitation.getEmail())) {
+                throw new BusinessException(ResultCode.INVITATION_ALREADY_USED);
+            }
             member.setStatus(STATUS_ACTIVE);
-            member.setRole(invitation.getRole());
             member.setJoinedAt(now);
             member.setRemovedAt(null);
             teamMemberMapper.updateById(member);
@@ -329,6 +334,15 @@ public class InvitationServiceImpl implements InvitationService {
             throw new BusinessException(ResultCode.INVITATION_NOT_FOUND);
         }
         return invitation;
+    }
+
+    /** 团队成员被移除后, 只有仍存在 pending 邀请时才允许通过接受邀请重新激活。 */
+    private boolean hasPendingInvitation(Long teamId, String email) {
+        Long count = invitationMapper.selectCount(new LambdaQueryWrapper<TeamInvitation>()
+                .eq(TeamInvitation::getTeamId, teamId)
+                .eq(TeamInvitation::getEmail, email)
+                .eq(TeamInvitation::getStatus, STATUS_PENDING));
+        return count != null && count > 0;
     }
 
     private void removeInvitedMember(Long teamId, String email) {

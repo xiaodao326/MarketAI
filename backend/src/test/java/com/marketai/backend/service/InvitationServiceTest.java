@@ -36,6 +36,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -48,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -266,10 +268,11 @@ class InvitationServiceTest {
     }
 
     @Test
-    @DisplayName("接受邀请: 邮箱忽略大小写匹配, invited 成员激活并设置激活团队")
+    @DisplayName("接受邀请: 邮箱忽略大小写匹配, invited 成员激活并保留成员行当前角色")
     void shouldAcceptInvitationAndActivateInvitedMember() {
         TeamInvitation invitation = invitation(INVITATION_ID, "alice@example.com", "editor",
                 "pending", LocalDateTime.now().plusDays(3));
+        // 管理员在受邀成员接受前已把角色降为 viewer, 旧邀请中的 editor 不应覆盖
         TeamMember invited = member(TEAM_ID, USER_ID, "viewer", "invited");
         when(userMapper.selectById(USER_ID))
                 .thenReturn(User.builder().id(USER_ID).email("Alice@Example.com").build());
@@ -281,7 +284,7 @@ class InvitationServiceTest {
         TeamVO result = invitationService.accept(USER_ID, invitation.getToken());
 
         assertThat(invited.getStatus()).isEqualTo("active");
-        assertThat(invited.getRole()).isEqualTo("editor");
+        assertThat(invited.getRole()).isEqualTo("viewer");
         assertThat(invited.getJoinedAt()).isNotNull();
         assertThat(invited.getRemovedAt()).isNull();
         assertThat(invitation.getStatus()).isEqualTo("accepted");
@@ -290,9 +293,48 @@ class InvitationServiceTest {
         verify(invitationMapper).updateById(invitation);
         verify(valueOperations).set(Constants.ACTIVE_TEAM_PREFIX + USER_ID, String.valueOf(TEAM_ID));
         assertThat(result.getId()).isEqualTo(TEAM_ID);
-        assertThat(result.getRole()).isEqualTo("editor");
+        assertThat(result.getRole()).isEqualTo("viewer");
         assertThat(result.getActive()).isTrue();
         assertThat(result.getMemberCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("接受邀请: 已 active 成员保持原角色不变")
+    void shouldKeepActiveMemberRoleWhenAccepting() {
+        TeamInvitation invitation = invitation(INVITATION_ID, "alice@example.com", "viewer",
+                "pending", LocalDateTime.now().plusDays(3));
+        TeamMember active = member(TEAM_ID, USER_ID, "editor", "active");
+        when(userMapper.selectById(USER_ID))
+                .thenReturn(User.builder().id(USER_ID).email("alice@example.com").build());
+        when(invitationMapper.selectOne(any())).thenReturn(invitation);
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team());
+        when(teamMemberMapper.selectOne(any())).thenReturn(active);
+        when(teamMemberMapper.selectCount(any())).thenReturn(2L);
+
+        TeamVO result = invitationService.accept(USER_ID, invitation.getToken());
+
+        assertThat(active.getRole()).isEqualTo("editor");
+        assertThat(invitation.getStatus()).isEqualTo("accepted");
+        assertThat(result.getRole()).isEqualTo("editor");
+        verify(teamMemberMapper, never()).updateById(any(TeamMember.class));
+    }
+
+    @Test
+    @DisplayName("成员被移除且邀请已撤销时, 旧邀请链接返回 8009")
+    void shouldRejectAcceptWhenMemberRemovedAndInvitationRevoked() {
+        TeamInvitation invitation = invitation(INVITATION_ID, "alice@example.com", "editor",
+                "revoked", LocalDateTime.now().plusDays(3));
+        TeamMember removed = member(TEAM_ID, USER_ID, "editor", "removed");
+        when(userMapper.selectById(USER_ID))
+                .thenReturn(User.builder().id(USER_ID).email("alice@example.com").build());
+        when(invitationMapper.selectOne(any())).thenReturn(invitation);
+
+        BusinessException error = catchThrowableOfType(
+                () -> invitationService.accept(USER_ID, invitation.getToken()), BusinessException.class);
+
+        assertThat(error.getCode()).isEqualTo(8009);
+        assertThat(removed.getStatus()).isEqualTo("removed");
+        verify(teamMemberMapper, never()).updateById(any(TeamMember.class));
     }
 
     @Test
@@ -436,6 +478,20 @@ class InvitationServiceTest {
         assertThatCode(() -> mailService.sendInvitation("alice@example.com", "团队1", "小明",
                 "editor", "http://localhost:5173/invitation/accept?token=abc"))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("SMTP host 为空时视为未配置, 不创建邮件")
+    void shouldSkipMailWhenHostBlank() {
+        JavaMailSenderImpl sender = spy(new JavaMailSenderImpl());
+        sender.setHost("");
+        when(mailSenderProvider.getIfAvailable()).thenReturn(sender);
+        InvitationMailService mailService = new InvitationMailService(mailSenderProvider, teamProperties);
+
+        assertThatCode(() -> mailService.sendInvitation("alice@example.com", "团队1", "小明",
+                "editor", "http://localhost:5173/invitation/accept?token=abc"))
+                .doesNotThrowAnyException();
+        verify(sender, never()).createMimeMessage();
     }
 
     private void adminContext() {

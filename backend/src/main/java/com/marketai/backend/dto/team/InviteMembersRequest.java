@@ -18,7 +18,8 @@ public class InviteMembersRequest {
 
     @NotEmpty(message = "邀请邮箱不能为空")
     @Size(min = 1, max = 20, message = "每次邀请 1-20 个邮箱")
-    private List<@NotBlank(message = "邮箱不能为空") @Email(message = "邮箱格式不正确") String> emails;
+    private List<@NotBlank(message = "邮箱不能为空") @Email(message = "邮箱格式不正确")
+            @Size(max = 100, message = "邮箱长度不能超过 100 个字符") String> emails;
 
     @NotBlank(message = "角色不能为空")
     @Pattern(regexp = "admin|editor|viewer", message = "角色只能是 admin/editor/viewer")

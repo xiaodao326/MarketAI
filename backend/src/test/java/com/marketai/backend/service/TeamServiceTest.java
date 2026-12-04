@@ -9,10 +9,12 @@ import com.marketai.backend.dto.team.CreateTeamRequest;
 import com.marketai.backend.dto.team.UpdateMemberRoleRequest;
 import com.marketai.backend.dto.team.UpdateTeamRequest;
 import com.marketai.backend.entity.Team;
+import com.marketai.backend.entity.TeamInvitation;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.mapper.TeamInvitationMapper;
 import com.marketai.backend.mapper.TeamMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
@@ -60,6 +62,9 @@ class TeamServiceTest {
     private TeamMemberMapper teamMemberMapper;
 
     @Mock
+    private TeamInvitationMapper teamInvitationMapper;
+
+    @Mock
     private UserMapper userMapper;
 
     @Mock
@@ -82,8 +87,8 @@ class TeamServiceTest {
     void setUp() {
         TeamAccessService teamAccessService =
                 new TeamAccessService(projectMapper, reportMapper, teamMemberMapper);
-        teamService = new TeamServiceImpl(teamMapper, teamMemberMapper, userMapper,
-                teamAccessService, redisTemplate, objectMapper);
+        teamService = new TeamServiceImpl(teamMapper, teamMemberMapper, teamInvitationMapper,
+                userMapper, teamAccessService, redisTemplate, objectMapper);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
 
@@ -259,6 +264,50 @@ class TeamServiceTest {
         assertThat(target.getRemovedAt()).isNotNull();
         verify(teamMemberMapper).updateById(target);
         verify(redisTemplate).delete(Constants.ACTIVE_TEAM_PREFIX + OTHER_USER_ID);
+    }
+
+    @Test
+    @DisplayName("移除受邀成员时撤销其 pending 邀请, 旧邀请链接不能重新加入")
+    void shouldRevokePendingInvitationWhenRemovingInvitedMember() {
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+        TeamMember caller = member(TEAM_ID, USER_ID, "admin", "active");
+        TeamMember target = member(TEAM_ID, OTHER_USER_ID, "viewer", "invited");
+        when(teamMemberMapper.selectOne(any())).thenReturn(caller, target);
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, OWNER_ID));
+        when(userMapper.selectById(OTHER_USER_ID)).thenReturn(
+                User.builder().id(OTHER_USER_ID).email("member@example.com").build());
+        TeamInvitation invitation = invitation(TEAM_ID, "member@example.com", "viewer", "pending");
+        when(teamInvitationMapper.selectList(any())).thenReturn(List.of(invitation));
+
+        teamService.removeMember(USER_ID, TEAM_ID, OTHER_USER_ID);
+
+        assertThat(target.getStatus()).isEqualTo("removed");
+        assertThat(invitation.getStatus()).isEqualTo("revoked");
+        verify(teamInvitationMapper).updateById(invitation);
+    }
+
+    @Test
+    @DisplayName("修改受邀成员角色时同步更新 pending 邀请角色")
+    void shouldUpdatePendingInvitationRoleWhenDemotingInvitedMember() {
+        TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.ADMIN));
+        TeamMember caller = member(TEAM_ID, USER_ID, "admin", "active");
+        TeamMember target = member(TEAM_ID, OTHER_USER_ID, "admin", "invited");
+        when(teamMemberMapper.selectOne(any())).thenReturn(caller, target);
+        // owner 修改受邀 admin 才不会被 8004 拦截
+        when(teamMapper.selectById(TEAM_ID)).thenReturn(team(TEAM_ID, USER_ID));
+        when(userMapper.selectById(OTHER_USER_ID)).thenReturn(
+                User.builder().id(OTHER_USER_ID).email("member@example.com").build());
+        TeamInvitation invitation = invitation(TEAM_ID, "member@example.com", "admin", "pending");
+        when(teamInvitationMapper.selectList(any())).thenReturn(List.of(invitation));
+        UpdateMemberRoleRequest request = new UpdateMemberRoleRequest();
+        request.setRole("viewer");
+
+        teamService.updateRole(USER_ID, TEAM_ID, OTHER_USER_ID, request);
+
+        assertThat(target.getRole()).isEqualTo("viewer");
+        assertThat(invitation.getRole()).isEqualTo("viewer");
+        verify(teamMemberMapper).updateById(target);
+        verify(teamInvitationMapper).updateById(invitation);
     }
 
     @Test
@@ -489,6 +538,20 @@ class TeamServiceTest {
                 .userId(userId)
                 .role(role)
                 .status(status)
+                .build();
+    }
+
+    private TeamInvitation invitation(Long teamId, String email, String role, String status) {
+        return TeamInvitation.builder()
+                .id(100L)
+                .teamId(teamId)
+                .email(email)
+                .role(role)
+                .token("token-100")
+                .invitedByUserId(USER_ID)
+                .status(status)
+                .expiresAt(java.time.LocalDateTime.now().plusDays(7))
+                .createdAt(java.time.LocalDateTime.now())
                 .build();
     }
 }

@@ -11,8 +11,10 @@ import com.marketai.backend.dto.team.CreateTeamRequest;
 import com.marketai.backend.dto.team.UpdateMemberRoleRequest;
 import com.marketai.backend.dto.team.UpdateTeamRequest;
 import com.marketai.backend.entity.Team;
+import com.marketai.backend.entity.TeamInvitation;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.mapper.TeamInvitationMapper;
 import com.marketai.backend.mapper.TeamMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
@@ -50,12 +52,15 @@ public class TeamServiceImpl implements TeamService {
     private static final String STATUS_ACTIVE = "active";
     private static final String STATUS_INVITED = "invited";
     private static final String STATUS_REMOVED = "removed";
+    private static final String STATUS_PENDING = "pending";
+    private static final String STATUS_REVOKED = "revoked";
     private static final String DEFAULT_PLAN = "free";
     /** 默认团队名称前缀(昵称/邮箱)的最大长度, 留出 "的团队" 后缀空间 */
     private static final int DEFAULT_TEAM_NAME_BASE_MAX = 90;
 
     private final TeamMapper teamMapper;
     private final TeamMemberMapper teamMemberMapper;
+    private final TeamInvitationMapper teamInvitationMapper;
     private final UserMapper userMapper;
     private final TeamAccessService teamAccessService;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -188,8 +193,13 @@ public class TeamServiceImpl implements TeamService {
                 && !Objects.equals(caller.getUserId(), team.getOwnerUserId())) {
             throw new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN);
         }
-        target.setRole(roleValue(Role.fromDbValue(request.getRole())));
+        String newRole = roleValue(Role.fromDbValue(request.getRole()));
+        target.setRole(newRole);
         teamMemberMapper.updateById(target);
+        // 受邀成员尚未接受邀请, 同步更新 pending 邀请的角色, 避免接受时恢复旧角色
+        if (STATUS_INVITED.equals(target.getStatus())) {
+            updatePendingInvitationRole(teamId, target.getUserId(), newRole);
+        }
     }
 
     @Override
@@ -214,6 +224,8 @@ public class TeamServiceImpl implements TeamService {
         target.setStatus(STATUS_REMOVED);
         target.setRemovedAt(LocalDateTime.now());
         teamMemberMapper.updateById(target);
+        // 移除成员时撤销其 pending 邀请, 防止通过旧邀请链接重新加入
+        revokePendingInvitations(teamId, target.getUserId());
         clearActiveTeamIfMatches(targetUserId, teamId);
     }
 
@@ -294,6 +306,38 @@ public class TeamServiceImpl implements TeamService {
                 .eq(TeamMember::getTeamId, teamId)
                 .eq(TeamMember::getUserId, userId)
                 .in(TeamMember::getStatus, Arrays.asList(statuses)));
+    }
+
+    /** 撤销目标用户在该团队下所有 pending 邀请。 */
+    private void revokePendingInvitations(Long teamId, Long userId) {
+        List<TeamInvitation> pending = findPendingInvitations(teamId, userId);
+        for (TeamInvitation invitation : pending) {
+            invitation.setStatus(STATUS_REVOKED);
+            teamInvitationMapper.updateById(invitation);
+        }
+    }
+
+    /** 把目标用户在该团队下 pending 邀请的角色改为新角色。 */
+    private void updatePendingInvitationRole(Long teamId, Long userId, String role) {
+        List<TeamInvitation> pending = findPendingInvitations(teamId, userId);
+        for (TeamInvitation invitation : pending) {
+            invitation.setRole(role);
+            teamInvitationMapper.updateById(invitation);
+        }
+    }
+
+    private List<TeamInvitation> findPendingInvitations(Long teamId, Long userId) {
+        User user = userMapper.selectById(userId);
+        if (user == null || !StringUtils.hasText(user.getEmail())) {
+            return List.of();
+        }
+        String email = user.getEmail().trim().toLowerCase(Locale.ROOT);
+        List<TeamInvitation> pending = teamInvitationMapper.selectList(
+                new LambdaQueryWrapper<TeamInvitation>()
+                        .eq(TeamInvitation::getTeamId, teamId)
+                        .eq(TeamInvitation::getEmail, email)
+                        .eq(TeamInvitation::getStatus, STATUS_PENDING));
+        return pending == null ? List.of() : pending;
     }
 
     private int countActiveMembers(Long teamId) {
