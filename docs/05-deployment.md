@@ -1,6 +1,6 @@
 # 05 — 部署指南
 
-> 状态: Phase 1 骨架 | 最后更新: 2026-05-14
+> 状态: Phase 1 骨架 + Phase 2 数据源 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
 
 ## 架构
 
@@ -57,6 +57,22 @@ vim docker/.env
 
   **该密钥一旦用于生产就不能随意更换**：更换后旧密文无法解密，需要重新录入数据源配置。
 
+报告导出与分享相关变量（未配置时使用 `ReportExportProperties` / `ShareLinkProperties` 中的默认值）：
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `MARKETAI_EXPORT_STORAGE_DIR` | `/tmp/marketai-exports` | 导出文件目录；生产 compose 固定为容器内 `/app/exports` |
+| `MARKETAI_EXPORT_RETENTION_DAYS` | `7` | 导出任务与文件保留天数，每天 03:00 清理过期任务 |
+| `MARKETAI_EXPORT_FONT_PATH` | `classpath:fonts/NotoSansSC-Regular.ttf` | PDF/图表中文字体；默认使用 jar 内置字体 |
+| `MARKETAI_EXPORT_FONT_FAMILY` | `Noto Sans SC` | PDF CSS 使用的字体族名 |
+| `MARKETAI_SHARE_BASE_URL` | `http://localhost:5173` | 分享链接的前端地址，**生产必须改为实际域名**，例如 `https://your-domain.com` |
+| `MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS` | `10` | 密码错误尝试上限（同一 token + IP，窗口内） |
+| `MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES` | `15` | 密码错误计数窗口（分钟） |
+
+生产 compose 已把 `MARKETAI_EXPORT_STORAGE_DIR` 设为 `/app/exports`，并将宿主机 `docker/data/exports` 挂载到该目录；容器重启或重建后导出文件仍然保留。该目录已加入 `.gitignore`，建议一并纳入磁盘监控与备份策略（文件默认 7 天后自动清理）。
+
+中文字体 `NotoSansSC-Regular.ttf`（SIL OFL 授权）随 jar 打包在 `backend/src/main/resources/fonts/`，运行镜像不需要安装系统字体。如果改用外部 TTF，请把文件挂载进容器并将 `MARKETAI_EXPORT_FONT_PATH` 指向容器内路径；字体缺失时导出任务会失败并返回明确错误，而不是生成乱码 PDF。
+
 ### 3. 启动服务
 
 ```bash
@@ -102,11 +118,16 @@ server {
     location / {
         proxy_pass http://127.0.0.1:80;
         proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
     }
+
+    # 生产 compose 的前端 Nginx 已转发 /ws/ 并处理 Upgrade；如果跳过前端容器直接代理后端，需要自行补上
 }
 ```
+
+分享访问日志和密码限流依赖可信的客户端 IP：后端优先读取 `X-Real-IP`，其次取 `X-Forwarded-For` 的最后一跳，最后回退 `remoteAddr`。**不要将后端 8080 直接暴露到公网**——否则客户端可以伪造 `X-Real-IP` 绕过按 IP 的密码尝试限流并污染访问日志。生产环境请只暴露前端 80/443，由前端容器内的 Nginx 写入 `X-Real-IP`；如在前面再加 CDN 或负载均衡，需要确保该代理可信并正确覆盖该请求头。
 
 ## 数据备份
 
@@ -174,6 +195,29 @@ docker compose -f docker/docker-compose.yml up -d --build
 - 未执行迁移时，项目的创建/更新/查询会因缺少 `projects.competitor_apps` 列报 `Unknown column 'competitor_apps'`。
 - `base_url` 仅在仍等于旧种子值时更新，不会覆盖管理员自定义的 origin。
 - 已经执行过 2026-12-01 迁移的库仍需执行本脚本；重复执行安全。
+
+### 从 Phase 3 报告升级到导出/分享
+
+`2026-12-04-report-export-share.sql` 新增 `report_export_tasks`（导出任务与下载 token）和 `report_share_access_logs`（分享访问日志）两张表。生产环境关闭了 `spring.sql.init`，**必须在启动新版后端前手动执行**：
+
+```bash
+# 1. 备份数据库（强烈建议）
+docker exec marketai-mysql mysqldump -u root -p marketai > backup_before_export_share.sql
+
+# 2. 手动执行增量迁移（脚本幂等，可重复执行）
+docker exec -i marketai-mysql mysql -u root -p marketai \
+  < backend/src/main/resources/db/migrations/2026-12-04-report-export-share.sql
+
+# 3. 确保导出目录存在并可由容器写入
+mkdir -p docker/data/exports
+
+# 4. 在 docker/.env 中设置 MARKETAI_SHARE_BASE_URL 为实际前端域名
+
+# 5. 再启动新版后端
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+未执行迁移时，创建导出任务或访问分享接口会因缺表报错。`docker/data/exports` 已加入 `.gitignore`；如需调整文件保留期，用 `MARKETAI_EXPORT_RETENTION_DAYS` 覆盖（默认 7 天，每天 03:00 清理）。
 
 ### 常规升级
 

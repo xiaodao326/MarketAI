@@ -1,12 +1,12 @@
 # 03 — API 接口设计规范
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 + Phase 3 报告 | 最后更新: 2026-12-03
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 2.1 真实连接器/自定义上传 + Phase 2.2 数据源管理界面 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
 
 ## 基础约定
 
 | 项目 | 约定 |
 |------|------|
-| 路径前缀 | `/api/v1/*`（Phase 1）/ `/api/v2/datasources`（Phase 2 多数据源） |
+| 路径前缀 | `/api/v1/*`（Phase 1）/ `/api/v2/datasources`（Phase 2 多数据源）/ `/api/v2/reports`、`/api/v2/share`（报告导出与分享） |
 | 请求格式 | `Content-Type: application/json` |
 | 认证方式 | `Authorization: Bearer <jwt_token>` |
 | 日期格式 | `yyyy-MM-dd HH:mm:ss`, 时区 `Asia/Shanghai` |
@@ -41,7 +41,7 @@
 
 ### 业务错误码 (ResultCode)
 
-错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告。
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）。
 
 ```java
 // com.marketai.backend.common.ResultCode
@@ -604,7 +604,7 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 }
 ```
 
-`share_password` 哈希**永不返回**，只通过 `hasSharePassword` 表示是否设置；分享字段本阶段只读。全局 `spring.jackson.default-property-inclusion: non_null` 会省略值为 null 的字段，因此未设置分享 token 时响应中不会出现 `"shareToken": null`。
+`share_password` 哈希**永不返回**，只通过 `hasSharePassword` 表示是否设置；分享链接通过 `/api/v2/reports/{id}/share` 管理（见「报告导出与分享」）。全局 `spring.jackson.default-property-inclusion: non_null` 会省略值为 null 的字段，因此未设置分享 token 时响应中不会出现 `"shareToken": null`。
 
 **blocks 合约**
 
@@ -664,7 +664,175 @@ columnMapping={"keyword":"关键词","value":"数值","date":"日期"}
 
 创建报告时还会返回项目模块错误码：项目不存在 `2001`、无权操作该项目 `2002`。
 
-> 版本快照（`report_versions`）、定时生成（`report_schedules`）与分享访问（`share_token` / `share_password`）本阶段**仅建表/保留字段，尚无 HTTP 接口**。
+### 报告导出与分享 (`/api/v2/reports`、`/api/v2/share`) — Phase 3
+
+报告导出 3 个 HTTP 接口、分享 5 个 HTTP 接口，另有 1 个导出进度 WebSocket。导出与分享创建仅报告所有者可调用；公开路径只有 `/api/v2/share/**` 与 `/api/v2/reports/exports/*/download`，其余仍需 JWT。统一返回 `Result<T>`，成功 `code=0`。
+
+| 方法 | 路径 | 权限 | 说明 |
+|------|------|------|------|
+| POST | `/api/v2/reports/{id}/export` | 报告所有者 | 创建异步导出任务（pdf/ppt/excel） |
+| GET | `/api/v2/reports/{id}/exports/{taskId}` | 报告所有者 | 查询导出任务状态（轮询兜底） |
+| GET | `/api/v2/reports/exports/{token}/download` | 公开（下载 token） | 下载已完成的导出文件 |
+| POST | `/api/v2/reports/{id}/share` | 报告所有者 | 创建分享；已分享时返回现有设置 |
+| PUT | `/api/v2/reports/{id}/share` | 报告所有者 | 更新分享密码/权限 |
+| DELETE | `/api/v2/reports/{id}/share` | 报告所有者 | 关闭分享（清空 token 与密码） |
+| GET | `/api/v2/reports/{id}/share/access-logs` | 报告所有者 | 分页查询分享访问日志 |
+| GET | `/api/v2/share/{token}` | 公开 | 渲染只读分享报告，密码经 `X-Share-Password` 传入 |
+
+#### 创建导出任务
+
+```http
+POST /api/v2/reports/12/export
+Content-Type: application/json
+
+{
+  "format": "pdf",
+  "options": {
+    "showDataSources": true,
+    "showCharts": true,
+    "showLogo": true,
+    "includeRawAppendix": false
+  }
+}
+```
+
+- `format` 必填，仅 `pdf` / `ppt` / `excel`，其他值返回 `7014`；`options` 可省略。
+- `options` 中**显式非 null** 的字段覆盖报告 `settings`；缺省字段回退报告设置；`includeRawAppendix` 默认 `false`。
+- 创建任务时对报告做快照（`projectId/title/description/coverConfig/settings/blocks/version`），worker 只读快照；导出期间的编辑不影响正在生成的文件。前端应在 POST 前先保存报告（`saveNow()`），保存失败不创建任务。
+- 报告不存在返回 `7001`，非所有者返回 `7002`；归档报告仍允许所有者导出。
+- 接口立即返回 `pending`，文件生成在虚拟线程中异步执行：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "taskId": 12,
+    "format": "pdf",
+    "status": "pending",
+    "progress": 0,
+    "expiresAt": "2026-12-11T10:00:00",
+    "createdAt": "2026-12-04T10:00:00"
+  }
+}
+```
+
+`ExportTaskVO` 字段：`taskId`、`format`、`status`、`progress`、`fileName`、`downloadUrl`、`error`、`expiresAt`、`createdAt`、`completedAt`。`downloadUrl` 仅在 `completed` 时返回，`error` 仅在 `failed` 时返回。
+
+#### 任务状态与下载
+
+任务流程：`pending` → `running`（10）→ 渲染（30）→ 导出（60，导出器回调映射到 60–90）→ 写盘（90）→ `completed`（100）；异常置 `failed` 并写 `errorMessage`，`progress` 会持续落库。服务重启时，内存中无法继续的 `pending`/`running` 任务统一标记为 `failed`（提示重新导出）。
+
+```http
+GET /api/v2/reports/12/exports/12
+```
+
+- 仅任务所有者可查，且任务必须属于路径中的报告；否则返回 `7011`。
+- 任务与文件默认保留 **7 天**，每天 03:00 清理过期任务并删除文件。
+
+下载接口：
+
+```http
+GET /api/v2/reports/exports/{downloadToken}/download
+```
+
+- `downloadToken` 为 32 字节 `SecureRandom` 的 Base64 URL 编码（43 字符），**7 天有效但不是一次性**；浏览器重试、重复点击、WS 重连后均可再次下载。
+- 仅 `completed` 且未过期、文件存在时可下载；任务不存在/未完成返回 `7011`，过期返回 `7012`，文件缺失返回 `7013`。
+- 响应 `Content-Type: application/octet-stream`、`Cache-Control: no-store`，文件名使用 RFC 5987：`Content-Disposition: attachment; filename*=UTF-8''...`（中文按 UTF-8 URL 编码，空格为 `%20`）。
+- 服务端实际路径固定为 `{storageDir}/{taskId}.{ext}`，文件名 `{清洗后的标题}_{yyyyMMdd}.{ext}`，不拼接用户输入。
+
+#### 导出进度 WebSocket
+
+端点：`/ws/report-export?token=<JWT>`。握手校验 JWT 签名、Redis 中的 token 一致性与用户状态，失败直接拒绝；进度只推送给任务所有者，不跨用户广播。消息为 JSON 文本：
+
+```json
+{
+  "taskId": 12,
+  "status": "completed",
+  "progress": 100,
+  "fileName": "市场分析_20261204.pdf",
+  "downloadUrl": "/api/v2/reports/exports/{downloadToken}/download",
+  "error": null
+}
+```
+
+前端通过 `useReportExport` 同时使用 WebSocket 与每 3 秒轮询 `GET .../exports/{taskId}` 兜底；任务完成后停止轮询，组件卸载时关闭连接。WS 消息缺失的字段沿用本地已有值，避免覆盖 `format` 等信息。
+
+#### 分享管理
+
+创建请求（`permission` 仅支持 `view`，`password` 可选）：
+
+```http
+POST /api/v2/reports/12/share
+{ "permission": "view", "password": "optional" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "shareUrl": "https://your-domain.com/share/AbCd...",
+    "token": "AbCd...",
+    "permission": "view",
+    "hasPassword": true
+  }
+}
+```
+
+- `shareUrl = marketai.share.base-url + /share/{token}`；生产必须通过 `MARKETAI_SHARE_BASE_URL` 配置实际域名。
+- `permission` 非 `view`（`comment`/`edit`）返回 `400`；本阶段固定只读。
+- 已分享时 POST 直接返回现有设置，不重复生成 token；设置变更走 PUT。
+- token 为 32 字节随机值 Base64 URL 无填充（43 字符），唯一索引冲突时最多重试 3 次。
+- 密码规则：trim 后 4–64 个字符，纯空白或超长返回 `400`；使用 BCrypt 存储，响应只返回 `hasPassword`。
+- 归档报告不允许创建/更新分享，返回 `7008`。
+
+更新语义（PUT）：
+
+- `permission` 为 null/空白时保持；非 `view` 返回 `400`。
+- `password` 为 null 时保持；空字符串清除密码；非空字符串替换为新 BCrypt 哈希。
+- 未分享或报告已归档返回 `7008`。
+
+关闭分享（DELETE）幂等：清空 `share_token`、`share_password`，`share_permission` 回到 `view`。报告归档时也会自动清空分享设置，旧链接随即返回 `7008`。
+
+访问日志：
+
+```http
+GET /api/v2/reports/12/share/access-logs?page=1&size=10
+```
+
+`page` 默认 1，`size` 默认 10、最大 100；返回 `records/total/page/size/pages`，记录字段为 `id`、`ip`、`userAgent`、`referer`、`status`、`createdAt`，按 `createdAt DESC`。`status` 取值 `success` / `password_required` / `password_invalid`。仅报告所有者可查看（不存在 `7001`、非所有者 `7002`）。
+
+#### 公开分享访问
+
+```http
+GET /api/v2/share/{token}
+X-Share-Password: optional
+```
+
+- 返回 `ShareRenderVO`：`id/title/description/coverConfig/settings/blocks/permission/version/createdAt/updatedAt/watermark`；不返回 `userId`、分享 token、密码哈希或其他归属/编辑字段。
+- `blocks[].data` 由服务端按真实项目数据解析；数据为空时返回空数组/空对象，不伪造示例数据。`settings.showCharts=false` 时不渲染图表类 block，`showLogo=false` 时不渲染封面 Logo。
+- token 不存在、已关闭或报告已归档统一返回 `7008`（不泄露报告是否存在），且**未知 token 不写访问日志**。
+- 需要密码但缺少 `X-Share-Password`：返回 `7009`，记录 `password_required` 日志，但不计入失败次数。
+- 密码错误：返回 `7010`，记录 `password_invalid` 日志并计数；同一 `token + IP` 在 15 分钟内错误达到 10 次后返回 `429`（HTTP 200 + `code=429`）。密码正确会清零失败计数并记录 `success` 日志。
+- 响应带 `Cache-Control: no-store`，避免代理缓存带密码保护的报告。
+- 客户端 IP 解析顺序：`X-Real-IP` → `X-Forwarded-For` 最后一跳（可信代理追加的地址）→ `remoteAddr`；截断到 45 字符。**不要直接暴露后端 8080**，否则客户端可伪造请求头绕过按 IP 限流。
+
+#### 导出与分享错误码 (7008–7014)
+
+| 码 | 名称 | 消息 |
+|---|---|---|
+| 7008 | `SHARE_NOT_FOUND` | 分享链接不存在或已关闭 |
+| 7009 | `SHARE_PASSWORD_REQUIRED` | 该分享需要密码 |
+| 7010 | `SHARE_PASSWORD_INVALID` | 分享密码错误 |
+| 7011 | `EXPORT_TASK_NOT_FOUND` | 导出任务不存在 |
+| 7012 | `EXPORT_DOWNLOAD_EXPIRED` | 下载链接已过期 |
+| 7013 | `EXPORT_GENERATION_FAILED` | 报告导出失败 |
+| 7014 | `EXPORT_FORMAT_INVALID` | 不支持的导出格式 |
+
+分享/导出接口还会返回报告模块错误码：报告不存在 `7001`、无权操作该报告 `7002`。
+
+> 版本快照（`report_versions`）与定时生成（`report_schedules`）仍**仅建表/保留字段，尚无 HTTP 接口**。
 
 ## 分页规范
 

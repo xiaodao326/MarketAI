@@ -134,8 +134,22 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 报告按 `user_id` 隔离：创建时校验项目归属，详情/更新/归档先校验报告 `user_id`。删除是归档 `status=archived`（幂等、不物理删除）；列表默认排除 archived，显式传 `status` 才按该状态过滤。
 - `version` 每次 PUT 成功 +1，归档不变；没有乐观锁，并发更新最后写入者获胜。更新语义：缺省/null 不修改，`templateCode`/`description` 空字符串清空，`blocks` 传 `[]` 清空，`coverConfig`/`settings` 整体替换，`projectId` 不可修改。
 - 模板全局可读、仅有管理员可写（`AdminChecker`）；内置模板 `full_analysis`、`investor_brief`、`competitor_quickview` 可改不可删；被任一报告引用的模板不可删。`share_password` 哈希永不返回，只返回 `hasSharePassword`。
-- 版本/定时/分享**仅建表与保留字段，尚无 HTTP 接口**；`shareToken`/`sharePermission` 本阶段只读。
+- 版本/定时**仅建表与保留字段，尚无 HTTP 接口**；分享已由 `/api/v2/reports/{id}/share` 管理。
 - 已有数据库必须手动执行 `db/migrations/2026-12-03-report-system.sql`（四张表 + 内置模板种子，幂等）；全新环境由 `db/init.sql` 建表。
+
+### 报告导出与分享（Phase 3）
+
+- 导出与分享共用 `service/export/ReportRenderService`（+`ReportDataResolver`）：按 block type 从项目真实数据解析 `blocks[].data`，按 `settings.showCharts/showLogo/showDataSources` 过滤；编辑模式不经过它。分享页与导出都不得使用前端示例数据。
+- 导出是**独立的全异步模式，不是 Redis 队列**：`ReportExportService.start` 校验报告归属与格式，POST 时把报告快照写入 `report_export_tasks.report_snapshot` 与 `options`，再提交 `reportExportExecutor`（虚拟线程）执行；状态 `pending/running/completed/failed`，`progress` 持续落库。服务启动时把内存中无法继续的 pending/running 任务标记 failed；每天 03:00 清理过期任务与文件。新增格式只需实现 `ReportExporter`（`format/extension/export`），Spring 自动收集。
+- 三种导出器：PDF（OpenHTMLToPDF + Thymeleaf + JFreeChart PNG）、PPT（POI XSLF，原生图表失败回退 PNG）、Excel（POI XSSF，概览/趋势/表格/画像，可选原始数据）。PDF 与图表共用 jar 内 `fonts/NotoSansSC-Regular.ttf`（SIL OFL），`ReportFontProvider` 优先 classpath，再读配置路径；字体缺失时导出失败，不生成乱码。
+- 文件保存为 `{storageDir}/{taskId}.{ext}`，默认 `storageDir=/tmp/marketai-exports`；下载接口 `GET /api/v2/reports/exports/{downloadToken}/download` 公开，token 为 256-bit 随机值、7 天有效、**可重复下载（非一次性）**；中文文件名按 RFC 5987 编码。
+- 进度 WebSocket：`/ws/report-export?token=<JWT>`，握手复用 `WebSocketAuthInterceptor`；`ReportExportWebSocketHandler` 监听 `ReportExportProgressEvent`，只推送给任务所有者。前端 `composables/useReportExport.ts` 用 WS + 每 3 秒轮询状态兜底，完成后自动下载并停止轮询。
+- 分享：`service/export/ShareLinkService` 管理 `reports.share_token/share_password/share_permission`，本阶段仅 `view`；token 43 字符，密码 BCrypt（trim 后 4–64）。公开 `GET /api/v2/share/{token}` 返回 `ShareRenderVO`（不含 `userId`、token、密码哈希），密码经 `X-Share-Password` 传入；错误码 7008/7009/7010，未知或已关闭 token 不写日志。密码失败按 Redis `share:pwd:{token}:{ip}` 限流（默认 15 分钟 10 次）；访问日志写入 `report_share_access_logs`，所有者可分页查看；归档报告会清空分享设置，旧链接返回 7008。
+- 客户端 IP 解析：`SharePublicController.resolveIp` 优先 `X-Real-IP`，其次 `X-Forwarded-For` 最后一跳（可信代理追加），最后 `remoteAddr`，并截断 45 字符。不要改回“XFF 首个值”，首值可被客户端伪造从而绕过密码限流。
+- 公开路由仅 `SecurityConfig` 中的 `/api/v2/share/**`、`/api/v2/reports/exports/*/download` 与 `/ws/**`；其余仍需认证。
+- 前端：`components/reports/ExportPanel.vue` 导出前先 `saveNow()`；`ShareDialog.vue` 管理链接/密码/关闭并显示最近访问日志；`/share/:token` 为公开路由（`layout: 'public'`），`ShareView.vue` 只读渲染并传 `useDemoData=false`，按 `showCharts` 过滤图表。导出/分享管理用 `v2post/v2put/v2del/v2get`，公开分享用 `request.ts` 的 `publicGet`（不触发登录跳转）。
+- 配置默认值在 `ReportExportProperties` / `ShareLinkProperties`（`application.yml` 未写这些节点），实际环境变量为 `MARKETAI_EXPORT_STORAGE_DIR`、`MARKETAI_EXPORT_RETENTION_DAYS`、`MARKETAI_EXPORT_FONT_PATH`、`MARKETAI_EXPORT_FONT_FAMILY`、`MARKETAI_SHARE_BASE_URL`、`MARKETAI_SHARE_PASSWORD_MAX_ATTEMPTS`、`MARKETAI_SHARE_PASSWORD_WINDOW_MINUTES`；生产 compose 把宿主机 `docker/data/exports` 挂到容器 `/app/exports`。不要写成 `REPORT_EXPORT_*` / `SHARE_BASE_URL`（不会绑定）。
+- 已有数据库必须手动执行 `db/migrations/2026-12-04-report-export-share.sql`（新增导出任务与分享访问日志两张表，幂等）。
 
 ### 持久化约定与坑
 

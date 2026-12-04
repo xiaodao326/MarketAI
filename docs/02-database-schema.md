@@ -1,6 +1,6 @@
 # 02 — 数据库 Schema 设计
 
-> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 3 报告 | 最后更新: 2026-12-03
+> 状态: Phase 1 骨架 + Phase 2 多数据源 + Phase 3 报告/导出/分享 | 最后更新: 2026-12-04
 
 ## ER 图
 
@@ -23,6 +23,9 @@ erDiagram
     projects ||--o{ reports : has
     reports ||--o{ report_versions : versions
     reports ||--o{ report_schedules : schedules
+    users ||--o{ report_export_tasks : owns
+    reports ||--o{ report_export_tasks : exports
+    reports ||--o{ report_share_access_logs : logs
 
     users {
         bigint id PK
@@ -219,6 +222,36 @@ erDiagram
         datetime created_at
         datetime updated_at
     }
+
+    report_export_tasks {
+        bigint id PK
+        bigint user_id FK
+        bigint report_id FK
+        varchar format
+        json report_snapshot
+        json options
+        varchar status
+        int progress
+        varchar file_name
+        varchar file_path
+        bigint file_size
+        varchar download_token UK
+        text error_message
+        datetime created_at
+        datetime completed_at
+        datetime expires_at
+    }
+
+    report_share_access_logs {
+        bigint id PK
+        bigint report_id FK
+        varchar share_token
+        varchar ip
+        varchar user_agent
+        varchar referer
+        varchar status
+        datetime created_at
+    }
 ```
 
 ## 表汇总
@@ -240,10 +273,12 @@ erDiagram
 | `report_versions` | ~500K | 报告版本快照（预留，尚无写入接口） |
 | `report_schedules` | ~50K | 报告定时生成配置（预留，尚无调度接口） |
 | `report_templates` | ~100 | 系统级报告模板与内置模板 |
+| `report_export_tasks` | ~100K | 报告导出任务、快照与 7 天下载 token |
+| `report_share_access_logs` | ~1M | 分享链接访问日志（IP/UA/referer/结果） |
 
 ## 报告系统表（Phase 3）
 
-报告模块共四张表。`report_templates` 是**系统级模板**（没有 `user_id`，所有登录用户可读、管理员可写）；`report_versions`、`report_schedules` 以及 `reports` 的分享字段目前是**预留能力**，本阶段只建表，尚无对应接口（分享密码哈希也永不返回）。
+报告模块共六张表。`report_templates` 是**系统级模板**（没有 `user_id`，所有登录用户可读、管理员可写）；`report_versions`、`report_schedules` 仍是**预留能力**，尚无对应接口；`reports` 的分享字段已由 `/api/v2/reports/{id}/share` 管理，`report_export_tasks` 与 `report_share_access_logs` 支撑导出和公开分享。分享密码哈希永不返回，只返回 `hasSharePassword`。
 
 ### `reports`
 
@@ -259,9 +294,9 @@ erDiagram
 | blocks | JSON | NOT NULL | 报告内容块数组，服务端经 `ReportBlockValidator` 校验后序列化 |
 | settings | JSON | NULL | `{showDataSources,showCharts,showLogo}`，缺失布尔项补 `true` |
 | status | VARCHAR(20) | NOT NULL DEFAULT 'draft' | `draft` / `published` / `archived`；删除即归档 |
-| share_token | VARCHAR(64) | NULL, UNIQUE | 预留分享 token |
-| share_password | VARCHAR(255) | NULL | 预留，BCrypt 哈希 |
-| share_permission | VARCHAR(20) | NOT NULL DEFAULT 'view' | `view` / `comment` / `edit` |
+| share_token | VARCHAR(64) | NULL, UNIQUE | 分享 token（32 字节随机值 Base64 URL 无填充，43 字符）；关闭分享/归档时清空 |
+| share_password | VARCHAR(255) | NULL | 分享密码 BCrypt 哈希；为空表示无密码 |
+| share_permission | VARCHAR(20) | NOT NULL DEFAULT 'view' | 本阶段仅 `view`；`comment`/`edit` 未开放 |
 | version | INT | NOT NULL DEFAULT 1 | 编辑版本号；每次 PUT +1，归档不变 |
 | created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP | |
@@ -315,6 +350,50 @@ erDiagram
 
 内置模板通过 `INSERT IGNORE` 写入：`full_analysis`（完整市场分析）、`investor_brief`（投资人简报）、`competitor_quickview`（竞品速览）。内置模板允许管理员修改，但不可删除。
 
+## 报告导出与分享表（Phase 3）
+
+### `report_export_tasks`
+
+每次导出创建一个任务，POST 时对报告内容做快照，worker 只读快照；任务与文件默认保留 7 天。
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 任务主键 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE CASCADE | 任务所有者 |
+| report_id | BIGINT | NOT NULL, FK → `reports(id)` ON DELETE CASCADE | 报告 ID |
+| format | VARCHAR(20) | NOT NULL | `pdf` / `ppt` / `excel` |
+| report_snapshot | JSON | NOT NULL | 请求时的 `projectId/title/description/coverConfig/settings/blocks/version` 快照 |
+| options | JSON | NOT NULL | `showDataSources/showCharts/showLogo/includeRawAppendix` |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'pending' | `pending` / `running` / `completed` / `failed` |
+| progress | INT | NOT NULL DEFAULT 0 | 0–100，进度落库 |
+| file_name | VARCHAR(255) | NULL | 下载文件名 `{清洗后标题}_{yyyyMMdd}.{ext}` |
+| file_path | VARCHAR(500) | NULL | 服务端路径 `{storageDir}/{taskId}.{ext}` |
+| file_size | BIGINT | NULL | 文件字节数 |
+| download_token | VARCHAR(64) | NULL, UNIQUE | 不可猜的下载 token（7 天有效，非一次性） |
+| error_message | TEXT | NULL | 失败原因（最多 1000 字符） |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| completed_at | DATETIME | NULL | 完成时间 |
+| expires_at | DATETIME | NULL | 过期时间，默认创建 + 7 天；每日 03:00 清理 |
+
+索引/外键：`uk_report_export_download_token (download_token)`、`idx_report_export_user_created (user_id, created_at)`、`idx_report_export_report (report_id)`、`idx_report_export_status (status)`；`fk_report_export_user_id`、`fk_report_export_report_id`。
+
+### `report_share_access_logs`
+
+公开分享页每次成功访问、缺少密码或密码错误各写一条；未知/已关闭 token 不落库。写日志失败只 WARN，不影响访问。
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 日志主键 |
+| report_id | BIGINT | NOT NULL, FK → `reports(id)` ON DELETE CASCADE | 报告 ID |
+| share_token | VARCHAR(64) | NOT NULL | 冗余分享 token，便于按链接统计 |
+| ip | VARCHAR(45) | NULL | 客户端 IP（优先 `X-Real-IP`，其次 XFF 最后一跳，最后 remoteAddr），截断到 45 字符 |
+| user_agent | VARCHAR(500) | NULL | User-Agent，截断到 500 字符 |
+| referer | VARCHAR(500) | NULL | Referer，截断到 500 字符 |
+| status | VARCHAR(20) | NOT NULL | `success` / `password_required` / `password_invalid` |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 访问时间 |
+
+索引/外键：`idx_share_log_report_created (report_id, created_at)`、`idx_share_log_token_created (share_token, created_at)`；`fk_share_log_report_id`。
+
 ## 关键索引策略
 
 | 表 | 索引 | 场景 |
@@ -333,12 +412,19 @@ erDiagram
 | `report_versions` | `uk_report_versions_report_version` | 版本快照唯一 |
 | `report_schedules` | `uk_report_schedules_report_id` | 每报告一条定时配置 |
 | `report_templates` | `uk_report_templates_code` | 模板编码唯一 |
+| `report_export_tasks` | `uk_report_export_download_token` | 下载 token 唯一定位 |
+| `report_export_tasks` | `idx_report_export_user_created` + `idx_report_export_status` | 按用户/状态查询与过期清理 |
+| `report_export_tasks` | `idx_report_export_report` | 按报告查询导出任务 |
+| `report_share_access_logs` | `idx_share_log_report_created` | 所有者分页查看访问日志 |
+| `report_share_access_logs` | `idx_share_log_token_created` | 按分享链接统计访问 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
 >
 > `projects.competitor_apps` 与 weibo `base_url` 修正见 `db/migrations/2026-12-02-real-connectors.sql`；已有数据库必须手动执行（生产环境关闭了 `spring.sql.init`）。
 >
 > 报告系统四张表与内置模板种子见 `db/migrations/2026-12-03-report-system.sql`（`CREATE TABLE IF NOT EXISTS` + `INSERT IGNORE`，可重复执行）；已有数据库同样需手动执行。
+>
+> 报告导出任务与分享访问日志见 `db/migrations/2026-12-04-report-export-share.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境关闭了 `spring.sql.init`，升级时必须手动执行。
 
 ## JSON 列说明
 
@@ -357,6 +443,8 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `reports.cover_config` — `{"subtitle":null,"brandLogo":null,"brandColor":"#RRGGBB"}`；空白字符串在写入前归一化为 `null`，三个字段都为空时存 `{}`
 - `reports.settings` — `{"showDataSources":true,"showCharts":true,"showLogo":true}`
 - `report_schedules.notification_channels` / `notification_targets` — 预留的通知渠道与目标列表
+- `report_export_tasks.report_snapshot` — 请求时的报告快照（`projectId/title/description/coverConfig/settings/blocks/version`），worker 只读快照，导出期间的编辑不影响正在生成的文件
+- `report_export_tasks.options` — `{"showDataSources":true,"showCharts":true,"showLogo":true,"includeRawAppendix":false}`
 
 **注意**: 使用 MyBatis-Plus 的 `JacksonTypeHandler` 序列化 JSON 列时, Mapper 必须配置 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = JacksonTypeHandler.class)`, 否则 SELECT 查询中 JSON 字段返回 null。
 
