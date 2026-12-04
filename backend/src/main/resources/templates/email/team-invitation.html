@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>团队邀请</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Helvetica Neue',Arial,'PingFang SC','Microsoft YaHei',sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f4f7;padding:32px 0;">
+    <tr>
+        <td align="center">
+            <table role="presentation" width="560" cellspacing="0" cellpadding="0"
+                   style="background-color:#ffffff;border-radius:12px;padding:40px;box-shadow:0 2px 8px rgba(0,0,0,0.06);">
+                <tr>
+                    <td style="font-size:22px;font-weight:600;color:#1f2937;padding-bottom:16px;">
+                        团队邀请
+                    </td>
+                </tr>
+                <tr>
+                    <td style="font-size:15px;line-height:1.8;color:#4b5563;">
+                        你好！<strong>{{inviterName}}</strong> 邀请你加入
+                        <strong>{{teamName}}</strong> 团队，你的角色是 <strong>{{role}}</strong>。
+                    </td>
+                </tr>
+                <tr>
+                    <td style="font-size:15px;line-height:1.8;color:#4b5563;padding-top:12px;">
+                        请点击下方按钮接受邀请，链接 {{expiryDays}} 天内有效。
+                    </td>
+                </tr>
+                <tr>
+                    <td align="center" style="padding:28px 0;">
+                        <a href="{{inviteUrl}}"
+                           style="display:inline-block;background-color:#6366f1;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 32px;border-radius:8px;">
+                            接受邀请
+                        </a>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="font-size:13px;line-height:1.7;color:#9ca3af;">
+                        如果按钮无法点击，请复制以下链接到浏览器打开：<br>
+                        <span style="word-break:break-all;color:#6b7280;">{{inviteUrl}}</span>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="font-size:12px;line-height:1.7;color:#9ca3af;padding-top:24px;border-top:1px solid #e5e7eb;">
+                        如果你不认识邀请人，请忽略本邮件。
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+</body>
+</html>

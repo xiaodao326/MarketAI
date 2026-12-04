@@ -5,11 +5,15 @@ import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.team.CreateTeamRequest;
+import com.marketai.backend.dto.team.InviteMembersRequest;
 import com.marketai.backend.dto.team.UpdateMemberRoleRequest;
 import com.marketai.backend.dto.team.UpdateTeamRequest;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.security.RequireRole;
+import com.marketai.backend.service.InvitationService;
 import com.marketai.backend.service.TeamService;
+import com.marketai.backend.vo.team.InvitationVO;
+import com.marketai.backend.vo.team.InviteResultVO;
 import com.marketai.backend.vo.team.TeamDetailVO;
 import com.marketai.backend.vo.team.TeamVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,6 +43,8 @@ import java.util.List;
 public class TeamController {
 
     private final TeamService teamService;
+
+    private final InvitationService invitationService;
 
     @GetMapping
     @Operation(summary = "我的团队列表")
@@ -112,6 +118,36 @@ public class TeamController {
                               @PathVariable Long id) {
         checkAuth(user);
         teamService.leave(user.getId(), id);
+        return Result.success();
+    }
+
+    @PostMapping("/{id}/invitations")
+    @RequireRole(Role.ADMIN)
+    @Operation(summary = "批量邀请成员")
+    public Result<List<InviteResultVO>> invite(@AuthenticationPrincipal User user,
+                                               @PathVariable Long id,
+                                               @Valid @RequestBody InviteMembersRequest request) {
+        checkAuth(user);
+        return Result.success(invitationService.invite(user.getId(), id, request));
+    }
+
+    @GetMapping("/{id}/invitations")
+    @RequireRole(Role.ADMIN)
+    @Operation(summary = "邀请列表")
+    public Result<List<InvitationVO>> listInvitations(@AuthenticationPrincipal User user,
+                                                      @PathVariable Long id) {
+        checkAuth(user);
+        return Result.success(invitationService.list(user.getId(), id));
+    }
+
+    @DeleteMapping("/{id}/invitations/{invitationId}")
+    @RequireRole(Role.ADMIN)
+    @Operation(summary = "撤销邀请")
+    public Result<Void> revokeInvitation(@AuthenticationPrincipal User user,
+                                         @PathVariable Long id,
+                                         @PathVariable Long invitationId) {
+        checkAuth(user);
+        invitationService.revoke(user.getId(), id, invitationId);
         return Result.success();
     }
 

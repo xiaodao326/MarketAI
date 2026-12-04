@@ -320,7 +320,7 @@ class TeamServiceTest {
         when(teamMapper.selectBatchIds(any())).thenAnswer(invocation -> List.of(savedTeam.get()));
         when(valueOperations.get(Constants.ACTIVE_TEAM_PREFIX + USER_ID)).thenReturn(String.valueOf(TEAM_ID));
 
-        TeamController controller = new TeamController(teamService);
+        TeamController controller = new TeamController(teamService, null);
         List<TeamVO> first = controller.list(user).getData();
         List<TeamVO> second = controller.list(user).getData();
 
