@@ -74,7 +74,13 @@ services:
       GOOGLE_TRENDS_API_KEY: ${GOOGLE_TRENDS_API_KEY:-}
       TWITTER_API_KEY: ${TWITTER_API_KEY:-}
       G2_API_KEY: ${G2_API_KEY:-}
+      # 导出文件目录挂载到宿主机，容器重启/重建后文件仍可下载
+      MARKETAI_EXPORT_STORAGE_DIR: /app/exports
+      # 分享链接使用的前端地址；生产必须设置为实际域名（如 https://your-domain.com）
+      MARKETAI_SHARE_BASE_URL: ${MARKETAI_SHARE_BASE_URL:-http://localhost:5173}
       SPRING_PROFILES_ACTIVE: prod
+    volumes:
+      - ./data/exports:/app/exports
     depends_on:
       mysql:
         condition: service_healthy
