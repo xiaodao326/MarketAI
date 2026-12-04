@@ -1,0 +1,395 @@
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+import { useDebounceFn, useNow } from '@vueuse/core'
+import { reportApi } from '@/api/report'
+import { useReportStore } from '@/stores/report'
+import type {
+  CoverConfig,
+  ReportBlock,
+  ReportBlockType,
+  ReportSettings,
+  ReportTemplate,
+} from '@/types/report'
+import {
+  cloneTemplateBlocks,
+  createBlock,
+  estimateBlocksBytes,
+  normalizeBlockOrders,
+} from '@/utils/reportBlocks'
+
+/** 撤销栈上限 */
+const HISTORY_LIMIT = 50
+/** 同 key 连续编辑的合并窗口（毫秒） */
+const HISTORY_MERGE_WINDOW_MS = 500
+/** 自动保存防抖时间（毫秒） */
+const SAVE_DEBOUNCE_MS = 2000
+/** 后端允许的最大 block 数 */
+const MAX_BLOCKS = 200
+/** 后端允许的 blocks 序列化上限（1 MiB） */
+const MAX_BLOCKS_BYTES = 1024 * 1024
+
+interface EditorSnapshot {
+  title: string
+  blocks: ReportBlock[]
+  coverConfig: CoverConfig
+  settings: ReportSettings
+  templateCode: string | null
+}
+
+export interface UseReportEditorReturn {
+  blocks: Ref<ReportBlock[]>
+  title: Ref<string>
+  coverConfig: Ref<CoverConfig>
+  settings: Ref<ReportSettings>
+  templateCode: Ref<string | null>
+  loading: Ref<boolean>
+  error: Ref<string>
+  canUndo: ComputedRef<boolean>
+  canRedo: ComputedRef<boolean>
+  lastSavedLabel: ComputedRef<string>
+  load: () => Promise<void>
+  addBlock: (type: ReportBlockType, index?: number) => void
+  removeBlock: (id: string) => void
+  moveBlock: (from: number, to: number) => void
+  updateBlock: (id: string, patch: Partial<Pick<ReportBlock, 'config' | 'data'>>) => void
+  updateBlockConfig: (id: string, patch: Record<string, unknown>) => void
+  updateTitle: (value: string) => void
+  updateCover: (patch: Partial<CoverConfig>) => void
+  updateSettings: (patch: Partial<ReportSettings>) => void
+  applyTemplate: (template: ReportTemplate) => void
+  beginHistory: () => void
+  commitBlocks: () => void
+  undo: () => void
+  redo: () => void
+  saveNow: () => Promise<boolean>
+  retrySave: () => Promise<boolean>
+}
+
+/** JSON 深拷贝；编辑器状态只包含 JSON 可序列化值 */
+function cloneJSON<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+/**
+ * 报告编辑器状态：blocks/标题/封面/设置、全局撤销重做栈、防抖自动保存。
+ * 报告元信息与保存状态同步写入 useReportStore，供页面顶栏展示。
+ */
+export function useReportEditor(reportId: Ref<number>): UseReportEditorReturn {
+  const reportStore = useReportStore()
+
+  const blocks = ref<ReportBlock[]>([])
+  const title = ref('')
+  const coverConfig = ref<CoverConfig>({})
+  const settings = ref<ReportSettings>({})
+  const templateCode = ref<string | null>(null)
+  const loading = ref(false)
+  const error = ref('')
+
+  // 历史栈使用 ref 数组，保证 canUndo/canRedo 能跟随变化
+  const undoStack = ref<EditorSnapshot[]>([])
+  const redoStack = ref<EditorSnapshot[]>([])
+  // 合并窗口状态：只记录最近一次 push 的 key 与时间
+  let lastPushKey: string | null = null
+  let lastPushAt = 0
+  // 进行中的保存 Promise，供并发保存与路由离开等待
+  let savePromise: Promise<boolean> | null = null
+
+  const canUndo = computed(() => undoStack.value.length > 0)
+  const canRedo = computed(() => redoStack.value.length > 0)
+
+  const now = useNow({ interval: 30_000 })
+  const lastSavedLabel = computed(() => {
+    const savedAt = reportStore.lastSavedAt
+    if (!savedAt) return '未保存'
+    const minutes = Math.floor(Math.max(0, now.value.getTime() - savedAt) / 60_000)
+    if (minutes < 1) return '已保存 · 刚刚'
+    if (minutes < 60) return `已保存 · ${minutes} 分钟前`
+    return `已保存 · ${Math.floor(minutes / 60)} 小时前`
+  })
+
+  function takeSnapshot(): EditorSnapshot {
+    return {
+      title: title.value,
+      blocks: cloneJSON(blocks.value),
+      coverConfig: cloneJSON(coverConfig.value),
+      settings: cloneJSON(settings.value),
+      templateCode: templateCode.value,
+    }
+  }
+
+  function restoreSnapshot(snapshot: EditorSnapshot): void {
+    title.value = snapshot.title
+    blocks.value = cloneJSON(snapshot.blocks)
+    coverConfig.value = cloneJSON(snapshot.coverConfig)
+    settings.value = cloneJSON(snapshot.settings)
+    templateCode.value = snapshot.templateCode
+  }
+
+  function resetHistory(): void {
+    undoStack.value = []
+    redoStack.value = []
+    lastPushKey = null
+    lastPushAt = 0
+  }
+
+  /**
+   * 记录当前状态快照。提供 key 时，500ms 内同 key 的连续调用只替换栈顶，
+   * 避免连续输入/一次拖拽产生大量重复快照。
+   */
+  function pushHistory(key?: string): void {
+    const nowMs = Date.now()
+    const snapshot = takeSnapshot()
+    const shouldMerge =
+      key !== undefined &&
+      lastPushKey === key &&
+      undoStack.value.length > 0 &&
+      nowMs - lastPushAt < HISTORY_MERGE_WINDOW_MS
+    if (shouldMerge) {
+      undoStack.value[undoStack.value.length - 1] = snapshot
+    } else {
+      undoStack.value.push(snapshot)
+      if (undoStack.value.length > HISTORY_LIMIT) {
+        undoStack.value.shift()
+      }
+      redoStack.value = []
+    }
+    lastPushKey = key ?? null
+    lastPushAt = nowMs
+  }
+
+  /** 结构性修改后统一归一化 order、标脏并防抖保存 */
+  function commitBlocks(): void {
+    blocks.value = normalizeBlockOrders(blocks.value)
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  function addBlock(type: ReportBlockType, index?: number): void {
+    pushHistory()
+    const position =
+      index === undefined ? blocks.value.length : Math.max(0, Math.min(index, blocks.value.length))
+    const next = [...blocks.value]
+    next.splice(position, 0, createBlock(type, position))
+    blocks.value = next
+    commitBlocks()
+  }
+
+  function removeBlock(id: string): void {
+    const index = blocks.value.findIndex((block) => block.id === id)
+    if (index === -1) return
+    pushHistory()
+    blocks.value = blocks.value.filter((block) => block.id !== id)
+    commitBlocks()
+  }
+
+  function moveBlock(from: number, to: number): void {
+    if (from === to || from < 0 || from >= blocks.value.length) return
+    const target = Math.max(0, Math.min(to, blocks.value.length - 1))
+    pushHistory()
+    const next = [...blocks.value]
+    const [moved] = next.splice(from, 1)
+    next.splice(target, 0, moved)
+    blocks.value = next
+    commitBlocks()
+  }
+
+  function updateBlock(
+    id: string,
+    patch: Partial<Pick<ReportBlock, 'config' | 'data'>>,
+  ): void {
+    const index = blocks.value.findIndex((block) => block.id === id)
+    if (index === -1) return
+    pushHistory(`block:${id}`)
+    const current = blocks.value[index]
+    const next = [...blocks.value]
+    next[index] = {
+      ...current,
+      config: patch.config !== undefined ? { ...current.config, ...patch.config } : current.config,
+      data: patch.data !== undefined ? { ...current.data, ...patch.data } : current.data,
+    }
+    blocks.value = next
+    commitBlocks()
+  }
+
+  function updateBlockConfig(id: string, patch: Record<string, unknown>): void {
+    const index = blocks.value.findIndex((block) => block.id === id)
+    if (index === -1) return
+    pushHistory(`config:${id}`)
+    const next = [...blocks.value]
+    next[index] = { ...next[index], config: { ...next[index].config, ...patch } }
+    blocks.value = next
+    commitBlocks()
+  }
+
+  function updateTitle(value: string): void {
+    pushHistory('title')
+    title.value = value
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  function updateCover(patch: Partial<CoverConfig>): void {
+    pushHistory('cover')
+    coverConfig.value = { ...coverConfig.value, ...patch }
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  function updateSettings(patch: Partial<ReportSettings>): void {
+    pushHistory('settings')
+    settings.value = { ...settings.value, ...patch }
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  function applyTemplate(template: ReportTemplate): void {
+    pushHistory()
+    blocks.value = cloneTemplateBlocks(template.defaultBlocks)
+    templateCode.value = template.code
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  /** 拖拽 start 时调用；同 key 在合并窗口内只替换栈顶，不重复入栈 */
+  function beginHistory(): void {
+    pushHistory('drag')
+  }
+
+  function undo(): void {
+    const snapshot = undoStack.value.pop()
+    if (!snapshot) return
+    redoStack.value.push(takeSnapshot())
+    restoreSnapshot(snapshot)
+    lastPushKey = null
+    lastPushAt = 0
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  function redo(): void {
+    const snapshot = redoStack.value.pop()
+    if (!snapshot) return
+    undoStack.value.push(takeSnapshot())
+    restoreSnapshot(snapshot)
+    lastPushKey = null
+    lastPushAt = 0
+    reportStore.markDirty()
+    scheduleSave()
+  }
+
+  async function load(): Promise<void> {
+    loading.value = true
+    error.value = ''
+    try {
+      const report = await reportApi.detail(reportId.value)
+      reportStore.setReport(report)
+      title.value = report.title
+      coverConfig.value = cloneJSON(report.coverConfig ?? {})
+      settings.value = cloneJSON(report.settings ?? {})
+      templateCode.value = report.templateCode
+      blocks.value = normalizeBlockOrders(
+        [...report.blocks].sort((left, right) => left.order - right.order),
+      )
+      resetHistory()
+    } catch (e: unknown) {
+      error.value = e instanceof Error ? e.message : '报告加载失败'
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function saveReport(): Promise<boolean> {
+    if (!reportStore.isDirty) return true
+    if (reportStore.isSaving) return savePromise ?? true
+
+    // 前端预检：避免把后端必然拒绝的内容发出去
+    if (blocks.value.length > MAX_BLOCKS) {
+      reportStore.setSaveError(`报告最多支持 ${MAX_BLOCKS} 个内容块`)
+      return false
+    }
+    if (estimateBlocksBytes(blocks.value) > MAX_BLOCKS_BYTES) {
+      reportStore.setSaveError('报告内容超过 1 MiB，请精简后再保存')
+      return false
+    }
+
+    reportStore.setSaving(true)
+    reportStore.setSaveError(null)
+    savePromise = (async () => {
+      try {
+        const saved = await reportApi.update(reportId.value, {
+          title: title.value,
+          templateCode: templateCode.value,
+          description: reportStore.currentReport?.description ?? null,
+          coverConfig: coverConfig.value,
+          blocks: blocks.value,
+          settings: settings.value,
+        })
+        reportStore.applySaved(saved)
+        return true
+      } catch (e: unknown) {
+        reportStore.setSaveError(e instanceof Error ? e.message : '保存失败')
+        return false
+      } finally {
+        reportStore.setSaving(false)
+        savePromise = null
+      }
+    })()
+    return savePromise
+  }
+
+  const scheduleSave = useDebounceFn(saveReport, SAVE_DEBOUNCE_MS)
+
+  async function saveNow(): Promise<boolean> {
+    scheduleSave.cancel()
+    if (savePromise) return savePromise
+    return saveReport()
+  }
+
+  async function retrySave(): Promise<boolean> {
+    return saveNow()
+  }
+
+  function handleBeforeUnload(event: BeforeUnloadEvent): void {
+    if (!reportStore.isDirty) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+
+  onMounted(() => {
+    window.addEventListener('beforeunload', handleBeforeUnload)
+  })
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('beforeunload', handleBeforeUnload)
+    scheduleSave.cancel()
+  })
+
+  return {
+    blocks,
+    title,
+    coverConfig,
+    settings,
+    templateCode,
+    loading,
+    error,
+    canUndo,
+    canRedo,
+    lastSavedLabel,
+    load,
+    addBlock,
+    removeBlock,
+    moveBlock,
+    updateBlock,
+    updateBlockConfig,
+    updateTitle,
+    updateCover,
+    updateSettings,
+    applyTemplate,
+    beginHistory,
+    commitBlocks,
+    undo,
+    redo,
+    saveNow,
+    retrySave,
+  }
+}
