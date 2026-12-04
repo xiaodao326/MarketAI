@@ -24,7 +24,11 @@ public class Project {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /** 创建者用户 ID (保留作为审计) */
     private Long userId;
+
+    /** 所属团队 ID, 资源归属与权限隔离依据 */
+    private Long teamId;
 
     private String name;
 

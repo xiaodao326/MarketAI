@@ -68,7 +68,22 @@ public enum ResultCode {
     EXPORT_TASK_NOT_FOUND(7011, "导出任务不存在"),
     EXPORT_DOWNLOAD_EXPIRED(7012, "下载链接已过期"),
     EXPORT_GENERATION_FAILED(7013, "报告导出失败"),
-    EXPORT_FORMAT_INVALID(7014, "不支持的导出格式");
+    EXPORT_FORMAT_INVALID(7014, "不支持的导出格式"),
+
+    // 团队协作模块 8xxx
+    TEAM_NOT_FOUND(8001, "团队不存在"),
+    TEAM_FORBIDDEN(8002, "无权访问该团队"),
+    TEAM_MEMBER_NOT_FOUND(8003, "团队成员不存在"),
+    TEAM_ROLE_FORBIDDEN(8004, "当前团队角色无权执行此操作"),
+    TEAM_OWNER_CANNOT_LEAVE(8005, "团队所有者不能退出团队"),
+    INVITATION_NOT_FOUND(8006, "邀请不存在"),
+    INVITATION_EXPIRED(8007, "邀请已过期"),
+    INVITATION_EMAIL_MISMATCH(8008, "邀请邮箱与当前账号不一致"),
+    INVITATION_ALREADY_USED(8009, "邀请已被使用或撤销"),
+    TEAM_REQUIRED(8010, "请先选择或创建团队"),
+    TEAM_MEMBER_EXISTS(8011, "该用户已是团队成员"),
+    TEAM_OWNER_IMMUTABLE(8012, "团队所有者不可被修改或移除"),
+    TEAM_SELF_REMOVE(8013, "请使用退出团队接口");
 
     private final int code;
     private final String message;

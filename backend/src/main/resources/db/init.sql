@@ -27,12 +27,74 @@ CREATE TABLE IF NOT EXISTS `users` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户表';
 
 -- ============================================================
+-- 1.1 团队表
+-- 每个用户迁移/注册时至少拥有一个团队, 团队是项目与报告的归属单元
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `teams` (
+    `id`             BIGINT       NOT NULL AUTO_INCREMENT,
+    `name`           VARCHAR(100) NOT NULL,
+    `description`    TEXT,
+    `owner_user_id`  BIGINT       NOT NULL,
+    `plan`           VARCHAR(20)  NOT NULL DEFAULT 'free',
+    `brand_config`   JSON,
+    `created_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_teams_owner` (`owner_user_id`),
+    CONSTRAINT `fk_teams_owner` FOREIGN KEY (`owner_user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='团队表';
+
+-- ============================================================
+-- 1.2 团队成员表
+-- 记录用户在团队内的角色与状态, (team_id, user_id) 唯一
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `team_members` (
+    `id`          BIGINT      NOT NULL AUTO_INCREMENT,
+    `team_id`     BIGINT      NOT NULL,
+    `user_id`     BIGINT      NOT NULL,
+    `role`        VARCHAR(20) NOT NULL,
+    `status`      VARCHAR(20) NOT NULL DEFAULT 'active' COMMENT 'active/invited/removed',
+    `joined_at`   DATETIME    DEFAULT NULL,
+    `invited_at`  DATETIME    DEFAULT NULL,
+    `removed_at`  DATETIME    DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_team_members_team_user` (`team_id`, `user_id`),
+    KEY `idx_team_members_user_status` (`user_id`, `status`),
+    CONSTRAINT `fk_team_members_team` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_team_members_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='团队成员';
+
+-- ============================================================
+-- 1.3 团队邀请表
+-- 通过唯一 token 邀请邮箱加入团队, 7 天过期
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `team_invitations` (
+    `id`                  BIGINT       NOT NULL AUTO_INCREMENT,
+    `team_id`             BIGINT       NOT NULL,
+    `email`               VARCHAR(100) NOT NULL,
+    `role`                VARCHAR(20)  NOT NULL,
+    `token`               VARCHAR(64)  NOT NULL,
+    `invited_by_user_id`  BIGINT       NOT NULL,
+    `status`              VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT 'pending/accepted/expired/revoked',
+    `expires_at`          DATETIME     NOT NULL,
+    `created_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `accepted_at`         DATETIME     DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_team_invitations_token` (`token`),
+    KEY `idx_team_invitations_team_status` (`team_id`, `status`),
+    KEY `idx_team_invitations_email` (`email`),
+    CONSTRAINT `fk_team_invitations_team` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_team_invitations_inviter` FOREIGN KEY (`invited_by_user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='团队邀请';
+
+-- ============================================================
 -- 2. 分析项目表
 -- 用户可创建多个分析项目,每个项目独立配置行业、关键词、竞品等信息
 -- ============================================================
 CREATE TABLE IF NOT EXISTS `projects` (
     `id`            BIGINT          NOT NULL AUTO_INCREMENT  COMMENT '项目主键',
-    `user_id`       BIGINT          NOT NULL                 COMMENT '所属用户 ID',
+    `user_id`       BIGINT          NOT NULL                 COMMENT '创建者用户 ID',
+    `team_id`       BIGINT          NOT NULL                 COMMENT '所属团队 ID',
     `name`          VARCHAR(100)    NOT NULL                 COMMENT '项目名称',
     `description`   TEXT                                     COMMENT '项目描述',
     `industry`      VARCHAR(50)     NOT NULL                 COMMENT '行业标签, 如: 电商/SaaS/金融/教育',
@@ -45,9 +107,11 @@ CREATE TABLE IF NOT EXISTS `projects` (
     `updated_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '最后更新时间',
     PRIMARY KEY (`id`),
     KEY `idx_user_id` (`user_id`),
+    KEY `idx_projects_team` (`team_id`),
     KEY `idx_status` (`status`),
     KEY `idx_industry` (`industry`),
-    CONSTRAINT `fk_projects_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+    CONSTRAINT `fk_projects_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_projects_team_id` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='分析项目表';
 
 -- ============================================================
@@ -299,7 +363,8 @@ CREATE TABLE IF NOT EXISTS `analysis_tasks` (
 -- ============================================================
 CREATE TABLE IF NOT EXISTS `reports` (
     `id`               BIGINT       NOT NULL AUTO_INCREMENT COMMENT '报告主键',
-    `user_id`          BIGINT       NOT NULL COMMENT '报告所有者',
+    `user_id`          BIGINT       NOT NULL COMMENT '报告创建者',
+    `team_id`          BIGINT       NOT NULL COMMENT '所属团队 ID',
     `project_id`       BIGINT       NOT NULL COMMENT '关联项目',
     `title`            VARCHAR(200) NOT NULL COMMENT '报告标题',
     `template_code`    VARCHAR(50)  DEFAULT NULL COMMENT '来源模板编码',
@@ -317,9 +382,11 @@ CREATE TABLE IF NOT EXISTS `reports` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_reports_share_token` (`share_token`),
     KEY `idx_reports_user_updated` (`user_id`, `updated_at`),
+    KEY `idx_reports_team` (`team_id`),
     KEY `idx_reports_project` (`project_id`),
     KEY `idx_reports_status` (`status`),
     CONSTRAINT `fk_reports_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_reports_team_id` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_reports_project_id` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='报告主表';
 
