@@ -5,6 +5,23 @@ import { toast } from '@/utils/feedback'
 
 let sessionExpiredNotified = false
 
+/** 团队上下文失效: 无权访问当前团队 / 尚未选择团队 */
+const TEAM_ERROR_CODES = new Set([8002, 8010])
+
+/**
+ * 团队请求失败时清空本地团队状态并回到工作台重新选择团队。
+ * 已经在工作台时不再跳转, 避免页面自身请求反复失败造成刷新循环。
+ */
+function handleTeamError(code: number, message: string): void {
+  if (!TEAM_ERROR_CODES.has(code)) return
+  localStorage.removeItem('marketai_team')
+  localStorage.removeItem('marketai_team_id')
+  if (window.location.pathname !== '/dashboard') {
+    toast.warning(message || '团队状态已失效，请重新选择团队')
+    window.location.href = '/dashboard'
+  }
+}
+
 // 创建指定 baseURL 的 axios 实例,并安装统一的请求/响应拦截器
 function createClient(baseURL: string): AxiosInstance {
   const client: AxiosInstance = axios.create({
@@ -19,6 +36,11 @@ function createClient(baseURL: string): AxiosInstance {
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`
     }
+    // 当前团队 ID: 后端据此解析团队上下文, 未选择团队时由后端回退
+    const teamId = localStorage.getItem('marketai_team_id')
+    if (teamId && config.headers) {
+      config.headers['X-Team-Id'] = teamId
+    }
     return config
   })
 
@@ -27,6 +49,8 @@ function createClient(baseURL: string): AxiosInstance {
     (response: AxiosResponse<ApiResponse>) => {
       const { code, message } = response.data
       if (code !== 0) {
+        // 团队上下文失效时统一清理并引导用户重新选择团队
+        handleTeamError(code, message)
         // 保留业务错误码，调用方可据此区分任务不存在(7011)/下载过期(7012)等状态
         return Promise.reject(Object.assign(new Error(message || '请求失败'), { code }))
       }

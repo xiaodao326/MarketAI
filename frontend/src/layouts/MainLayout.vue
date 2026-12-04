@@ -4,6 +4,7 @@ import { RouterView, useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useAppStore } from '@/stores/app'
 import { useProjectStore } from '@/stores/project'
+import { useTeamStore } from '@/stores/team'
 import {
   HomeIcon,
   FolderIcon,
@@ -24,12 +25,14 @@ import {
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue'
 import Breadcrumb from '@/components/common/Breadcrumb.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
+import TeamSwitcher from '@/components/team/TeamSwitcher.vue'
 
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
 const appStore = useAppStore()
 const projectStore = useProjectStore()
+const teamStore = useTeamStore()
 
 interface NavItem {
   path: string
@@ -49,8 +52,10 @@ const primaryNav = computed<NavItem[]>(() => [
 ])
 
 // 旧版本缓存的 userInfo 可能缺少 isAdmin，先补齐再决定是否展示管理入口
+// 同时加载团队列表，确定当前团队并写入 X-Team-Id
 onMounted(() => {
   userStore.ensureUserInfo().catch(() => {})
+  teamStore.fetchTeams().catch(() => {})
 })
 
 // 当前项目的子模块导航 — 仅在 /projects/:id/* 下显示
@@ -83,6 +88,10 @@ const userInitial = computed(() => {
 async function handleLogout() {
   await userStore.logout()
   router.push('/login')
+}
+
+function goTeamSettings() {
+  void router.push('/team/settings')
 }
 
 function toggleSidebar() {
@@ -207,6 +216,12 @@ function toggleSidebar() {
           <!-- 分隔 -->
           <div class="w-px h-6 bg-[color:var(--color-border)] mx-2"></div>
 
+          <!-- 团队切换 -->
+          <TeamSwitcher />
+
+          <!-- 分隔 -->
+          <div class="w-px h-6 bg-[color:var(--color-border)] mx-2"></div>
+
           <!-- 用户菜单 -->
           <Menu as="div" class="relative">
             <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors">
@@ -235,6 +250,14 @@ function toggleSidebar() {
                     :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
                   >
                     <UserCircleIcon class="w-4 h-4" />个人信息
+                  </button>
+                </MenuItem>
+                <MenuItem v-slot="{ active }">
+                  <button
+                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
+                    @click="goTeamSettings"
+                  >
+                    <UserGroupIcon class="w-4 h-4" />团队设置
                   </button>
                 </MenuItem>
                 <MenuItem v-slot="{ active }">

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { authApi } from '@/api/auth'
+import { clearStoredTeam } from '@/stores/team'
 import type { UserInfo, LoginRequest, RegisterRequest } from '@/types/auth'
 
 export const useUserStore = defineStore('user', () => {
@@ -33,6 +34,8 @@ export const useUserStore = defineStore('user', () => {
 
   async function login(data: LoginRequest) {
     const res = await authApi.login(data)
+    // 清空上一个账号残留的团队状态，避免把旧团队 Header 带给新账号
+    clearStoredTeam()
     token.value = res.token
     userInfo.value = {
       userId: res.userId,
@@ -46,6 +49,7 @@ export const useUserStore = defineStore('user', () => {
 
   async function register(data: RegisterRequest) {
     const res = await authApi.register(data)
+    clearStoredTeam()
     token.value = res.token
     await fetchUserInfo()
   }
@@ -74,6 +78,7 @@ export const useUserStore = defineStore('user', () => {
     } catch {
       // token 可能已失效，响应拦截器会处理清理
     }
+    clearStoredTeam()
     token.value = ''
     userInfo.value = null
   }
