@@ -565,3 +565,44 @@ CREATE TABLE IF NOT EXISTS `activity_logs` (
     CONSTRAINT `fk_activity_logs_team` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_activity_logs_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='活动流表';
+
+-- ============================================================
+-- 11. 报告内联批注
+-- annotations 锚定 report block 内的文本区间;
+-- annotation_comments 支持 Markdown 评论、@提及与 AI 建议
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `annotations` (
+    `id`                  BIGINT      NOT NULL AUTO_INCREMENT COMMENT '批注主键',
+    `report_id`           BIGINT      NOT NULL COMMENT '所属报告 ID',
+    `user_id`             BIGINT      NOT NULL COMMENT '创建者用户 ID',
+    `block_id`            VARCHAR(50) NOT NULL COMMENT '报告 blocks 中的 block.id',
+    `selection`           JSON        NOT NULL COMMENT '选区: {startOffset,endOffset,text,prefix,suffix}',
+    `highlight_type`      VARCHAR(20) NOT NULL DEFAULT 'discussion' COMMENT 'discussion/info',
+    `status`              VARCHAR(20) NOT NULL DEFAULT 'open' COMMENT 'open/resolved/converted_to_task',
+    `resolved_by_user_id` BIGINT      DEFAULT NULL COMMENT '解决/转任务操作者用户 ID',
+    `created_at`          DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`          DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `resolved_at`         DATETIME    DEFAULT NULL COMMENT '解决/转任务时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_annotations_report_status` (`report_id`, `status`),
+    KEY `idx_annotations_report_block` (`report_id`, `block_id`),
+    KEY `idx_annotations_user` (`user_id`),
+    CONSTRAINT `fk_annotations_report_id` FOREIGN KEY (`report_id`) REFERENCES `reports`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_annotations_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+    CONSTRAINT `fk_annotations_resolved_by` FOREIGN KEY (`resolved_by_user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='报告批注表';
+
+CREATE TABLE IF NOT EXISTS `annotation_comments` (
+    `id`              BIGINT     NOT NULL AUTO_INCREMENT COMMENT '评论主键',
+    `annotation_id`   BIGINT     NOT NULL COMMENT '所属批注 ID',
+    `user_id`         BIGINT     NOT NULL COMMENT '评论者用户 ID',
+    `content`         TEXT       NOT NULL COMMENT '评论内容, Markdown 原文',
+    `mentioned_users` JSON       DEFAULT NULL COMMENT '被提及的用户 ID 数组',
+    `is_ai_generated` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否由 AI 生成, 1=AI 建议',
+    `created_at`      DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `updated_at`      DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_annotation_comments_annotation_created` (`annotation_id`, `created_at`),
+    CONSTRAINT `fk_annotation_comments_annotation_id` FOREIGN KEY (`annotation_id`) REFERENCES `annotations`(`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_annotation_comments_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='批注评论表';
