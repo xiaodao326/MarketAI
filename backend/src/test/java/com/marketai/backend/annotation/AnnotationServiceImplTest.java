@@ -586,6 +586,139 @@ class AnnotationServiceImplTest {
         verify(eventPublisher, never()).publish(any());
     }
 
+    @Test
+    @DisplayName("已转为任务的批注不能重复转任务")
+    void convertRejectsAlreadyConvertedAnnotation() throws Exception {
+        Annotation converted = annotationWithSelectionText("选中文本", "converted_to_task");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(converted);
+
+        assertThatThrownBy(() -> service.convertToTask(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).isEqualTo("该批注已转为任务");
+                });
+        verify(boardTaskService, never()).create(any(), any());
+        verify(annotationMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    @DisplayName("选中文本为空时任务标题回退为批注跟进")
+    void convertUsesDefaultTitleWhenSelectionBlank() throws Exception {
+        Annotation blank = annotationWithSelectionText("   ");
+        stubConvertDependencies(blank, reportWithProject("报告标题"), List.of());
+
+        ConvertTaskVO result = service.convertToTask(USER_ID, ANNOTATION_ID);
+
+        assertThat(result.getTaskId()).isEqualTo(8001L);
+        ArgumentCaptor<CreateBoardTaskRequest> requestCaptor =
+                ArgumentCaptor.forClass(CreateBoardTaskRequest.class);
+        verify(boardTaskService).create(eq(USER_ID), requestCaptor.capture());
+        assertThat(requestCaptor.getValue().getTitle()).isEqualTo("批注跟进");
+    }
+
+    @Test
+    @DisplayName("任务标题压缩内部空白并按字符截断80字")
+    void convertNormalizesAndTruncatesLongTitle() throws Exception {
+        Annotation longText = annotationWithSelectionText("  市场   机会\n" + "长".repeat(100));
+        stubConvertDependencies(longText, reportWithProject("报告标题"), List.of());
+
+        service.convertToTask(USER_ID, ANNOTATION_ID);
+
+        ArgumentCaptor<CreateBoardTaskRequest> requestCaptor =
+                ArgumentCaptor.forClass(CreateBoardTaskRequest.class);
+        verify(boardTaskService).create(eq(USER_ID), requestCaptor.capture());
+        String title = requestCaptor.getValue().getTitle();
+        assertThat(title).startsWith("市场 机会 ");
+        assertThat(title).doesNotContain("\n").doesNotContain("  ");
+        assertThat(title.codePointCount(0, title.length())).isEqualTo(80);
+    }
+
+    @Test
+    @DisplayName("超长选中文本与评论截断后仍能成功转任务")
+    void convertTruncatesOversizedContent() throws Exception {
+        // 选中文本 1000 字、每条评论 5000 字、报告标题 18500 字，整体超过 20000 字符的描述上限
+        Annotation annotation = annotationWithSelectionText("选".repeat(1000));
+        List<AnnotationComment> comments = List.of(
+                comment(11L, ANNOTATION_ID, 2L, "评".repeat(5000), null, false, at(10, 0, 1)),
+                comment(12L, ANNOTATION_ID, 3L, "评".repeat(5000), null, false, at(10, 0, 2)),
+                comment(13L, ANNOTATION_ID, 4L, "评".repeat(5000), null, false, at(10, 0, 3)),
+                comment(14L, ANNOTATION_ID, 5L, "评".repeat(5000), null, false, at(10, 0, 4)),
+                comment(15L, ANNOTATION_ID, 6L, "评".repeat(5000), null, false, at(10, 0, 5)));
+        stubConvertDependencies(annotation, reportWithProject("标".repeat(18500)), comments,
+                List.of(user(2L, "甲", null), user(3L, "乙", null), user(4L, "丙", null),
+                        user(5L, "丁", null), user(6L, "戊", null)));
+
+        ConvertTaskVO result = service.convertToTask(USER_ID, ANNOTATION_ID);
+
+        assertThat(result.getTaskId()).isEqualTo(8001L);
+        ArgumentCaptor<CreateBoardTaskRequest> requestCaptor =
+                ArgumentCaptor.forClass(CreateBoardTaskRequest.class);
+        verify(boardTaskService).create(eq(USER_ID), requestCaptor.capture());
+        CreateBoardTaskRequest request = requestCaptor.getValue();
+        assertThat(request.getTitle()).isEqualTo("选".repeat(80));
+
+        String description = request.getDescription();
+        // 选中文本截断到 500 字、每条评论截断到 300 字、整体不超过 20000 字符
+        assertThat(description).contains("选".repeat(500));
+        assertThat(description).doesNotContain("选".repeat(501));
+        assertThat(description).contains("评".repeat(300));
+        assertThat(description).doesNotContain("评".repeat(301));
+        assertThat(description.length()).isLessThanOrEqualTo(20_000);
+        // 截断不能留下半个 HTML 标签
+        assertThat(description.lastIndexOf('<')).isLessThanOrEqualTo(description.lastIndexOf('>'));
+        assertThat(result.getAnnotation().getStatus()).isEqualTo("converted_to_task");
+    }
+
+    /**
+     * 转任务依赖的统一桩：批注、报告、评论作者与任务服务。
+     */
+    private void stubConvertDependencies(Annotation annotation, Report report,
+                                         List<AnnotationComment> comments) throws Exception {
+        stubConvertDependencies(annotation, report, comments, List.of());
+    }
+
+    private void stubConvertDependencies(Annotation annotation, Report report,
+                                         List<AnnotationComment> comments,
+                                         List<User> commentAuthors) throws Exception {
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
+        when(commentMapper.selectList(any())).thenReturn(comments);
+        if (!commentAuthors.isEmpty()) {
+            when(userMapper.selectBatchIds(anyCollection())).thenReturn(commentAuthors);
+        }
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(boardTaskService.create(eq(USER_ID), any(CreateBoardTaskRequest.class)))
+                .thenReturn(BoardTaskVO.builder().id(8001L).build());
+    }
+
+    /**
+     * 构造带指定选中文本与状态的批注，用于标题/截断场景。
+     */
+    private Annotation annotationWithSelectionText(String text, String status) throws Exception {
+        AnnotationSelectionVO selection = AnnotationSelectionVO.builder()
+                .startOffset(0)
+                .endOffset(Math.max(1, text.length()))
+                .text(text)
+                .prefix("前文")
+                .suffix("后文")
+                .build();
+        return Annotation.builder()
+                .id(ANNOTATION_ID)
+                .reportId(REPORT_ID)
+                .userId(USER_ID)
+                .blockId("block-a")
+                .selection(objectMapper.writeValueAsString(selection))
+                .highlightType("discussion")
+                .status(status)
+                .createdAt(at(10, 0, 0))
+                .build();
+    }
+
+    private Annotation annotationWithSelectionText(String text) throws Exception {
+        return annotationWithSelectionText(text, "open");
+    }
+
     private void stubInsertAnnotationId() {
         doAnswer(invocation -> {
             Annotation inserted = invocation.getArgument(0);

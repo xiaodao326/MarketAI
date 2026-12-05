@@ -80,6 +80,15 @@ public class AnnotationServiceImpl implements AnnotationService {
     /** 任务描述中最多附带的评论条数 */
     private static final int TASK_DISCUSSION_MAX_COMMENTS = 5;
 
+    /** 任务描述中选中文本的字符上限 */
+    private static final int TASK_SELECTION_MAX_LENGTH = 500;
+
+    /** 任务描述中单条评论文本的字符上限 */
+    private static final int TASK_COMMENT_MAX_LENGTH = 300;
+
+    /** 任务描述整体字符上限，远低于 board_tasks.description(TEXT) 的 65535 字节 */
+    private static final int TASK_DESCRIPTION_MAX_LENGTH = 20_000;
+
     private static final String DEFAULT_TASK_TITLE = "批注跟进";
 
     private final AnnotationMapper annotationMapper;
@@ -289,6 +298,10 @@ public class AnnotationServiceImpl implements AnnotationService {
     @Transactional
     public ConvertTaskVO convertToTask(Long userId, Long annotationId) {
         Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        if (STATUS_CONVERTED_TO_TASK.equals(annotation.getStatus())) {
+            // 已是终态：重复转换会创建重复任务并覆盖解决人
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "该批注已转为任务");
+        }
         // 转任务会创建看板任务，要求 editor 及以上
         Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
         if (report.getProjectId() == null) {
@@ -570,28 +583,31 @@ public class AnnotationServiceImpl implements AnnotationService {
     }
 
     /**
-     * 任务标题取选中文本摘要：去空白后截断 80 字，空则使用默认标题。
+     * 任务标题取选中文本摘要：压缩内部空白、按字符截断 80 字，空则使用默认标题。
      */
     private String buildTaskTitle(String selectionText) {
-        String title = selectionText == null ? "" : selectionText.trim();
+        String title = selectionText == null
+                ? ""
+                : selectionText.trim().replaceAll("\\s+", " ");
         if (title.isEmpty()) {
             return DEFAULT_TASK_TITLE;
         }
-        return title.length() > TASK_TITLE_MAX_LENGTH
-                ? title.substring(0, TASK_TITLE_MAX_LENGTH)
-                : title;
+        return truncateCodePoints(title, TASK_TITLE_MAX_LENGTH);
     }
 
     /**
      * 任务描述 HTML：报告标题、选中文本、最新讨论摘要与报告链接。
-     * <p>报告标题、选中文本、评论作者与内容均来自用户输入，一律 HTML 转义。</p>
+     * <p>报告标题、选中文本、评论作者与内容均来自用户输入，一律 HTML 转义；
+     * 选中文本与单条评论先截断再转义，避免转义放大后超过数据库 TEXT 上限。</p>
      */
     private String buildTaskDescription(Report report, String selectionText,
                                         List<AnnotationCommentVO> comments) {
         StringBuilder builder = new StringBuilder();
         builder.append("<p>报告：").append(HtmlUtils.htmlEscape(safe(report.getTitle())))
                 .append("</p>");
-        builder.append("<blockquote>").append(HtmlUtils.htmlEscape(safe(selectionText)))
+        builder.append("<blockquote>")
+                .append(HtmlUtils.htmlEscape(
+                        truncateCodePoints(safe(selectionText), TASK_SELECTION_MAX_LENGTH)))
                 .append("</blockquote>");
         if (comments != null && !comments.isEmpty()) {
             builder.append("<p>讨论摘要：</p><ul>");
@@ -605,7 +621,9 @@ public class AnnotationServiceImpl implements AnnotationService {
                         : comment.getAuthor().getNickname();
                 builder.append("<li><strong>").append(HtmlUtils.htmlEscape(author))
                         .append("</strong>：")
-                        .append(HtmlUtils.htmlEscape(safe(comment.getContent())))
+                        .append(HtmlUtils.htmlEscape(
+                                truncateCodePoints(safe(comment.getContent()),
+                                        TASK_COMMENT_MAX_LENGTH)))
                         .append("</li>");
             }
             builder.append("</ul>");
@@ -613,7 +631,34 @@ public class AnnotationServiceImpl implements AnnotationService {
         String link = "/reports/" + report.getId() + "/edit";
         builder.append("<p>报告链接：<a href=\"").append(link).append("\">")
                 .append(link).append("</a></p>");
-        return builder.toString();
+        return limitHtmlLength(builder.toString());
+    }
+
+    /**
+     * 描述整体超限时截断到上限字符；若截断点落在标签中间则回退到该标签的 '<' 之前，
+     * 保证不产生半个 HTML 标签。
+     */
+    private String limitHtmlLength(String html) {
+        if (html.length() <= TASK_DESCRIPTION_MAX_LENGTH) {
+            return html;
+        }
+        String truncated = html.substring(0, TASK_DESCRIPTION_MAX_LENGTH);
+        int lastOpen = truncated.lastIndexOf('<');
+        int lastClose = truncated.lastIndexOf('>');
+        return lastOpen > lastClose ? truncated.substring(0, lastOpen) : truncated;
+    }
+
+    /**
+     * 按 Unicode code point 截断，避免把 emoji 等代理对切成半个字符。
+     */
+    private String truncateCodePoints(String value, int maxCodePoints) {
+        if (value == null) {
+            return null;
+        }
+        if (value.codePointCount(0, value.length()) <= maxCodePoints) {
+            return value;
+        }
+        return value.substring(0, value.offsetByCodePoints(0, maxCodePoints));
     }
 
     private String safe(String value) {
