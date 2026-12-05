@@ -1,20 +1,37 @@
 package com.marketai.backend.board.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.entity.BoardTask;
+import com.marketai.backend.board.event.BoardActivityEvent;
+import com.marketai.backend.board.event.BoardActivityPublisher;
 import com.marketai.backend.board.mapper.BoardCommentMapper;
 import com.marketai.backend.board.mapper.BoardTaskMapper;
 import com.marketai.backend.board.service.BoardTaskService;
+import com.marketai.backend.board.support.BoardTaskValues;
 import com.marketai.backend.board.vo.BoardCommentCountVO;
 import com.marketai.backend.board.vo.BoardTaskVO;
 import com.marketai.backend.board.vo.BoardUserVO;
+import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.entity.Competitor;
+import com.marketai.backend.entity.Persona;
+import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Report;
+import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.mapper.CompetitorMapper;
+import com.marketai.backend.mapper.PersonaMapper;
+import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.security.TeamAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,9 +43,9 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 看板任务查询服务实现。
+ * 看板任务服务实现。
  * <p>列表一次性查询项目全部任务，在内存中统计子任务数、批量查询评论数与用户信息，
- * 避免逐任务查询造成 N+1。</p>
+ * 避免逐任务查询造成 N+1。创建/更新写操作通过 {@link BoardActivityPublisher} 发布活动事件。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -37,10 +54,18 @@ public class BoardTaskServiceImpl implements BoardTaskService {
     /** 看板固定列顺序 */
     private static final List<String> STATUSES = List.of("todo", "in_progress", "review", "done");
 
+    /** 新建任务时与同列最大 position 的间距 */
+    private static final int POSITION_STEP = 1000;
+
     private final BoardTaskMapper taskMapper;
     private final BoardCommentMapper commentMapper;
     private final UserMapper userMapper;
+    private final ReportMapper reportMapper;
+    private final PersonaMapper personaMapper;
+    private final CompetitorMapper competitorMapper;
+    private final TeamMemberMapper teamMemberMapper;
     private final TeamAccessService teamAccessService;
+    private final BoardActivityPublisher activityPublisher;
 
     @Override
     public Map<String, List<BoardTaskVO>> listGrouped(Long projectId) {
@@ -75,6 +100,218 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             grouped.computeIfAbsent(task.getStatus(), key -> new ArrayList<>()).add(vo);
         }
         return grouped;
+    }
+
+    @Override
+    public BoardTaskVO create(Long userId, CreateBoardTaskRequest request) {
+        // 项目必须属于当前团队且角色至少 editor，团队归属以项目为准
+        Project project = teamAccessService.requireProject(request.getProjectId(), Role.EDITOR);
+
+        String status = BoardTaskValues.defaultIfBlank(request.getStatus(), BoardTaskValues.STATUS_TODO);
+        String category = BoardTaskValues.defaultIfBlank(request.getCategory(), BoardTaskValues.DEFAULT_CATEGORY);
+        String priority = BoardTaskValues.defaultIfBlank(request.getPriority(), BoardTaskValues.DEFAULT_PRIORITY);
+        BoardTaskValues.validateOrThrow(status, category, priority);
+
+        validateParent(request.getParentTaskId(), project.getId(), null);
+        validateAssignee(request.getAssigneeId(), project.getTeamId());
+        validateRelated(request.getRelatedReportId(), request.getRelatedPersonaId(),
+                request.getRelatedCompetitorId(), project.getId(), project.getTeamId());
+
+        BoardTask task = BoardTask.builder()
+                .teamId(project.getTeamId())
+                .projectId(project.getId())
+                .parentTaskId(request.getParentTaskId())
+                .title(request.getTitle().trim())
+                .description(request.getDescription())
+                .status(status)
+                .category(category)
+                .priority(priority)
+                .assigneeId(request.getAssigneeId())
+                .createdByUserId(userId)
+                .dueDate(request.getDueDate())
+                .position(nextPosition(project.getId(), status))
+                .aiAssisted(Boolean.TRUE.equals(request.getAiAssisted()))
+                .relatedReportId(request.getRelatedReportId())
+                .relatedPersonaId(request.getRelatedPersonaId())
+                .relatedCompetitorId(request.getRelatedCompetitorId())
+                .completedAt(BoardTaskValues.STATUS_DONE.equals(status) ? LocalDateTime.now() : null)
+                .build();
+        taskMapper.insert(task);
+
+        BoardTaskVO vo = toVO(task);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("title", task.getTitle());
+        metadata.put("status", task.getStatus());
+        activityPublisher.publish(BoardActivityEvent.builder()
+                .teamId(task.getTeamId())
+                .projectId(task.getProjectId())
+                .actorUserId(userId)
+                .entityId(task.getId())
+                .actorType(BoardActivityPublisher.ACTOR_TYPE_USER)
+                .action("created")
+                .entityType(BoardActivityPublisher.ENTITY_TYPE_TASK)
+                .wsType("task_created")
+                .metadata(metadata)
+                .payload(vo)
+                .build());
+        return vo;
+    }
+
+    @Override
+    public BoardTaskVO update(Long userId, Long taskId, UpdateBoardTaskRequest request) {
+        BoardTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BusinessException(ResultCode.BOARD_TASK_NOT_FOUND);
+        }
+        // 任务所属项目决定团队归属与最后一道权限防线
+        Project project = teamAccessService.requireProject(task.getProjectId(), Role.EDITOR);
+
+        BoardTaskValues.validateOrThrow(request.getStatus(), request.getCategory(), request.getPriority());
+        validateParent(request.getParentTaskId(), task.getProjectId(), task.getId());
+        validateAssignee(request.getAssigneeId(), task.getTeamId());
+        validateRelated(request.getRelatedReportId(), request.getRelatedPersonaId(),
+                request.getRelatedCompetitorId(), task.getProjectId(), task.getTeamId());
+
+        String oldStatus = task.getStatus();
+        Long oldAssigneeId = task.getAssigneeId();
+        String newStatus = request.getStatus();
+
+        // 全量覆盖；teamId/projectId/createdByUserId/position 不允许通过该接口修改
+        task.setTitle(request.getTitle().trim());
+        task.setDescription(request.getDescription());
+        task.setStatus(newStatus);
+        task.setCategory(request.getCategory());
+        task.setPriority(request.getPriority());
+        task.setAssigneeId(request.getAssigneeId());
+        task.setDueDate(request.getDueDate());
+        task.setAiAssisted(Boolean.TRUE.equals(request.getAiAssisted()));
+        task.setParentTaskId(request.getParentTaskId());
+        task.setRelatedReportId(request.getRelatedReportId());
+        task.setRelatedPersonaId(request.getRelatedPersonaId());
+        task.setRelatedCompetitorId(request.getRelatedCompetitorId());
+
+        boolean enteringDone = BoardTaskValues.STATUS_DONE.equals(newStatus)
+                && !BoardTaskValues.STATUS_DONE.equals(oldStatus);
+        if (enteringDone) {
+            task.setCompletedAt(LocalDateTime.now());
+        } else if (!BoardTaskValues.STATUS_DONE.equals(newStatus)) {
+            // 离开 done 清空完成时间
+            task.setCompletedAt(null);
+        }
+        // FieldStrategy.ALWAYS 保证 null 字段真正落库
+        taskMapper.updateById(task);
+
+        BoardTaskVO vo = toVO(task);
+        String action;
+        if (enteringDone) {
+            action = "completed";
+        } else if (!Objects.equals(oldAssigneeId, request.getAssigneeId())) {
+            action = "assigned";
+        } else {
+            action = "updated";
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("title", task.getTitle());
+        metadata.put("status", newStatus);
+        if (!Objects.equals(oldStatus, newStatus)) {
+            metadata.put("oldStatus", oldStatus);
+            metadata.put("newStatus", newStatus);
+        }
+        metadata.put("assigneeId", task.getAssigneeId());
+        activityPublisher.publish(BoardActivityEvent.builder()
+                .teamId(task.getTeamId())
+                .projectId(task.getProjectId())
+                .actorUserId(userId)
+                .entityId(task.getId())
+                .actorType(BoardActivityPublisher.ACTOR_TYPE_USER)
+                .action(action)
+                .entityType(BoardActivityPublisher.ENTITY_TYPE_TASK)
+                .wsType("task_updated")
+                .metadata(metadata)
+                .payload(vo)
+                .build());
+        return vo;
+    }
+
+    /**
+     * 父任务必须属于同一项目、自身没有父任务，且不能引用自己（仅允许一层父子关系）。
+     */
+    private void validateParent(Long parentTaskId, Long projectId, Long selfId) {
+        if (parentTaskId == null) {
+            return;
+        }
+        if (Objects.equals(parentTaskId, selfId)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        BoardTask parent = taskMapper.selectById(parentTaskId);
+        if (parent == null
+                || !Objects.equals(parent.getProjectId(), projectId)
+                || parent.getParentTaskId() != null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+    }
+
+    /**
+     * 负责人必须是该团队的 active 成员。
+     */
+    private void validateAssignee(Long assigneeId, Long teamId) {
+        if (assigneeId == null) {
+            return;
+        }
+        TeamMember member = teamMemberMapper.selectOne(new LambdaQueryWrapper<TeamMember>()
+                .eq(TeamMember::getTeamId, teamId)
+                .eq(TeamMember::getUserId, assigneeId)
+                .eq(TeamMember::getStatus, "active"));
+        if (member == null) {
+            throw new BusinessException(ResultCode.TEAM_MEMBER_NOT_FOUND);
+        }
+    }
+
+    /**
+     * 关联资源校验：报告校验团队归属；画像/竞品校验属于同一项目。
+     */
+    private void validateRelated(Long reportId, Long personaId, Long competitorId,
+                                 Long projectId, Long teamId) {
+        if (reportId != null) {
+            Report report = reportMapper.selectById(reportId);
+            if (report == null) {
+                throw new BusinessException(ResultCode.REPORT_NOT_FOUND);
+            }
+            if (!Objects.equals(report.getTeamId(), teamId)) {
+                throw new BusinessException(ResultCode.TEAM_FORBIDDEN);
+            }
+        }
+        if (personaId != null) {
+            Persona persona = personaMapper.selectById(personaId);
+            if (persona == null) {
+                throw new BusinessException(ResultCode.PERSONA_NOT_FOUND);
+            }
+            if (!Objects.equals(persona.getProjectId(), projectId)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR);
+            }
+        }
+        if (competitorId != null) {
+            Competitor competitor = competitorMapper.selectById(competitorId);
+            if (competitor == null) {
+                throw new BusinessException(ResultCode.COMPETITOR_NOT_FOUND);
+            }
+            if (!Objects.equals(competitor.getProjectId(), projectId)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR);
+            }
+        }
+    }
+
+    /**
+     * 新建任务的 position = 同项目同状态最大 position + 1000；无记录时为 1000。
+     */
+    private int nextPosition(Long projectId, String status) {
+        BoardTask last = taskMapper.selectOne(new LambdaQueryWrapper<BoardTask>()
+                .eq(BoardTask::getProjectId, projectId)
+                .eq(BoardTask::getStatus, status)
+                .orderByDesc(BoardTask::getPosition)
+                .last("LIMIT 1"));
+        int max = last == null || last.getPosition() == null ? 0 : last.getPosition();
+        return max + POSITION_STEP;
     }
 
     /**
@@ -136,6 +373,15 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             }
         }
         return users;
+    }
+
+    /**
+     * 单任务视图：负责人/创建者单独加载，评论数与子任务数不参与创建/更新响应。
+     */
+    private BoardTaskVO toVO(BoardTask task) {
+        Map<Long, User> users = loadUsers(List.of(task));
+        // 使用可变 Map：单任务场景没有评论/子任务统计，且 Map.of 不允许 null 键
+        return toVO(task, users, new HashMap<>(), new HashMap<>());
     }
 
     private BoardTaskVO toVO(BoardTask task, Map<Long, User> users,

@@ -1,14 +1,23 @@
 package com.marketai.backend.board.controller;
 
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.service.BoardTaskService;
 import com.marketai.backend.board.vo.BoardTaskVO;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.entity.User;
 import com.marketai.backend.security.RequireRole;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,12 +26,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 看板任务 V2 接口：按项目查询任务并按状态分组。
+ * 看板任务 V2 接口：查询、创建与更新任务。
  */
 @RestController
 @RequestMapping("/api/v2/board")
 @RequiredArgsConstructor
-@Tag(name = "看板任务", description = "项目看板任务查询")
+@Tag(name = "看板任务", description = "项目看板任务查询与编辑")
 public class BoardTaskController {
 
     private final BoardTaskService boardTaskService;
@@ -32,5 +41,22 @@ public class BoardTaskController {
     @Operation(summary = "查询看板任务", description = "按项目返回 todo/in_progress/review/done 四列任务")
     public Result<Map<String, List<BoardTaskVO>>> listTasks(@RequestParam Long projectId) {
         return Result.success(boardTaskService.listGrouped(projectId));
+    }
+
+    @PostMapping("/tasks")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "创建看板任务", description = "校验项目归属、负责人、父任务与关联资源后创建")
+    public Result<BoardTaskVO> createTask(@AuthenticationPrincipal User user,
+                                          @Valid @RequestBody CreateBoardTaskRequest request) {
+        return Result.success(boardTaskService.create(user.getId(), request));
+    }
+
+    @PutMapping("/tasks/{id}")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "更新看板任务", description = "全量更新任务字段，null 可空字段会被清空")
+    public Result<BoardTaskVO> updateTask(@AuthenticationPrincipal User user,
+                                          @PathVariable Long id,
+                                          @Valid @RequestBody UpdateBoardTaskRequest request) {
+        return Result.success(boardTaskService.update(user.getId(), id, request));
     }
 }

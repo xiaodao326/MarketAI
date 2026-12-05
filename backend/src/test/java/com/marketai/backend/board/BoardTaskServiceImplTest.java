@@ -1,6 +1,17 @@
 package com.marketai.backend.board;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.entity.BoardTask;
+import com.marketai.backend.board.event.BoardActivityEvent;
+import com.marketai.backend.board.event.BoardActivityPublisher;
 import com.marketai.backend.board.mapper.BoardCommentMapper;
 import com.marketai.backend.board.mapper.BoardTaskMapper;
 import com.marketai.backend.board.service.impl.BoardTaskServiceImpl;
@@ -10,23 +21,34 @@ import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.entity.Report;
+import com.marketai.backend.mapper.CompetitorMapper;
+import com.marketai.backend.mapper.PersonaMapper;
+import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.security.TeamAccessService;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,6 +57,8 @@ class BoardTaskServiceImplTest {
 
     private static final Long PROJECT_ID = 100L;
     private static final Long TEAM_ID = 10L;
+    private static final Long USER_ID = 1L;
+    private static final Long TASK_ID = 50L;
 
     @Mock
     private BoardTaskMapper taskMapper;
@@ -46,13 +70,39 @@ class BoardTaskServiceImplTest {
     private UserMapper userMapper;
 
     @Mock
+    private ReportMapper reportMapper;
+
+    @Mock
+    private PersonaMapper personaMapper;
+
+    @Mock
+    private CompetitorMapper competitorMapper;
+
+    @Mock
+    private TeamMemberMapper teamMemberMapper;
+
+    @Mock
     private TeamAccessService teamAccessService;
+
+    @Mock
+    private BoardActivityPublisher activityPublisher;
 
     private BoardTaskServiceImpl service;
 
+    @BeforeAll
+    static void initTableInfo() {
+        // LambdaQueryWrapper 与 updateStrategy 断言需要实体列缓存，这里手动初始化 BoardTask 的 TableInfo
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        GlobalConfigUtils.setGlobalConfig(configuration,
+                new GlobalConfig().setDbConfig(new GlobalConfig.DbConfig()));
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), BoardTask.class);
+    }
+
     @BeforeEach
     void setUp() {
-        service = new BoardTaskServiceImpl(taskMapper, commentMapper, userMapper, teamAccessService);
+        service = new BoardTaskServiceImpl(taskMapper, commentMapper, userMapper,
+                reportMapper, personaMapper, competitorMapper, teamMemberMapper,
+                teamAccessService, activityPublisher);
     }
 
     @Test
@@ -122,6 +172,242 @@ class BoardTaskServiceImplTest {
         assertThatThrownBy(() -> service.listGrouped(PROJECT_ID))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(8002));
+    }
+
+    @Test
+    @DisplayName("创建任务使用默认枚举值并追加 position")
+    void create_defaultsAndAppendsPosition() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        // 同项目同状态已有最大 position=2000
+        when(taskMapper.selectOne(any())).thenReturn(BoardTask.builder().position(2000).build());
+        when(taskMapper.insert(any())).thenAnswer(invocation -> {
+            BoardTask inserted = invocation.getArgument(0);
+            inserted.setId(TASK_ID);
+            return 1;
+        });
+
+        BoardTaskVO vo = service.create(USER_ID, createRequest(null));
+
+        ArgumentCaptor<BoardTask> insertCaptor = ArgumentCaptor.forClass(BoardTask.class);
+        verify(taskMapper).insert(insertCaptor.capture());
+        BoardTask inserted = insertCaptor.getValue();
+        assertThat(inserted.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(inserted.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(inserted.getCreatedByUserId()).isEqualTo(USER_ID);
+        assertThat(inserted.getStatus()).isEqualTo("todo");
+        assertThat(inserted.getCategory()).isEqualTo("research");
+        assertThat(inserted.getPriority()).isEqualTo("normal");
+        assertThat(inserted.getPosition()).isEqualTo(3000);
+        assertThat(inserted.getAiAssisted()).isFalse();
+
+        ArgumentCaptor<BoardActivityEvent> eventCaptor = ArgumentCaptor.forClass(BoardActivityEvent.class);
+        verify(activityPublisher).publish(eventCaptor.capture());
+        BoardActivityEvent event = eventCaptor.getValue();
+        assertThat(event.getAction()).isEqualTo("created");
+        assertThat(event.getWsType()).isEqualTo("task_created");
+        assertThat(event.getEntityId()).isEqualTo(vo.getId()).isEqualTo(TASK_ID);
+        assertThat(event.getPayload()).isSameAs(vo);
+        assertThat(event.getActorUserId()).isEqualTo(USER_ID);
+        assertThat(event.getTeamId()).isEqualTo(TEAM_ID);
+    }
+
+    @Test
+    @DisplayName("负责人必须是团队 active 成员，否则 8003")
+    void create_rejectsNonMemberAssignee() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(teamMemberMapper.selectOne(any())).thenReturn(null);
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setAssigneeId(99L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8003));
+        verify(taskMapper, org.mockito.Mockito.never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("父任务必须属于同一项目，跨项目返回 400")
+    void create_rejectsParentFromAnotherProject() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectById(77L)).thenReturn(BoardTask.builder()
+                .id(77L).projectId(999L).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setParentTaskId(77L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+    }
+
+    @Test
+    @DisplayName("关联报告必须属于同一团队，否则 8002")
+    void create_rejectsRelatedReportOfAnotherTeam() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(reportMapper.selectById(5L)).thenReturn(Report.builder()
+                .id(5L).projectId(PROJECT_ID).teamId(99L).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setRelatedReportId(5L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8002));
+    }
+
+    @Test
+    @DisplayName("创建为 done 时写入 completedAt")
+    void create_setsCompletedAtWhenDone() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        service.create(USER_ID, createRequest("done"));
+
+        ArgumentCaptor<BoardTask> insertCaptor = ArgumentCaptor.forClass(BoardTask.class);
+        verify(taskMapper).insert(insertCaptor.capture());
+        assertThat(insertCaptor.getValue().getCompletedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("更新全量覆盖并清空 null 字段")
+    void update_replacesAllEditableFieldsAndClearsNulls() {
+        BoardTask existing = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existing);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        UpdateBoardTaskRequest request = updateRequest("in_progress");
+
+        service.update(USER_ID, TASK_ID, request);
+
+        verify(taskMapper).updateById(existing);
+        assertThat(existing.getTitle()).isEqualTo("新标题");
+        assertThat(existing.getStatus()).isEqualTo("in_progress");
+        assertThat(existing.getCategory()).isEqualTo("competitor");
+        assertThat(existing.getPriority()).isEqualTo("high");
+        assertThat(existing.getAiAssisted()).isTrue();
+        // 请求中为 null 的可空字段必须真正清空
+        assertThat(existing.getDescription()).isNull();
+        assertThat(existing.getAssigneeId()).isNull();
+        assertThat(existing.getDueDate()).isNull();
+        assertThat(existing.getParentTaskId()).isNull();
+        assertThat(existing.getRelatedReportId()).isNull();
+        assertThat(existing.getRelatedPersonaId()).isNull();
+        assertThat(existing.getRelatedCompetitorId()).isNull();
+        // 不可变字段保持不变
+        assertThat(existing.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(existing.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(existing.getCreatedByUserId()).isEqualTo(USER_ID);
+        assertThat(existing.getPosition()).isEqualTo(1000);
+    }
+
+    @Test
+    @DisplayName("可清空字段的更新策略必须为 ALWAYS")
+    void update_nullableFieldsUseAlwaysUpdateStrategy() {
+        // 防止 MyBatis-Plus 默认 NOT_NULL 策略导致 null 清空不落库
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(BoardTask.class);
+        assertThat(tableInfo).isNotNull();
+        assertThat(updateStrategyOf(tableInfo, "description")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "assigneeId")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "dueDate")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "parentTaskId")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "relatedReportId")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "relatedPersonaId")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "relatedCompetitorId")).isEqualTo(FieldStrategy.ALWAYS);
+        assertThat(updateStrategyOf(tableInfo, "completedAt")).isEqualTo(FieldStrategy.ALWAYS);
+    }
+
+    @Test
+    @DisplayName("更新为 done 写入 completedAt 并发布 completed 事件")
+    void update_toDoneSetsCompletedAtAndPublishesCompleted() {
+        BoardTask existing = existingTask("in_progress");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existing);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        service.update(USER_ID, TASK_ID, updateRequest("done"));
+
+        assertThat(existing.getCompletedAt()).isNotNull();
+        ArgumentCaptor<BoardActivityEvent> captor = ArgumentCaptor.forClass(BoardActivityEvent.class);
+        verify(activityPublisher).publish(captor.capture());
+        BoardActivityEvent event = captor.getValue();
+        assertThat(event.getAction()).isEqualTo("completed");
+        assertThat(event.getWsType()).isEqualTo("task_updated");
+        assertThat(event.getMetadata())
+                .containsEntry("oldStatus", "in_progress")
+                .containsEntry("newStatus", "done")
+                .containsEntry("status", "done")
+                .containsEntry("title", "新标题");
+    }
+
+    @Test
+    @DisplayName("离开 done 清空 completedAt")
+    void update_leavingDoneClearsCompletedAt() {
+        BoardTask existing = existingTask("done");
+        existing.setCompletedAt(java.time.LocalDateTime.now());
+        existing.setAssigneeId(null);
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existing);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        UpdateBoardTaskRequest request = updateRequest("review");
+
+        service.update(USER_ID, TASK_ID, request);
+
+        assertThat(existing.getCompletedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("更新不存在的任务返回 8014")
+    void update_missingTaskReturns8014() {
+        when(taskMapper.selectById(TASK_ID)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.update(USER_ID, TASK_ID, updateRequest("todo")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8014));
+    }
+
+    private FieldStrategy updateStrategyOf(TableInfo tableInfo, String property) {
+        return tableInfo.getFieldList().stream()
+                .filter(field -> property.equals(field.getProperty()))
+                .map(TableFieldInfo::getUpdateStrategy)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private CreateBoardTaskRequest createRequest(String status) {
+        CreateBoardTaskRequest request = new CreateBoardTaskRequest();
+        request.setProjectId(PROJECT_ID);
+        request.setTitle("新任务");
+        request.setStatus(status);
+        return request;
+    }
+
+    private UpdateBoardTaskRequest updateRequest(String status) {
+        UpdateBoardTaskRequest request = new UpdateBoardTaskRequest();
+        request.setTitle("新标题");
+        request.setStatus(status);
+        request.setCategory("competitor");
+        request.setPriority("high");
+        request.setAiAssisted(true);
+        return request;
+    }
+
+    /**
+     * 模拟数据库中已有任务：所有可空字段都有值，用于验证 null 清空。
+     */
+    private BoardTask existingTask(String status) {
+        return BoardTask.builder()
+                .id(TASK_ID)
+                .teamId(TEAM_ID)
+                .projectId(PROJECT_ID)
+                .title("旧标题")
+                .description("旧描述")
+                .status(status)
+                .category("research")
+                .priority("normal")
+                .assigneeId(7L)
+                .createdByUserId(USER_ID)
+                .dueDate(LocalDate.of(2026, 1, 1))
+                .position(1000)
+                .aiAssisted(false)
+                .parentTaskId(9L)
+                .relatedReportId(11L)
+                .relatedPersonaId(12L)
+                .relatedCompetitorId(13L)
+                .build();
     }
 
     private Project project() {

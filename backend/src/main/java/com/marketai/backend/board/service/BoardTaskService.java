@@ -1,5 +1,7 @@
 package com.marketai.backend.board.service;
 
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.vo.BoardTaskVO;
 
 import java.util.List;
@@ -15,4 +17,14 @@ public interface BoardTaskService {
      * 始终返回 todo/in_progress/review/done 四个键，键内按 position、id 升序。
      */
     Map<String, List<BoardTaskVO>> listGrouped(Long projectId);
+
+    /**
+     * 创建任务：校验项目/负责人/父任务/关联资源后落库，并发布 created 活动事件。
+     */
+    BoardTaskVO create(Long userId, CreateBoardTaskRequest request);
+
+    /**
+     * 全量更新任务：null 可空字段会被清空，维护 completed_at 并发布活动事件。
+     */
+    BoardTaskVO update(Long userId, Long taskId, UpdateBoardTaskRequest request);
 }
