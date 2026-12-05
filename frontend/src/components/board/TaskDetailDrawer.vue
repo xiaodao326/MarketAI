@@ -11,7 +11,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import AppButton from '@/components/ui/AppButton.vue'
 import ActivityFeed from './ActivityFeed.vue'
-import MentionInput from './MentionInput.vue'
+import MentionInput from '@/components/common/MentionInput.vue'
 import CommentItem from './CommentItem.vue'
 import { boardApi } from '@/api/board'
 import type { UpdateBoardTaskPayload } from '@/api/board'

@@ -53,7 +53,7 @@ function handleUpdate(id: string, patch: Partial<Pick<ReportBlock, 'config' | 'd
 <template>
   <div class="h-full overflow-y-auto bg-neutral-100 p-6 dark:bg-neutral-950 lg:p-10">
     <div class="mx-auto w-[794px] max-w-full">
-      <div class="flex min-h-[1123px] flex-col bg-white p-12 text-neutral-900 shadow-xl">
+      <div class="relative flex min-h-[1123px] flex-col bg-white p-12 text-neutral-900 shadow-xl">
         <!-- draggable 只匹配真实 block，避免空状态/底部提示干扰排序索引 -->
         <VueDraggable
           v-model="blocks"
@@ -73,6 +73,7 @@ function handleUpdate(id: string, patch: Partial<Pick<ReportBlock, 'config' | 'd
             v-for="block in visibleBlocks"
             :key="block.id"
             class="report-block-item"
+            :data-block-id="block.id"
             :block="block"
             :editable="editable"
             :report-title="reportTitle"
@@ -100,6 +101,9 @@ function handleUpdate(id: string, patch: Partial<Pick<ReportBlock, 'config' | 'd
             拖拽组件到此处
           </div>
         </VueDraggable>
+
+        <!-- 批注高亮层：覆盖在纸张内容上，点击高亮不干扰拖拽/编辑 -->
+        <slot name="overlay" />
       </div>
     </div>
   </div>

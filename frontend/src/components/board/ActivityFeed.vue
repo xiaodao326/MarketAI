@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import dayjs from 'dayjs'
 import { Cog6ToothIcon, SparklesIcon } from '@heroicons/vue/24/outline'
+import { formatRelativeTime } from '@/utils/relativeTime'
 import type { ActivityLog } from '@/types/board'
 
 const props = withDefaults(
@@ -57,25 +57,6 @@ function actorInitial(activity: ActivityLog): string {
 function activityTitle(activity: ActivityLog): string {
   const title = activity.metadata?.title
   return typeof title === 'string' ? title : ''
-}
-
-/**
- * 相对时间：使用 dayjs 的 diff，不注册 zh-cn 语言包，
- * 避免影响应用全局 locale。
- */
-function relativeTime(value: string): string {
-  if (!value) return ''
-  const target = dayjs(value)
-  if (!target.isValid()) return ''
-  const now = dayjs()
-  const minutes = now.diff(target, 'minute')
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  const hours = now.diff(target, 'hour')
-  if (hours < 24) return `${hours} 小时前`
-  const days = now.diff(target, 'day')
-  if (days < 7) return `${days} 天前`
-  return target.format('MM-DD')
 }
 
 function isClickable(activity: ActivityLog): boolean {
@@ -208,7 +189,7 @@ watch(
               >「{{ activityTitle(activity) }}」</span>
             </span>
             <span class="mt-0.5 block text-[11px] text-neutral-400">
-              {{ relativeTime(activity.createdAt) }}
+              {{ formatRelativeTime(activity.createdAt) }}
             </span>
           </span>
         </button>

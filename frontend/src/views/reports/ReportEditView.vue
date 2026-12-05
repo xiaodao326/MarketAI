@@ -16,15 +16,18 @@ import {
 import AppButton from '@/components/ui/AppButton.vue'
 import BlockPalette from '@/components/reports/BlockPalette.vue'
 import ReportCanvas from '@/components/reports/ReportCanvas.vue'
+import AnnotationLayer from '@/components/reports/AnnotationLayer.vue'
 import ExportPanel from '@/components/reports/ExportPanel.vue'
 import BlockConfigPanel from '@/components/reports/BlockConfigPanel.vue'
 import TemplateSelector from '@/components/reports/TemplateSelector.vue'
 import ShareDialog from '@/components/reports/ShareDialog.vue'
 import { useReportEditor } from '@/composables/useReportEditor'
+import { useAnnotations } from '@/composables/useAnnotations'
 import { usePermission } from '@/composables/usePermission'
 import { useReportStore } from '@/stores/report'
 import { confirm, toast } from '@/utils/feedback'
 import type { ReportTemplate, ShareSettings } from '@/types/report'
+import type { CreateAnnotationPayload } from '@/types/annotation'
 
 const route = useRoute()
 const router = useRouter()
@@ -71,6 +74,21 @@ const editable = computed(
   () => canEditContent.value && !previewing.value && !isMobile.value && !loading.value,
 )
 
+// 批注：viewer 也可以参与讨论，移动端与预览模式只读
+const {
+  visibleAnnotations,
+  activeId: activeAnnotationId,
+  hideResolved,
+  load: loadAnnotations,
+  create: createAnnotation,
+  connect: connectAnnotations,
+  setActive: setActiveAnnotation,
+} = useAnnotations(reportId)
+
+const canAnnotate = computed(
+  () => !isMobile.value && !previewing.value && !loading.value,
+)
+
 // 配置面板：当前选中的 block id 为 null 时关闭
 const configBlockId = ref<string | null>(null)
 const configBlock = computed(
@@ -103,6 +121,29 @@ async function handleLoad(): Promise<void> {
   if (error.value) {
     toast.error(error.value)
     await router.replace('/reports')
+    return
+  }
+  connectAnnotations()
+  void loadAnnotations().catch(() => {
+    // 批注加载失败不阻断报告编辑，后续 WS 事件仍会触发重试
+  })
+}
+
+/**
+ * 创建批注前先保存报告：选区偏移来自当前 blocks，必须与服务器内容一致。
+ * 保存成功后再创建，并把新批注设为激活状态（线程面板由后续任务接入）。
+ */
+async function handleCreateAnnotation(payload: CreateAnnotationPayload): Promise<void> {
+  const saved = await saveNow()
+  if (!saved) {
+    toast.error('报告保存失败，请稍后重试')
+    return
+  }
+  try {
+    const created = await createAnnotation(payload)
+    setActiveAnnotation(created.id)
+  } catch (e: unknown) {
+    toast.error(e instanceof Error ? e.message : '创建批注失败')
   }
 }
 
@@ -381,7 +422,19 @@ onBeforeRouteLeave(async () => {
           @configure="configBlockId = $event"
           @remove="removeBlock"
           @update="updateBlock"
-        />
+        >
+          <template #overlay>
+            <AnnotationLayer
+              :annotations="visibleAnnotations"
+              :active-id="activeAnnotationId"
+              :can-annotate="canAnnotate"
+              :is-mobile="isMobile"
+              :hide-resolved="hideResolved"
+              @create="handleCreateAnnotation"
+              @select="setActiveAnnotation"
+            />
+          </template>
+        </ReportCanvas>
       </div>
 
       <ExportPanel
