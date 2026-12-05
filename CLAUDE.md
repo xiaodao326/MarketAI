@@ -95,7 +95,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 ### 数据采集与仪表盘
 
-- `DataSourceConnector` 是数据源接口：`BaiduIndexConnector` 目前是**哈希种子的 Mock 数据**（TODO 接真实 API）；`WeiboHotConnector` 通过 Hutool HTTP 拉取 GitHub 上的微博热搜每日快照。接口还提供 `fetch(..., config)` / `healthCheck(config)` 重载，每次调用传入有效配置，连接器本身保持无状态单例。
+- `DataSourceConnector` 是数据源接口：`BaiduIndexConnector` 使用真实百度指数接口（需要用户提交 `BDUSS` Cookie 与 `Cipher-Text`，无凭据时返回空结果，**不再生成 Mock**）；`WeiboHotConnector` 通过 Hutool HTTP 拉取 GitHub 上的微博热搜每日快照。接口还提供 `fetch(..., config)` / `healthCheck(config)` 重载，每次调用传入有效配置，连接器本身保持无状态单例。
 - `CollectorScheduler` 每 60 秒检查 `enabled=true` 的源，按 `last_sync_at + 有效间隔` 判断是否到期并触发采集；有效间隔随连续失败档位降频（上限 24 小时），健康检查每 5 分钟。`CollectorService` 对**所有非归档项目（status 0/1）**逐项目采集，把 `TrendDataPoint` 推入 `queue:trend_data`；草稿项目也采集，否则新建项目在无发布入口时永远没有数据。
 - 项目创建后 `ProjectServiceImpl` 发布 `ProjectCreatedEvent`，`ProjectCollectionListener` 用虚拟线程异步调用 `collectForProject`，立即为新项目触发一次全数据源采集，不必等待数据源的下一个调度周期。
 - `CollectorQueue` 每 30 秒批量出队最多 100 条，调用 `TrendDataMapper.insertIgnoreBatch` 幂等写入（唯一索引 `uk_trend_data`）；落库后按受影响 projectId 删除 `dashboard:{projectId}:*` 缓存，避免新数据被旧的空结果缓存挡住。
@@ -112,12 +112,13 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 ### 真实数据源（Phase 2.1）
 
-- 真实连接器：`WeiboHotConnector`（`https://weibo.com/ajax/side/hotSearch`）、`ZhihuTrendConnector`（知乎热榜 API）、`AppStoreReviewConnector`（iTunes RSS，按 `Project.competitorApps` 的 `appId` 抓取，情感分走 `SentimentAnalyzer`）；`BaiduIndexConnector` 仍是 Mock，`CustomUploadConnector` 只用于注册 `custom_upload`（`fetchForProject` 返回空，实际导入走上传服务）。
+- 真实连接器：`WeiboHotConnector`（`https://weibo.com/ajax/side/hotSearch`）、`ZhihuTrendConnector`（知乎热榜 API）、`AppStoreReviewConnector`（iTunes RSS，按 `Project.competitorApps` 的 `appId` 抓取，情感分走 `SentimentAnalyzer`）、`BaiduIndexConnector`（真实百度指数，需 `BDUSS` Cookie + `Cipher-Text`）；`CustomUploadConnector` 只用于注册 `custom_upload`（`fetchForProject` 返回空，实际导入走上传服务）。
 - `DataSourceConnector.fetchForProject(project, start, end, config)` 是采集入口：默认逐关键词调用 `fetch`；微博/知乎覆盖为每个项目只请求一次热榜后在内存匹配全部关键词；App Store 按竞品 app 逐个抓取。`CollectorService` 逐项目调用它，单个项目失败不影响其他项目。
 - `base_url` 配置统一是 origin（`scheme://host`）。HTTP 走 `ai/datasource/util/HttpUtils`（OkHttp，10s/15s 超时，网络/5xx/429 指数退避重试）；每个逻辑请求前经 `SourceRateLimiter` 按 config 的 `rate_limit_per_minute` 限流，并用 `RobotsTxtChecker` 检查 `respect_robots_txt`（默认 true）。微博/知乎 robots 禁止热榜路径时连接器返回空、健康检查为不健康，这是预期合规行为；不要为了让集成测试“变绿”而关闭它。
 - 自定义上传：`CustomFileParser` 策略（`CsvFileParser` / `ExcelFileParser` / `JsonFileParser`）解析 CSV/Excel/JSON，`CustomDataSourceServiceImpl` 校验列映射、数值与日期后，以 `source=custom_upload`、`metric_type=custom_metric` 批量 `insertIgnoreBatch`。依赖 Apache POI 5.2.5 与 opencsv 5.9；文件 ≤10MB、≤50,000 行；接口为 `/api/v2/datasources/custom/parse|upload`。
 - 真实网络集成测试位于 `src/test/java/com/marketai/backend/ai/datasource/integration/`，标注 `@Tag("integration")`，默认 `mvn test` 排除；手动运行 `cd backend && mvn test -Pintegration -Dtest='*IntegrationTest'`（会真实访问公网，robots/403/空数据都是可能结果）。
-- NewsNow 热榜聚合（2026-12-05）：`NewsNowHotListConnector` 访问独立 sidecar `GET http://newsnow:4444/api/s?id=weibo|zhihu|baidu`，每个项目只请求每个平台一次，再按关键词匹配标题/摘要/热度文案，写入 `source=newsnow`、`metric_type=social_mentions|social_rank`（`confidence=0.80`，`raw_data` 保存命中标题/链接/平台/排名）。仪表盘的「社媒讨论」跨来源聚合所有 `social_mentions`；搜索热度仍是 `baidu_index` 模拟数据，UI 明确标注“模拟”。`docker compose` 已包含 `newsnow` 服务（dev 暴露 4444，生产仅内网），`MARKETAI_NEWSNOW_BASE_URL` 可覆盖 config 的 `base_url`；已有库执行 `db/migrations/2026-12-05-newsnow-source.sql`。
+- NewsNow 热榜聚合（2026-12-05）：`NewsNowHotListConnector` 访问独立 sidecar `GET http://newsnow:4444/api/s?id=weibo|zhihu|baidu`，每个项目只请求每个平台一次，再按关键词匹配标题/摘要/热度文案，写入 `source=newsnow`、`metric_type=social_mentions|social_rank`（`confidence=0.80`，`raw_data` 保存命中标题/链接/平台/排名）。仪表盘的「社媒讨论」跨来源聚合所有 `social_mentions`。`docker compose` 已包含 `newsnow` 服务（dev 暴露 4444，生产仅内网），`MARKETAI_NEWSNOW_BASE_URL` 可覆盖 config 的 `base_url`；已有库执行 `db/migrations/2026-12-05-newsnow-source.sql`。
+- 百度指数真实数据（2026-12-05）：`BaiduIndexConnector` 走 `SearchApi/index → Interface/ptbk → 码表解密`；凭据来自用户级数据源配置的 `baidu_cookie_secret`（BDUSS）与 `baidu_cipher_token`（Cipher-Text），由 `ConfigCryptoService` AES 加密、接口只回显脱敏值。采集按团队 owner 解析配置；前端仪表盘 `BaiduCredentialCard` 引导所有者粘贴并测试。`POST /api/v2/datasources/{code}/my/test` 校验当前用户凭据；无凭据/过期返回空降级，**不再生成模拟数据**。已有库执行 `db/migrations/2026-12-05-baidu-real-index.sql` 清理历史 Mock 行，清理后需刷新/等待仪表盘 10 分钟缓存过期。
 - 已有数据库升级到 Phase 2.1 时必须手动执行 `db/migrations/2026-12-02-real-connectors.sql`（新增 `projects.competitor_apps`、修正 weibo `base_url`）；生产环境关闭了 `spring.sql.init`，脚本幂等可重复执行。
 
 ### 数据源管理页（Phase 2.2）

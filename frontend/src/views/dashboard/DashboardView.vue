@@ -7,6 +7,7 @@ import MetricCard from '@/components/dashboard/MetricCard.vue'
 import TrendChart from '@/components/dashboard/TrendChart.vue'
 import KeywordRankList from '@/components/dashboard/KeywordRankList.vue'
 import AnomalyList from '@/components/dashboard/AnomalyList.vue'
+import BaiduCredentialCard from '@/components/dashboard/BaiduCredentialCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
@@ -39,7 +40,7 @@ interface MetricConfig {
 }
 
 const METRIC_CONFIG: MetricConfig[] = [
-  { key: 'searchHeatIndex',     label: '搜索热度（模拟）', icon: MagnifyingGlassIcon,     format: v => v.toLocaleString(), tone: 'brand' },
+  { key: 'searchHeatIndex',     label: '搜索热度', icon: MagnifyingGlassIcon,     format: v => v.toLocaleString(), tone: 'brand' },
   { key: 'socialMentions',      label: '社媒讨论', icon: ChatBubbleLeftRightIcon, format: v => v.toLocaleString(), tone: 'accent' },
   { key: 'competitorActiveCount', label: '竞品活跃', icon: BuildingOffice2Icon,   format: v => String(v),          tone: 'success' },
   { key: 'sentimentScore',      label: '情感值',   icon: FaceSmileIcon,           format: v => `${v}%`,            tone: 'warning' },
@@ -115,11 +116,17 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <!-- 数据来源说明：避免把模拟搜索指数或热榜命中误读为全量真实数据 -->
+    <!-- 数据来源说明：避免把热榜命中误读为全量搜索指数 -->
     <p class="mb-4 text-[11px] leading-relaxed text-neutral-400">
-      数据说明：社媒讨论来自微博/知乎/百度热榜（NewsNow 实时聚合）；搜索热度当前为模拟数据，
-      待接入真实搜索指数。
+      数据说明：社媒讨论来自微博/知乎/百度热榜（NewsNow 实时聚合）；搜索热度来自百度指数，
+      需要团队所有者提交 Cookie 与 Cipher-Text。
     </p>
+
+    <BaiduCredentialCard
+      v-if="!loading && metrics && metrics.searchHeatIndex.current === 0"
+      :project-id="projectId"
+      @refresh="refresh"
+    />
 
     <!-- 错误提示 -->
     <div

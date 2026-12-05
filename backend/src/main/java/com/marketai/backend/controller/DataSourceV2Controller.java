@@ -84,6 +84,14 @@ public class DataSourceV2Controller {
         return Result.success(managementService.updateMyConfig(user.getId(), code, request));
     }
 
+    @PostMapping("/{code}/my/test")
+    @Operation(summary = "测试我的数据源凭据", description = "用当前用户保存的凭据测试连通性，不会读取其他用户配置")
+    public Result<DataSourceTestResultVO> testMyConfig(@AuthenticationPrincipal User user,
+                                                       @PathVariable String code) {
+        checkAuth(user);
+        return Result.success(managementService.testMyConfig(user.getId(), code));
+    }
+
     @PostMapping("/{code}/test")
     @Operation(summary = "连通性测试 (仅管理员)", description = "用全局配置测试数据源连通性并返回耗时")
     public Result<DataSourceTestResultVO> test(@AuthenticationPrincipal User user,

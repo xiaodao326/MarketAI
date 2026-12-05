@@ -70,6 +70,18 @@ export interface TestResult {
   message: string
 }
 
+/** 当前用户视角的数据源配置（customConfig 已脱敏） */
+export interface UserDataSource {
+  code: string
+  name: string
+  category: DataSourceCategory
+  enabled: boolean
+  userEnabled: boolean
+  hasCustomConfig: boolean
+  customConfig: Record<string, unknown> | null
+  effectiveEnabled: boolean
+}
+
 export interface CustomParseResult {
   fileType: string
   columns: string[]

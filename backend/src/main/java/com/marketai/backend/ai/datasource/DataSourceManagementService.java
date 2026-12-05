@@ -249,6 +249,39 @@ public class DataSourceManagementService {
     }
 
     /**
+     * 用当前用户的有效配置（全局 + 用户凭据）测试数据源连通性。
+     *
+     * <p>用于前端提交 Cookie/Cipher-Text 后的即时校验；不会读取其他用户的配置。</p>
+     */
+    public DataSourceTestResultVO testMyConfig(Long userId, String code) {
+        Optional<ResolvedSource> resolved = resolve(code, userId);
+        if (resolved.isEmpty()) {
+            throw new BusinessException(ResultCode.DATASOURCE_NOT_FOUND);
+        }
+        DataSourceConnector connector = resolved.get().getConnector();
+        if (connector == null) {
+            throw new BusinessException(ResultCode.DATASOURCE_CONNECTOR_MISSING);
+        }
+        long startNanos = System.nanoTime();
+        boolean healthy;
+        String message;
+        try {
+            healthy = connector.healthCheck(resolved.get().getConfig());
+            message = healthy ? "数据源连接正常" : "数据源健康检查未通过";
+        } catch (Exception e) {
+            log.warn("数据源 {} 用户连通性测试异常", code, e);
+            healthy = false;
+            message = "健康检查异常: " + e.getMessage();
+        }
+        long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
+        return DataSourceTestResultVO.builder()
+                .healthy(healthy)
+                .latencyMs(latencyMs)
+                .message(message)
+                .build();
+    }
+
+    /**
      * 启用 / 禁用数据源；无连接器时禁止启用，禁用始终允许。
      */
     public DataSourceVO toggle(String code, boolean enabled) {
