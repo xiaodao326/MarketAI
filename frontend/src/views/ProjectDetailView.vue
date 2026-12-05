@@ -166,7 +166,7 @@ onMounted(() => loadProject())
         <div class="relative flex items-start justify-between gap-4 flex-wrap">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-3 flex-wrap mb-2">
-              <h1 class="text-[22px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">
+              <h1 class="font-serif text-[24px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-normal">
                 {{ project.name }}
               </h1>
               <AppBadge :tone="statusBadge(project.status).tone" dot>
@@ -228,18 +228,15 @@ onMounted(() => loadProject())
           :disabled="!f.available"
           :class="[
             'group relative text-left rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5 overflow-hidden',
-            'transition-all duration-200 ease-out ring-1 ring-transparent',
+            'transition-all duration-200 ease-out',
             f.available
-              ? `cursor-pointer hover:-translate-y-0.5 hover:shadow-card-hover ${f.ring}`
+              ? 'cursor-pointer hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-card-hover'
               : 'opacity-60 cursor-not-allowed',
           ]"
           @click="openFeature(f)"
         >
-          <!-- 渐变装饰 -->
-          <div :class="['absolute -right-12 -top-12 w-40 h-40 rounded-full bg-gradient-to-br opacity-80', f.gradient]"></div>
-
           <div class="relative flex items-start gap-4">
-            <div :class="['w-12 h-12 rounded-xl bg-white dark:bg-neutral-900 ring-1 ring-[color:var(--color-border)] flex items-center justify-center flex-shrink-0 shadow-sm']">
+            <div class="w-12 h-12 rounded-lg bg-[color:var(--color-surface-muted)] ring-1 ring-[color:var(--color-border)] flex items-center justify-center flex-shrink-0">
               <component :is="f.icon" :class="['w-6 h-6', f.iconColor]" />
             </div>
             <div class="flex-1 min-w-0">

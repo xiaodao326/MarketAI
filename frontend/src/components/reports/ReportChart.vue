@@ -187,7 +187,7 @@ function buildOption(): EChartsCoreOption {
           radius: ['40%', '68%'],
           center: ['50%', '48%'],
           avoidLabelOverlap: true,
-          itemStyle: { borderColor: dark ? '#18181B' : '#FFFFFF', borderWidth: 2 },
+          itemStyle: { borderColor: dark ? '#201C1A' : '#FFFFFF', borderWidth: 2 },
           label: { color: axisColor, fontSize: 11 },
           labelLine: { lineStyle: { color: borderColor } },
           data: items,
