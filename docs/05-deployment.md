@@ -79,8 +79,8 @@ vim docker/.env
 | `SPRING_MAIL_HOST` | 未设置 | SMTP 主机；未设置或为空时视为未配置 SMTP，邀请邮件只记录 INFO 日志，接口仍返回邀请链接 |
 | `SPRING_MAIL_PORT` | `25`（Spring Boot 默认） | SMTP 端口 |
 | `SPRING_MAIL_USERNAME` / `SPRING_MAIL_PASSWORD` | 未设置 | SMTP 账号与密码 |
-| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` | 未设置 | 需要认证时设为 `true` |
-| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | 未设置 | 使用 STARTTLS 时设为 `true` |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH` | `false` | 需要认证时设为 `true`；已由 compose 透传 |
+| `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE` | `true` | 不使用 STARTTLS 时设为 `false`；已由 compose 透传 |
 
 SMTP 是**可选能力**：未配置时邀请创建与接受不受影响，前端始终展示并可复制邀请链接；邮件发送失败只记 WARN，不导致邀请接口失败。
 
