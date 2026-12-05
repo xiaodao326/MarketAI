@@ -96,6 +96,28 @@ class BoardWebSocketHandlerTest {
     }
 
     @Test
+    @DisplayName("团队没有 active 成员时不发送任何消息")
+    void broadcastDoesNothingWhenNoActiveMembers() throws Exception {
+        WebSocketSession member = register("s1", 100L, 5L, 1L);
+        when(teamMemberMapper.selectList(any())).thenReturn(List.of());
+
+        handler.broadcast(100L, Map.of("type", "task_created"));
+
+        verify(member, never()).sendMessage(any());
+    }
+
+    @Test
+    @DisplayName("会话缺少团队属性时 fail closed，不发送也不查询成员")
+    void broadcastDoesNothingWhenTeamIdMissing() throws Exception {
+        WebSocketSession session = register("s1", 100L, null, 1L);
+
+        handler.broadcast(100L, Map.of("type", "task_created"));
+
+        verify(session, never()).sendMessage(any());
+        verify(teamMemberMapper, never()).selectList(any());
+    }
+
+    @Test
     @DisplayName("发送失败后移除会话，后续广播不再尝试")
     void sendFailureRemovesSession() throws Exception {
         WebSocketSession broken = register("s1", 100L, 5L, 1L);

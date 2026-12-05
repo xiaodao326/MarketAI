@@ -105,6 +105,11 @@ class BoardCommentServiceImplTest {
         assertThat(mentioned).containsExactly(3L);
         assertThat(vo.getContent()).isEqualTo("**请看** @张三");
         assertThat(vo.getAuthor().getId()).isEqualTo(USER_ID);
+        // POST 响应与其他客户端收到的 WS 消息必须带时间戳
+        assertThat(inserted.getCreatedAt()).isNotNull();
+        assertThat(inserted.getUpdatedAt()).isNotNull();
+        assertThat(vo.getCreatedAt()).isNotNull();
+        assertThat(vo.getUpdatedAt()).isNotNull();
     }
 
     @Test

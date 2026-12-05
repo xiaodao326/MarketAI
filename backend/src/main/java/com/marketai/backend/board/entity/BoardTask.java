@@ -29,10 +29,12 @@ public class BoardTask {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** 所属团队 ID */
+    /** 所属团队 ID，创建后不可修改 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Long teamId;
 
-    /** 所属项目 ID */
+    /** 所属项目 ID，创建后不可修改 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Long projectId;
 
     /** 父任务 ID，仅允许一层父子关系 */
@@ -58,14 +60,16 @@ public class BoardTask {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long assigneeId;
 
-    /** 创建者用户 ID，仅作为审计 */
+    /** 创建者用户 ID，仅作为审计，创建后不可修改 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Long createdByUserId;
 
     /** 截止日期，允许清空 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate dueDate;
 
-    /** 同项目同状态内升序排序值 */
+    /** 同项目同状态内升序排序值，只能由 move 通过条件更新修改 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer position;
 
     private Boolean aiAssisted;
@@ -86,7 +90,11 @@ public class BoardTask {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime completedAt;
 
+    /** 创建时间，仅由数据库维护 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime createdAt;
 
+    /** 更新时间，仅由数据库 ON UPDATE 维护，避免写回旧值抑制自动刷新 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime updatedAt;
 }

@@ -28,6 +28,7 @@ import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.CompetitorMapper;
 import com.marketai.backend.mapper.PersonaMapper;
+import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
@@ -68,6 +69,7 @@ public class BoardTaskServiceImpl implements BoardTaskService {
     private final ReportMapper reportMapper;
     private final PersonaMapper personaMapper;
     private final CompetitorMapper competitorMapper;
+    private final ProjectMapper projectMapper;
     private final TeamMemberMapper teamMemberMapper;
     private final TeamAccessService teamAccessService;
     private final BoardActivityPublisher activityPublisher;
@@ -122,6 +124,8 @@ public class BoardTaskServiceImpl implements BoardTaskService {
         validateRelated(request.getRelatedReportId(), request.getRelatedPersonaId(),
                 request.getRelatedCompetitorId(), project.getId(), project.getTeamId());
 
+        // 写操作响应需要携带时间戳，插入前显式赋值，避免依赖数据库默认值导致 VO 为 null
+        LocalDateTime now = LocalDateTime.now();
         BoardTask task = BoardTask.builder()
                 .teamId(project.getTeamId())
                 .projectId(project.getId())
@@ -139,7 +143,9 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                 .relatedReportId(request.getRelatedReportId())
                 .relatedPersonaId(request.getRelatedPersonaId())
                 .relatedCompetitorId(request.getRelatedCompetitorId())
-                .completedAt(BoardTaskValues.STATUS_DONE.equals(status) ? LocalDateTime.now() : null)
+                .completedAt(BoardTaskValues.STATUS_DONE.equals(status) ? now : null)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
         taskMapper.insert(task);
 
@@ -203,8 +209,14 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             // 离开 done 清空完成时间
             task.setCompletedAt(null);
         }
-        // FieldStrategy.ALWAYS 保证 null 字段真正落库
-        taskMapper.updateById(task);
+        // FieldStrategy.ALWAYS 保证 null 字段真正落库；position/审计列使用 NEVER，不会被写回
+        int affected = taskMapper.updateById(task);
+        if (affected == 0) {
+            // 任务在校验后被并发删除，不能再广播一条不存在的任务
+            throw new BusinessException(ResultCode.BOARD_TASK_NOT_FOUND);
+        }
+        // 数据库通过 ON UPDATE 维护真实时间；响应显式回填当前时间，避免返回写前旧值
+        task.setUpdatedAt(LocalDateTime.now());
 
         BoardTaskVO vo = toVO(task);
         String action;
@@ -253,10 +265,12 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
         String oldStatus = task.getStatus();
+        Integer oldPosition = task.getPosition();
 
-        // 乐观锁：数据库当前状态/位置必须与前端携带的旧值一致，否则说明已被他人移动
+        // 乐观锁：数据库当前状态/位置必须与前端携带的旧值一致，否则说明已被他人移动。
+        // 这里只是快速失败；真正防并发覆盖的是 updateMovedTask 中 WHERE 的原子条件。
         if (!Objects.equals(oldStatus, request.getOldStatus())
-                || !Objects.equals(task.getPosition(), request.getOldPosition())) {
+                || !Objects.equals(oldPosition, request.getOldPosition())) {
             throw new BusinessException(ResultCode.BOARD_TASK_CONFLICT);
         }
 
@@ -339,11 +353,13 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                         .eq(BoardTask::getId, columnTask.getId())
                         .set(BoardTask::getPosition, newPosition));
             }
-            updateMovedTask(task);
+            updateMovedTask(task, oldStatus, oldPosition);
         } else {
             task.setPosition(targetPosition);
-            updateMovedTask(task);
+            updateMovedTask(task, oldStatus, oldPosition);
         }
+        // 响应回填当前时间；数据库 updated_at 仍由 ON UPDATE 维护
+        task.setUpdatedAt(LocalDateTime.now());
 
         BoardTaskVO vo = toVO(task);
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -445,7 +461,8 @@ public class BoardTaskServiceImpl implements BoardTaskService {
     }
 
     /**
-     * 关联资源校验：报告校验团队归属；画像/竞品校验属于同一项目。
+     * 关联资源校验：报告校验团队归属；画像/竞品先按所属项目的团队归属判断，
+     * 跨团队返回 8002，同团队但不同项目返回 400。
      */
     private void validateRelated(Long reportId, Long personaId, Long competitorId,
                                  Long projectId, Long teamId) {
@@ -463,18 +480,28 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             if (persona == null) {
                 throw new BusinessException(ResultCode.PERSONA_NOT_FOUND);
             }
-            if (!Objects.equals(persona.getProjectId(), projectId)) {
-                throw new BusinessException(ResultCode.PARAM_ERROR);
-            }
+            validateRelatedProjectTeam(persona.getProjectId(), projectId, teamId);
         }
         if (competitorId != null) {
             Competitor competitor = competitorMapper.selectById(competitorId);
             if (competitor == null) {
                 throw new BusinessException(ResultCode.COMPETITOR_NOT_FOUND);
             }
-            if (!Objects.equals(competitor.getProjectId(), projectId)) {
-                throw new BusinessException(ResultCode.PARAM_ERROR);
-            }
+            validateRelatedProjectTeam(competitor.getProjectId(), projectId, teamId);
+        }
+    }
+
+    /**
+     * 关联资源只有 projectId，需要加载其所属项目判断团队：
+     * 项目不存在或跨团队 → 8002；同团队但非当前项目 → 400。
+     */
+    private void validateRelatedProjectTeam(Long relatedProjectId, Long projectId, Long teamId) {
+        Project relatedProject = relatedProjectId == null ? null : projectMapper.selectById(relatedProjectId);
+        if (relatedProject == null || !Objects.equals(relatedProject.getTeamId(), teamId)) {
+            throw new BusinessException(ResultCode.TEAM_FORBIDDEN);
+        }
+        if (!Objects.equals(relatedProjectId, projectId)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
         }
     }
 
@@ -492,16 +519,23 @@ public class BoardTaskServiceImpl implements BoardTaskService {
     }
 
     /**
-     * 更新移动任务：只写 status/position/completedAt。
+     * 更新移动任务：只写 status/position/completedAt，并把乐观锁条件放进 UPDATE 的 WHERE。
      * <p>不使用 updateById，避免把读取任务时的旧 title/description/assignee 与原 updated_at
      * 写回，静默覆盖他人期间对同一任务的修改。completedAt 显式 set(null) 才能清空。</p>
+     * <p>WHERE 同时匹配读取到的 status/position：并发移动时后到者的 UPDATE 影响 0 行，
+     * 抛 8015；重排路径下兄弟任务的 position 更新由 {@code @Transactional} 一起回滚。</p>
      */
-    private void updateMovedTask(BoardTask task) {
-        taskMapper.update(null, new LambdaUpdateWrapper<BoardTask>()
+    private void updateMovedTask(BoardTask task, String oldStatus, Integer oldPosition) {
+        int affected = taskMapper.update(null, new LambdaUpdateWrapper<BoardTask>()
                 .eq(BoardTask::getId, task.getId())
+                .eq(BoardTask::getStatus, oldStatus)
+                .eq(BoardTask::getPosition, oldPosition)
                 .set(BoardTask::getStatus, task.getStatus())
                 .set(BoardTask::getPosition, task.getPosition())
                 .set(BoardTask::getCompletedAt, task.getCompletedAt()));
+        if (affected == 0) {
+            throw new BusinessException(ResultCode.BOARD_TASK_CONFLICT);
+        }
     }
 
     /**

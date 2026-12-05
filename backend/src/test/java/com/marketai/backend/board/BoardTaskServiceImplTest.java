@@ -23,10 +23,13 @@ import com.marketai.backend.board.vo.MoveTaskResultVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.entity.Competitor;
+import com.marketai.backend.entity.Persona;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.mapper.CompetitorMapper;
 import com.marketai.backend.mapper.PersonaMapper;
+import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
@@ -44,7 +47,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,6 +54,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -85,6 +88,9 @@ class BoardTaskServiceImplTest {
     private CompetitorMapper competitorMapper;
 
     @Mock
+    private ProjectMapper projectMapper;
+
+    @Mock
     private TeamMemberMapper teamMemberMapper;
 
     @Mock
@@ -107,8 +113,11 @@ class BoardTaskServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new BoardTaskServiceImpl(taskMapper, commentMapper, userMapper,
-                reportMapper, personaMapper, competitorMapper, teamMemberMapper,
-                teamAccessService, activityPublisher);
+                reportMapper, personaMapper, competitorMapper, projectMapper,
+                teamMemberMapper, teamAccessService, activityPublisher);
+        // 写路径都会检查影响行数；默认模拟成功，个别测试再覆盖为 0 验证冲突分支
+        lenient().when(taskMapper.updateById(any())).thenReturn(1);
+        lenient().when(taskMapper.update(any(), any())).thenReturn(1);
     }
 
     @Test
@@ -215,6 +224,9 @@ class BoardTaskServiceImplTest {
         assertThat(event.getPayload()).isSameAs(vo);
         assertThat(event.getActorUserId()).isEqualTo(USER_ID);
         assertThat(event.getTeamId()).isEqualTo(TEAM_ID);
+        // 写操作响应必须携带非空时间戳，否则前端排序/展示会出错
+        assertThat(vo.getCreatedAt()).isNotNull();
+        assertThat(vo.getUpdatedAt()).isNotNull();
     }
 
     @Test
@@ -260,6 +272,70 @@ class BoardTaskServiceImplTest {
     }
 
     @Test
+    @DisplayName("关联画像跨团队返回 8002")
+    void create_rejectsRelatedPersonaOfAnotherTeam() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(personaMapper.selectById(12L)).thenReturn(Persona.builder()
+                .id(12L).projectId(999L).build());
+        when(projectMapper.selectById(999L)).thenReturn(Project.builder()
+                .id(999L).teamId(99L).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setRelatedPersonaId(12L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8002));
+    }
+
+    @Test
+    @DisplayName("关联画像同团队不同项目返回 400")
+    void create_rejectsRelatedPersonaOfAnotherProject() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(personaMapper.selectById(12L)).thenReturn(Persona.builder()
+                .id(12L).projectId(888L).build());
+        when(projectMapper.selectById(888L)).thenReturn(Project.builder()
+                .id(888L).teamId(TEAM_ID).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setRelatedPersonaId(12L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+    }
+
+    @Test
+    @DisplayName("关联竞品跨团队返回 8002")
+    void create_rejectsRelatedCompetitorOfAnotherTeam() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(competitorMapper.selectById(13L)).thenReturn(Competitor.builder()
+                .id(13L).projectId(999L).build());
+        when(projectMapper.selectById(999L)).thenReturn(Project.builder()
+                .id(999L).teamId(99L).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setRelatedCompetitorId(13L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8002));
+    }
+
+    @Test
+    @DisplayName("关联竞品同团队不同项目返回 400")
+    void create_rejectsRelatedCompetitorOfAnotherProject() {
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(competitorMapper.selectById(13L)).thenReturn(Competitor.builder()
+                .id(13L).projectId(888L).build());
+        when(projectMapper.selectById(888L)).thenReturn(Project.builder()
+                .id(888L).teamId(TEAM_ID).build());
+        CreateBoardTaskRequest request = createRequest(null);
+        request.setRelatedCompetitorId(13L);
+
+        assertThatThrownBy(() -> service.create(USER_ID, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+    }
+
+    @Test
     @DisplayName("创建为 done 时写入 completedAt")
     void create_setsCompletedAtWhenDone() {
         when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
@@ -279,9 +355,11 @@ class BoardTaskServiceImplTest {
         when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
         UpdateBoardTaskRequest request = updateRequest("in_progress");
 
-        service.update(USER_ID, TASK_ID, request);
+        BoardTaskVO vo = service.update(USER_ID, TASK_ID, request);
 
         verify(taskMapper).updateById(existing);
+        assertThat(vo.getCreatedAt()).isNotNull();
+        assertThat(vo.getUpdatedAt()).isNotNull();
         assertThat(existing.getTitle()).isEqualTo("新标题");
         assertThat(existing.getStatus()).isEqualTo("in_progress");
         assertThat(existing.getCategory()).isEqualTo("competitor");
@@ -365,6 +443,44 @@ class BoardTaskServiceImplTest {
                         e -> assertThat(e.getCode()).isEqualTo(8014));
     }
 
+    @Test
+    @DisplayName("更新影响 0 行时返回 8014，不广播不存在的任务")
+    void update_zeroAffectedRowsReturns8014() {
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existingTask("todo"));
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.updateById(any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.update(USER_ID, TASK_ID, updateRequest("in_progress")))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8014));
+        verify(activityPublisher, never()).publish(any());
+    }
+
+    @Test
+    @DisplayName("不可变列使用 NEVER 更新策略，update SQL 不包含 position/updated_at")
+    void update_invariantColumnsUseNeverUpdateStrategy() {
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(BoardTask.class);
+        assertThat(tableInfo).isNotNull();
+        assertThat(updateStrategyOf(tableInfo, "teamId")).isEqualTo(FieldStrategy.NEVER);
+        assertThat(updateStrategyOf(tableInfo, "projectId")).isEqualTo(FieldStrategy.NEVER);
+        assertThat(updateStrategyOf(tableInfo, "createdByUserId")).isEqualTo(FieldStrategy.NEVER);
+        assertThat(updateStrategyOf(tableInfo, "position")).isEqualTo(FieldStrategy.NEVER);
+        assertThat(updateStrategyOf(tableInfo, "createdAt")).isEqualTo(FieldStrategy.NEVER);
+        assertThat(updateStrategyOf(tableInfo, "updatedAt")).isEqualTo(FieldStrategy.NEVER);
+
+        // getAllSqlSet 生成 updateById 的 SET 子句；NEVER 字段不会出现
+        String updateSetSql = tableInfo.getAllSqlSet(false, null);
+        assertThat(updateSetSql)
+                .doesNotContain("position")
+                .doesNotContain("updated_at")
+                .doesNotContain("created_at")
+                .doesNotContain("team_id")
+                .doesNotContain("project_id")
+                .doesNotContain("created_by_user_id");
+        // 可编辑字段仍然出现在 SET 子句中
+        assertThat(updateSetSql).contains("title", "status", "description");
+    }
+
     // ==================== move ====================
 
     @Test
@@ -382,6 +498,8 @@ class BoardTaskServiceImplTest {
         assertThat(result.isRebalanced()).isFalse();
         assertThat(result.getTask().getStatus()).isEqualTo("in_progress");
         assertThat(result.getTask().getPosition()).isEqualTo(1000);
+        assertThat(result.getTask().getCreatedAt()).isNotNull();
+        assertThat(result.getTask().getUpdatedAt()).isNotNull();
 
         // 移动任务只通过 wrapper 更新 status/position/completedAt，不写回可编辑内容字段
         ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor = updateWrapperCaptor();
@@ -491,6 +609,42 @@ class BoardTaskServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo(8015));
         verify(taskMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("移动更新的 WHERE 包含乐观锁 status/position 条件")
+    void move_updateWrapperIncludesOptimisticLockConditions() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+
+        service.move(USER_ID, TASK_ID, moveRequest("in_progress", 0, "todo", 1000));
+
+        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor = updateWrapperCaptor();
+        verify(taskMapper).update(isNull(), wrapperCaptor.capture());
+        LambdaUpdateWrapper<BoardTask> wrapper = wrapperCaptor.getValue();
+        // WHERE 同时锁定读取到的旧 status/position，保证比较与更新原子化
+        assertThat(wrapper.getSqlSegment()).contains("status", "position");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("todo", 1000, "in_progress");
+    }
+
+    @Test
+    @DisplayName("移动更新影响 0 行（并发覆盖）时返回 8015")
+    void move_zeroAffectedRowsReturns8015() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+        // 模拟另一个请求已先一步改写了 status/position，条件更新不再匹配
+        when(taskMapper.update(any(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 0, "todo", 1000)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8015));
+        verify(activityPublisher, never()).publish(any());
     }
 
     @Test
@@ -693,6 +847,7 @@ class BoardTaskServiceImplTest {
                 .relatedReportId(11L)
                 .relatedPersonaId(12L)
                 .relatedCompetitorId(13L)
+                .createdAt(java.time.LocalDateTime.of(2025, 12, 1, 9, 0))
                 .build();
     }
 

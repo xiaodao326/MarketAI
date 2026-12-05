@@ -27,6 +27,7 @@ import com.marketai.backend.security.TeamAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -130,11 +131,15 @@ public class BoardCommentServiceImpl implements BoardCommentService {
         Map<Long, User> users = loadUsers(memberUserIds);
         List<Long> mentionIds = mentionParser.parse(content, members, users);
 
+        // 插入前显式赋值，保证 POST 响应与其他客户端经 WS 收到的时间戳非空
+        LocalDateTime now = LocalDateTime.now();
         BoardComment comment = BoardComment.builder()
                 .taskId(taskId)
                 .userId(userId)
                 .content(content)
                 .mentionedUsers(writeMentionIds(mentionIds))
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
         commentMapper.insert(comment);
 
