@@ -108,6 +108,24 @@
     transition: background-color 200ms ease-out, color 200ms ease-out;
   }
 
+  /* 原生表单控件不会稳定继承 body 文字色（浏览器默认 fieldtext 在暗色下仍是深色） */
+  input,
+  textarea,
+  select {
+    color: var(--color-text-primary);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-text-tertiary);
+    opacity: 1;
+  }
+
+  select option {
+    background-color: var(--color-surface);
+    color: var(--color-text-primary);
+  }
+
   /* 选区高亮 */
   ::selection {
     background-color: rgba(49, 95, 146, 0.25);
