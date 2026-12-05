@@ -97,7 +97,7 @@ const dashOffset = computed(() => CIRCUMFERENCE * (1 - (score.value ?? 0) / 100)
             cy="66"
             :r="RADIUS"
             fill="none"
-            stroke="#6366F1"
+            stroke="#315F92"
             stroke-width="10"
             stroke-linecap="round"
             :stroke-dasharray="CIRCUMFERENCE"

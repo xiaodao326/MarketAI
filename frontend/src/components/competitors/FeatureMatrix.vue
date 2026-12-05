@@ -23,8 +23,8 @@ const opportunityMap = computed(() => {
 })
 
 function oppCls(kind: string) {
-  if (kind === '空白') return 'bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
-  if (kind === '红海') return 'bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300'
+  if (kind === '空白') return 'bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+  if (kind === '红海') return 'bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
   return 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
 }
 </script>
@@ -92,8 +92,8 @@ function oppCls(kind: string) {
       <span class="inline-flex items-center gap-1.5"><CheckIcon class="w-3.5 h-3.5 text-emerald-500" /> 完全支持</span>
       <span class="inline-flex items-center gap-1.5"><MinusIcon class="w-3.5 h-3.5 text-amber-500" /> 部分支持</span>
       <span class="inline-flex items-center gap-1.5"><XMarkIcon class="w-3.5 h-3.5 text-neutral-400" /> 不支持</span>
-      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-500" /> 空白机会</span>
-      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-500" /> 红海竞争</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-brand-500" /> 空白机会</span>
+      <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-brand-500" /> 红海竞争</span>
     </div>
   </div>
 </template>

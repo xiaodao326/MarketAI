@@ -19,13 +19,13 @@ const THREAT_MAP: Record<ThreatLevel, { label: string; tone: 'danger' | 'warning
 }
 
 const AVATAR_PALETTE = [
-  'from-brand-500 to-indigo-600',
+  'from-brand-500 to-brand-600',
   'from-emerald-500 to-teal-600',
-  'from-purple-500 to-fuchsia-600',
+  'from-brand-500 to-accent-600',
   'from-amber-500 to-orange-600',
   'from-rose-500 to-pink-600',
-  'from-cyan-500 to-blue-600',
-  'from-violet-500 to-purple-600',
+  'from-accent-500 to-blue-600',
+  'from-accent-500 to-brand-600',
   'from-lime-500 to-emerald-600',
 ]
 function hashCode(s: string) {

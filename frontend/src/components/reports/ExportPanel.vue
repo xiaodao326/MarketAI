@@ -128,7 +128,7 @@ function statusClass(status: ExportTask['status']): string {
 const scheduleEnabled = ref(false)
 const cron = ref('')
 
-const brandColor = computed(() => props.coverConfig.brandColor ?? '#6366F1')
+const brandColor = computed(() => props.coverConfig.brandColor ?? '#315F92')
 
 /** Logo URL 受控输入：与 coverConfig 双向同步，同时限制 500 字符 */
 const logoUrl = ref('')

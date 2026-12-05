@@ -112,12 +112,12 @@ function handleUpdate(id: string, patch: Partial<Pick<ReportBlock, 'config' | 'd
 <style scoped>
 .block-ghost {
   opacity: 0.45;
-  border: 2px dashed #6366f1;
-  background: #eef0ff;
+  border: 2px dashed #315F92;
+  background: #EAF1F8;
 }
 
 .block-chosen {
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.16);
+  box-shadow: 0 4px 14px rgba(49, 95, 146, 0.16);
 }
 
 .block-drag {

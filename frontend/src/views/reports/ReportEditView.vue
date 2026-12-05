@@ -820,7 +820,7 @@ onBeforeRouteLeave(async () => {
  */
 .block-ghost {
   opacity: 0.45;
-  border: 2px dashed #6366f1;
-  background: #eef0ff;
+  border: 2px dashed #315F92;
+  background: #EAF1F8;
 }
 </style>

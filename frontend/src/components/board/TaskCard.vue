@@ -16,18 +16,18 @@ const emit = defineEmits<{ open: [] }>()
 const PRIORITY_BAR: Record<BoardPriority, string> = {
   urgent: 'bg-red-500',
   high: 'bg-orange-500',
-  normal: 'bg-sky-500',
+  normal: 'bg-brand-500',
   low: 'bg-neutral-400',
 }
 
 /** 分类标签配色 */
 const CATEGORY_META: Record<BoardCategory, { label: string; cls: string }> = {
-  research: { label: '研究', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300' },
+  research: { label: '研究', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
   competitor: { label: '竞品', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' },
-  persona: { label: '画像', cls: 'bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-300' },
+  persona: { label: '画像', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
   strategy: { label: '策略', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
   report: { label: '报告', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
-  tech: { label: '技术', cls: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300' },
+  tech: { label: '技术', cls: 'bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300' },
   custom: { label: '自定义', cls: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700/40 dark:text-neutral-300' },
 }
 

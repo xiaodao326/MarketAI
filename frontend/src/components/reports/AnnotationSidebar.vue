@@ -30,12 +30,12 @@ const FILTERS: Array<{ value: AnnotationFilter; label: string }> = [
 
 /** 与 AnnotationLayer 保持一致：按 userId 稳定哈希到 8 色 */
 const USER_COLORS = [
-  '#6366f1',
+  '#315F92',
   '#ec4899',
   '#f59e0b',
   '#10b981',
   '#0ea5e9',
-  '#8b5cf6',
+  '#4B7399',
   '#ef4444',
   '#14b8a6',
 ]

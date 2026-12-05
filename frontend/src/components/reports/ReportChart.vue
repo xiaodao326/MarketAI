@@ -18,14 +18,14 @@ let chart: echarts.ECharts | null = null
 
 // 与 dashboard 图表一致的品牌色板
 const PALETTE = [
-  '#6366F1', // brand-500
-  '#06B6D4', // accent-500
-  '#F59E0B', // amber-500
-  '#10B981', // emerald-500
-  '#8B5CF6', // violet-500
-  '#EF4444', // red-500
-  '#3B82F6', // blue-500
-  '#EC4899', // pink-500
+  '#315F92', // brand-500
+  '#2563EB', // blue-600
+  '#D97706', // amber-600
+  '#059669', // emerald-600
+  '#B91C1C', // red-700
+  '#78716C', // stone-500
+  '#5F86AD', // accent-500
+  '#CA8A04', // yellow-600
 ]
 
 interface LineBarSeries {
@@ -140,11 +140,11 @@ function isDark() {
 
 function buildOption(): EChartsCoreOption {
   const dark = isDark()
-  const axisColor = dark ? '#A1A1AA' : '#71717A'
-  const splitColor = dark ? '#27272A' : '#F4F4F5'
-  const borderColor = dark ? '#27272A' : '#E4E4E7'
+  const axisColor = dark ? '#A8A19B' : '#78716C'
+  const splitColor = dark ? '#3A3330' : '#F4F1EF'
+  const borderColor = dark ? '#3A3330' : '#E7E5E4'
   const bgColor = dark ? 'rgba(26, 26, 30, 0.95)' : 'rgba(255,255,255,0.96)'
-  const textColor = dark ? '#FAFAFA' : '#27272A'
+  const textColor = dark ? '#F5F2F0' : '#292524'
   const timeRange =
     typeof props.config.timeRange === 'string' && props.config.timeRange !== ''
       ? formatTimeRange(props.config.timeRange)

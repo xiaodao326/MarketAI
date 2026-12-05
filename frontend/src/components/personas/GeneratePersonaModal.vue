@@ -79,7 +79,7 @@ watch(isCompleted, (done) => {
             <!-- Header -->
             <div class="flex items-start justify-between px-6 py-5 border-b border-[color:var(--color-border)]">
               <div class="flex items-start gap-3">
-                <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-purple-500 to-fuchsia-600 flex items-center justify-center flex-shrink-0">
+                <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-brand-500 to-accent-600 flex items-center justify-center flex-shrink-0">
                   <UserGroupIcon class="w-5 h-5 text-white" />
                 </div>
                 <div>
@@ -139,7 +139,7 @@ watch(isCompleted, (done) => {
             <!-- 进度 -->
             <div v-else-if="taskStatus && !error" class="px-6 py-10 space-y-5">
               <div class="flex flex-col items-center">
-                <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500 to-fuchsia-600 flex items-center justify-center mb-4 shadow-glow">
+                <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-500 to-accent-600 flex items-center justify-center mb-4 shadow-glow">
                   <CheckCircleIcon v-if="isCompleted" class="w-7 h-7 text-white" />
                   <ArrowPathIcon v-else class="w-7 h-7 text-white animate-spin" />
                 </div>
@@ -153,7 +153,7 @@ watch(isCompleted, (done) => {
                 </div>
                 <div class="h-2 bg-neutral-100 dark:bg-neutral-800 rounded-full overflow-hidden">
                   <div
-                    class="h-full bg-gradient-to-r from-purple-500 to-fuchsia-500 rounded-full transition-all duration-500"
+                    class="h-full bg-gradient-to-r from-brand-500 to-accent-500 rounded-full transition-all duration-500"
                     :style="{ width: `${displayProgress}%` }"
                   />
                 </div>

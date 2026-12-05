@@ -29,7 +29,7 @@ const emit = defineEmits<{
 /** 列标题状态圆点配色 */
 const STATUS_DOT: Record<BoardStatus, string> = {
   todo: 'bg-neutral-400',
-  in_progress: 'bg-sky-500',
+  in_progress: 'bg-brand-500',
   review: 'bg-amber-500',
   done: 'bg-emerald-500',
 }

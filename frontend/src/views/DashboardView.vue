@@ -62,14 +62,14 @@ function goToDetail(project: Project) {
 const STAT_CARDS = computed(() => [
   { key: 'total',    label: '全部项目', value: stats.value.total,    icon: FolderIcon,      iconBg: 'from-brand-500/15 to-brand-500/5',     iconColor: 'text-brand-600' },
   { key: 'active',   label: '活跃中',   value: stats.value.active,   icon: FolderOpenIcon,  iconBg: 'from-emerald-500/15 to-emerald-500/5', iconColor: 'text-emerald-600' },
-  { key: 'draft',    label: '草稿',     value: stats.value.draft,    icon: PencilSquareIcon, iconBg: 'from-sky-500/15 to-sky-500/5',         iconColor: 'text-sky-600' },
+  { key: 'draft',    label: '草稿',     value: stats.value.draft,    icon: PencilSquareIcon, iconBg: 'from-brand-500/15 to-brand-500/5',         iconColor: 'text-brand-600' },
   { key: 'archived', label: '已归档',   value: stats.value.archived, icon: ArchiveBoxIcon,  iconBg: 'from-amber-500/15 to-amber-500/5',     iconColor: 'text-amber-600' },
 ])
 
 const FEATURE_SHORTCUTS = [
-  { label: '趋势仪表盘',  icon: ChartBarIcon,         iconColor: 'text-sky-500',     iconBg: 'bg-sky-50 dark:bg-sky-500/10',         desc: '搜索热度 / 社媒讨论' },
+  { label: '趋势仪表盘',  icon: ChartBarIcon,         iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '搜索热度 / 社媒讨论' },
   { label: 'AI 需求洞察', icon: LightBulbIcon,        iconColor: 'text-amber-500',   iconBg: 'bg-amber-50 dark:bg-amber-500/10',     desc: '痛点 / 机会 / 风险' },
-  { label: '用户画像',    icon: UserGroupIcon,        iconColor: 'text-purple-500',  iconBg: 'bg-purple-50 dark:bg-purple-500/10',   desc: '3–5 个目标画像' },
+  { label: '用户画像',    icon: UserGroupIcon,        iconColor: 'text-brand-500',  iconBg: 'bg-brand-50 dark:bg-brand-500/10',   desc: '3–5 个目标画像' },
   { label: '竞品分析',    icon: BuildingOffice2Icon,  iconColor: 'text-emerald-500', iconBg: 'bg-emerald-50 dark:bg-emerald-500/10', desc: '对比矩阵 / 差异化' },
 ]
 </script>

@@ -209,7 +209,7 @@ function handleSelect(template: ReportTemplate): void {
                         >
                         <div
                           v-else
-                          class="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-500 via-violet-500 to-accent-500"
+                          class="flex h-full w-full items-center justify-center bg-gradient-to-br from-brand-500 via-accent-500 to-accent-500"
                         >
                           <span class="text-2xl font-semibold text-white/90">
                             {{ template.name.slice(0, 2) }}

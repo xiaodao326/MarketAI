@@ -65,7 +65,7 @@ const createdText = computed(() => {
 }
 
 .comment-markdown :deep(a) {
-  color: #4f46e5;
+  color: #294F7A;
   text-decoration: underline;
 }
 

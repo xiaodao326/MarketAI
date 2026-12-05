@@ -6,7 +6,7 @@ import AppBadge from '@/components/ui/AppBadge.vue'
 defineProps<{ insights: DifferentiationInsight[] }>()
 
 const TYPE_CFG: Record<InsightType, { label: string; icon: typeof LightBulbIcon; tone: 'info' | 'success' | 'danger'; iconBg: string; iconCls: string }> = {
-  core_opportunity:  { label: '核心机会', icon: LightBulbIcon,           tone: 'info',    iconBg: 'bg-sky-50 dark:bg-sky-500/12',         iconCls: 'text-sky-500' },
+  core_opportunity:  { label: '核心机会', icon: LightBulbIcon,           tone: 'info',    iconBg: 'bg-brand-50 dark:bg-brand-500/12',         iconCls: 'text-brand-500' },
   pricing_strategy:  { label: '定价策略', icon: CurrencyDollarIcon,      tone: 'success', iconBg: 'bg-emerald-50 dark:bg-emerald-500/12', iconCls: 'text-emerald-500' },
   warning:           { label: '风险预警', icon: ExclamationTriangleIcon, tone: 'danger',  iconBg: 'bg-red-50 dark:bg-red-500/12',         iconCls: 'text-red-500' },
 }

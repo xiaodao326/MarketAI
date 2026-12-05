@@ -42,12 +42,12 @@ interface HighlightBox {
 
 /** 批注作者边框色：按 userId 稳定哈希到 8 色调色板 */
 const USER_COLORS = [
-  '#6366f1',
+  '#315F92',
   '#ec4899',
   '#f59e0b',
   '#10b981',
   '#0ea5e9',
-  '#8b5cf6',
+  '#4B7399',
   '#ef4444',
   '#14b8a6',
 ]
@@ -148,7 +148,7 @@ function boxStyle(box: HighlightBox): Record<string, string> {
     opacity: box.resolved ? '0.55' : '1',
   }
   if (box.annotationId === props.activeId) {
-    return { ...base, boxShadow: '0 0 0 2px rgba(99, 102, 241, 0.55)' }
+    return { ...base, boxShadow: '0 0 0 2px rgba(49, 95, 146, 0.55)' }
   }
   return base
 }

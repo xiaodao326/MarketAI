@@ -20,7 +20,7 @@ const toneCls = computed(() => {
     brand:   { bg: 'from-brand-500/12 to-brand-500/3',      icon: 'text-brand-600 dark:text-brand-400' },
     success: { bg: 'from-emerald-500/12 to-emerald-500/3',  icon: 'text-emerald-600 dark:text-emerald-400' },
     warning: { bg: 'from-amber-500/12 to-amber-500/3',      icon: 'text-amber-600 dark:text-amber-400' },
-    accent:  { bg: 'from-cyan-500/12 to-cyan-500/3',        icon: 'text-cyan-600 dark:text-cyan-400' },
+    accent:  { bg: 'from-accent-500/12 to-accent-500/3',        icon: 'text-accent-600 dark:text-accent-400' },
   }
   return map[tone.value]
 })

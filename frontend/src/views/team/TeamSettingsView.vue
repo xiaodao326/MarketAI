@@ -75,7 +75,7 @@ const roleLabel = computed(() => (currentRole.value ? ROLE_LABELS[currentRole.va
 
 /** 颜色选择器需要合法值，未配置品牌色时展示默认品牌色 */
 const colorPickerValue = computed(() =>
-  /^#[0-9A-Fa-f]{6}$/.test(brandForm.primaryColor) ? brandForm.primaryColor : '#6366F1',
+  /^#[0-9A-Fa-f]{6}$/.test(brandForm.primaryColor) ? brandForm.primaryColor : '#315F92',
 )
 
 function syncForms(detail: TeamDetail): void {
@@ -531,7 +531,7 @@ onMounted(loadTeam)
                 type="text"
                 maxlength="7"
                 :disabled="!canManageTeam"
-                placeholder="#6366F1"
+                placeholder="#315F92"
                 class="w-40 rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3.5 py-2.5 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>

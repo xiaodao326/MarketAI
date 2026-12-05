@@ -32,14 +32,14 @@ export const CATEGORY_META: Record<DataSourceCategory, CategoryMeta> = {
     label: '搜索与趋势',
     order: 1,
     icon: MagnifyingGlassIcon,
-    color: 'bg-sky-50 text-sky-600 ring-sky-500/20 dark:bg-sky-500/10 dark:text-sky-400',
+    color: 'bg-brand-50 text-brand-600 ring-brand-500/20 dark:bg-brand-500/10 dark:text-brand-400',
   },
   social: {
     label: '社交媒体',
     order: 2,
     icon: ChatBubbleLeftRightIcon,
     color:
-      'bg-violet-50 text-violet-600 ring-violet-500/20 dark:bg-violet-500/10 dark:text-violet-400',
+      'bg-accent-50 text-accent-600 ring-accent-500/20 dark:bg-accent-500/10 dark:text-accent-400',
   },
   review: {
     label: '评测平台',
@@ -93,7 +93,7 @@ export const SOURCE_META: Record<string, SourceMeta> = {
   baidu_index: {
     description: '百度搜索指数与关键词趋势（当前为模拟数据）',
     icon: ChartBarIcon,
-    brandColor: 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400',
+    brandColor: 'bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400',
     badge: '推荐',
     configSchema: [
       {
@@ -249,7 +249,7 @@ export const SOURCE_META: Record<string, SourceMeta> = {
     description: '基于竞品 App 抓取 App Store 用户评论与评分',
     icon: DevicePhoneMobileIcon,
     brandColor:
-      'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400',
+      'bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400',
     badge: 'Pro',
     configSchema: [
       {

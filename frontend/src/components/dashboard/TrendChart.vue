@@ -14,9 +14,9 @@ let chart: echarts.ECharts | null = null
 
 // 新设计系统色 — 与 brand/accent/warning 对齐
 const COLORS: Record<string, string> = {
-  '搜索热度': '#6366F1', // brand-500
-  '社媒讨论': '#06B6D4', // cyan-500
-  '情感值':   '#F59E0B', // amber-500
+  '搜索热度': '#315F92', // brand-500
+  '社媒讨论': '#2563EB', // accent-500
+  '情感值':   '#D97706', // amber-600
 }
 
 function isDark() {
@@ -26,11 +26,11 @@ function isDark() {
 function buildOption(): EChartsCoreOption {
   const showZoom = props.timeRange !== '7d'
   const dark = isDark()
-  const axisColor = dark ? '#A1A1AA' : '#71717A'
-  const splitColor = dark ? '#27272A' : '#F4F4F5'
-  const borderColor = dark ? '#27272A' : '#E4E4E7'
+  const axisColor = dark ? '#A8A19B' : '#78716C'
+  const splitColor = dark ? '#3A3330' : '#F4F1EF'
+  const borderColor = dark ? '#3A3330' : '#E7E5E4'
   const bgColor = dark ? 'rgba(26, 26, 30, 0.95)' : 'rgba(255,255,255,0.96)'
-  const textColor = dark ? '#FAFAFA' : '#27272A'
+  const textColor = dark ? '#F5F2F0' : '#292524'
 
   return {
     backgroundColor: 'transparent',
@@ -81,9 +81,9 @@ function buildOption(): EChartsCoreOption {
             height: 18,
             borderColor: borderColor,
             backgroundColor: 'transparent',
-            fillerColor: 'rgba(99,102,241,0.10)',
-            handleStyle: { color: '#6366F1' },
-            moveHandleStyle: { color: '#6366F1' },
+            fillerColor: 'rgba(49, 95, 146,0.10)',
+            handleStyle: { color: '#315F92' },
+            moveHandleStyle: { color: '#315F92' },
             textStyle: { color: axisColor, fontSize: 10 },
           },
         ]

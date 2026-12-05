@@ -80,7 +80,7 @@ const statCards = computed<StatCard[]>(() => {
       value: (today?.records ?? 0).toLocaleString(),
       hint: `成功 ${today?.success ?? 0} / 失败 ${today?.failed ?? 0}`,
       icon: ArrowPathIcon,
-      iconClass: 'text-sky-600 dark:text-sky-400',
+      iconClass: 'text-brand-600 dark:text-brand-400',
     },
     {
       label: '数据质量',

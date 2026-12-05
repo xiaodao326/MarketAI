@@ -23,13 +23,13 @@ const editMode = ref(false)
 const menuOpen = ref(false)
 
 const AVATAR_PALETTE = [
-  'from-brand-500 to-indigo-600',
+  'from-brand-500 to-brand-600',
   'from-emerald-500 to-teal-600',
-  'from-purple-500 to-fuchsia-600',
+  'from-brand-500 to-accent-600',
   'from-amber-500 to-orange-600',
   'from-rose-500 to-pink-600',
-  'from-cyan-500 to-blue-600',
-  'from-violet-500 to-purple-600',
+  'from-accent-500 to-blue-600',
+  'from-accent-500 to-brand-600',
   'from-lime-500 to-emerald-600',
 ]
 function hashCode(s: string) {
@@ -227,7 +227,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
       <!-- 目标 -->
       <div>
         <div class="flex items-center gap-1.5 mb-1.5">
-          <FlagIcon class="w-3.5 h-3.5 text-sky-500" />
+          <FlagIcon class="w-3.5 h-3.5 text-brand-500" />
           <h4 class="text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">目标</h4>
         </div>
         <input
@@ -263,7 +263,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
       <!-- 引言 -->
       <div>
         <div class="flex items-center gap-1.5 mb-1.5">
-          <ChatBubbleBottomCenterTextIcon class="w-3.5 h-3.5 text-purple-500" />
+          <ChatBubbleBottomCenterTextIcon class="w-3.5 h-3.5 text-brand-500" />
           <h4 class="text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">引言</h4>
         </div>
         <textarea
@@ -276,7 +276,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
         />
         <blockquote
           v-else-if="persona.quote"
-          class="border-l-2 border-purple-400 pl-3 text-sm italic text-neutral-600 dark:text-neutral-300"
+          class="border-l-2 border-brand-400 pl-3 text-sm italic text-neutral-600 dark:text-neutral-300"
         >“{{ persona.quote }}”</blockquote>
         <p v-else class="text-sm text-neutral-400 italic">暂无引言</p>
       </div>

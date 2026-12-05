@@ -137,7 +137,7 @@ onMounted(async () => {
     <transition name="fade">
       <div
         v-if="taskStatus && !taskError"
-        class="rounded-xl bg-gradient-to-r from-brand-50 to-purple-50 dark:from-brand-500/10 dark:to-purple-500/10 border border-brand-200 dark:border-brand-700/40 p-4 mb-5 flex items-center gap-4"
+        class="rounded-xl bg-gradient-to-r from-brand-50 to-brand-50 dark:from-brand-500/10 dark:to-brand-500/10 border border-brand-200 dark:border-brand-700/40 p-4 mb-5 flex items-center gap-4"
       >
         <div class="w-10 h-10 rounded-lg bg-brand-gradient flex items-center justify-center flex-shrink-0 shadow-glow">
           <CheckCircleIcon v-if="isCompleted" class="w-5 h-5 text-white" />

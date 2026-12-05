@@ -15,7 +15,7 @@ const props = withDefaults(
   { showLogo: true },
 )
 
-const DEFAULT_BRAND_COLOR = '#6366F1'
+const DEFAULT_BRAND_COLOR = '#315F92'
 
 /** 仅接受非空字符串，避免未知类型污染展示 */
 function readString(value: unknown): string {
@@ -31,7 +31,7 @@ const subtitle = computed(
 
 const brandLogo = computed(() => readString(props.coverConfig?.brandLogo))
 const brandColor = computed(() => readString(props.coverConfig?.brandColor) || DEFAULT_BRAND_COLOR)
-const logoGradient = computed(() => `linear-gradient(135deg, ${brandColor.value} 0%, #8B5CF6 100%)`)
+const logoGradient = computed(() => `linear-gradient(135deg, ${brandColor.value} 0%, #4B7399 100%)`)
 </script>
 
 <template>

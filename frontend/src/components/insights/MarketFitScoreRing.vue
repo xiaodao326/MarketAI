@@ -9,7 +9,7 @@ const props = defineProps<{
 
 function scoreColor(score: number) {
   if (score >= 80) return { stroke: '#10B981', text: 'text-emerald-600 dark:text-emerald-400', bar: 'bg-emerald-500', glow: 'shadow-[0_0_24px_rgba(16,185,129,0.25)]', label: '极佳' }
-  if (score >= 60) return { stroke: '#6366F1', text: 'text-brand-600 dark:text-brand-400',     bar: 'bg-brand-500',   glow: 'shadow-[0_0_24px_rgba(99,102,241,0.25)]', label: '良好' }
+  if (score >= 60) return { stroke: '#315F92', text: 'text-brand-600 dark:text-brand-400',     bar: 'bg-brand-500',   glow: 'shadow-[0_0_24px_rgba(49, 95, 146,0.25)]', label: '良好' }
   if (score >= 40) return { stroke: '#F59E0B', text: 'text-amber-600 dark:text-amber-400',     bar: 'bg-amber-500',   glow: 'shadow-[0_0_24px_rgba(245,158,11,0.25)]', label: '一般' }
   return                  { stroke: '#EF4444', text: 'text-red-600 dark:text-red-400',         bar: 'bg-red-500',     glow: 'shadow-[0_0_24px_rgba(239,68,68,0.25)]', label: '需谨慎' }
 }
