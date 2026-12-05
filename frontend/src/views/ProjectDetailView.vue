@@ -15,6 +15,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 import { usePermission } from '@/composables/usePermission'
+import { FEATURES } from '@/config/features'
 import { confirm, toast } from '@/utils/feedback'
 
 const route = useRoute()
@@ -87,7 +88,7 @@ const features = computed<FeatureCard[]>(() => [
     iconColor: 'text-rose-600 dark:text-rose-400',
     ring: 'hover:ring-rose-300/50 dark:hover:ring-rose-700/50',
   },
-])
+].filter((feature) => feature.key !== 'dashboard' || FEATURES.trendDashboard))
 
 const statusBadge = (status: number): { label: string; tone: 'neutral' | 'success' | 'warning' } => {
   switch (status) {

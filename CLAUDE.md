@@ -100,6 +100,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 项目创建后 `ProjectServiceImpl` 发布 `ProjectCreatedEvent`，`ProjectCollectionListener` 用虚拟线程异步调用 `collectForProject`，立即为新项目触发一次全数据源采集，不必等待数据源的下一个调度周期。
 - `CollectorQueue` 每 30 秒批量出队最多 100 条，调用 `TrendDataMapper.insertIgnoreBatch` 幂等写入（唯一索引 `uk_trend_data`）；落库后按受影响 projectId 删除 `dashboard:{projectId}:*` 缓存，避免新数据被旧的空结果缓存挡住。
 - `DashboardService` 用 `resources/mapper/*.xml` 中的聚合 SQL 计算指标/趋势/排名，结果缓存 Redis 10 分钟；`AnomalyDetector` 用纯规则（2 倍均值、连续下跌、突破峰值）产出异动。仪表盘在无任何非零趋势数据时展示“数据采集中”提示。
+- 趋势仪表盘当前**暂时下线**：`frontend/src/config/features.ts` 的 `trendDashboard=false` 会隐藏侧栏与项目功能卡、登录页特性，并拦截 `/projects/:id/dashboard` 直达；恢复时改为 `true`。后端接口与采集仍保留。
 - 洞察分析器会把近 30 天趋势摘要拼进 Prompt，因此「先采集、后洞察」的数据链路是真实的。
 
 ### 多数据源管理（Phase 2）

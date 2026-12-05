@@ -5,6 +5,7 @@ import { useUserStore } from '@/stores/user'
 import { useAppStore } from '@/stores/app'
 import { useProjectStore } from '@/stores/project'
 import { useTeamStore } from '@/stores/team'
+import { FEATURES } from '@/config/features'
 import {
   HomeIcon,
   FolderIcon,
@@ -65,7 +66,9 @@ const projectNav = computed(() => {
   if (!id) return []
   return [
     { path: `/projects/${id}`,             label: '项目概览', icon: FolderIcon },
-    { path: `/projects/${id}/dashboard`,   label: '趋势仪表盘', icon: ChartBarIcon },
+    ...(FEATURES.trendDashboard
+      ? [{ path: `/projects/${id}/dashboard`, label: '趋势仪表盘', icon: ChartBarIcon }]
+      : []),
     { path: `/projects/${id}/insights`,    label: 'AI 需求洞察', icon: LightBulbIcon },
     { path: `/projects/${id}/personas`,    label: '用户画像', icon: UserGroupIcon },
     { path: `/projects/${id}/competitors`, label: '竞品分析', icon: BuildingOffice2Icon },

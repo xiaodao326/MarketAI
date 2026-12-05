@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
+import { FEATURES } from '@/config/features'
 import { toast } from '@/utils/feedback'
 import type { UserInfo } from '@/types/auth'
 
@@ -149,6 +150,13 @@ router.beforeEach(async (to, _from, next) => {
         return
       }
     }
+  }
+
+  // 趋势仪表盘暂时下线：直接访问时回到项目概览
+  if (to.name === 'project-dashboard' && !FEATURES.trendDashboard) {
+    toast.info('趋势仪表盘暂时关闭，恢复后会在此通知')
+    next({ name: 'project-detail', params: { id: to.params.id } })
+    return
   }
 
   // 管理员页面：先确保用户信息已加载（刷新后 userInfo 可能缺少 isAdmin），再判断权限

@@ -2,12 +2,16 @@
 import { RouterView } from 'vue-router'
 import { SparklesIcon, ChartBarIcon, LightBulbIcon, UserGroupIcon } from '@heroicons/vue/24/outline'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
+import { FEATURES } from '@/config/features'
 
-const features = [
-  { icon: ChartBarIcon,  label: '趋势仪表盘', desc: '搜索热度 × 社媒讨论 × 情感倾向 多维聚合' },
-  { icon: LightBulbIcon, label: 'AI 需求洞察', desc: '一键生成痛点、机会、风险与行动建议' },
-  { icon: UserGroupIcon, label: '用户画像生成', desc: 'LLM 自动产出 3–5 个目标画像与覆盖度' },
+const allFeatures = [
+  { key: 'dashboard', icon: ChartBarIcon, label: '趋势仪表盘', desc: '搜索热度 × 社媒讨论 × 情感倾向 多维聚合' },
+  { key: 'insight', icon: LightBulbIcon, label: 'AI 需求洞察', desc: '一键生成痛点、机会、风险与行动建议' },
+  { key: 'persona', icon: UserGroupIcon, label: '用户画像生成', desc: 'LLM 自动产出 3–5 个目标画像与覆盖度' },
 ]
+const features = allFeatures.filter(
+  (feature) => feature.key !== 'dashboard' || FEATURES.trendDashboard,
+)
 </script>
 
 <template>
