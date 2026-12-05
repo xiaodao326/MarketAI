@@ -15,6 +15,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -69,5 +70,13 @@ public class BoardTaskController {
                                              @PathVariable Long id,
                                              @Valid @RequestBody MoveBoardTaskRequest request) {
         return Result.success(boardTaskService.move(user.getId(), id, request));
+    }
+
+    @DeleteMapping("/tasks/{id}")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "删除看板任务", description = "硬删除任务与评论，子任务仅解绑父任务")
+    public Result<Void> deleteTask(@AuthenticationPrincipal User user, @PathVariable Long id) {
+        boardTaskService.delete(user.getId(), id);
+        return Result.success();
     }
 }

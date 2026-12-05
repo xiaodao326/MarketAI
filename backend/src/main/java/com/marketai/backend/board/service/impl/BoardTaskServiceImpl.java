@@ -373,6 +373,43 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                 .build();
     }
 
+    @Override
+    @Transactional
+    public void delete(Long userId, Long taskId) {
+        BoardTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BusinessException(ResultCode.BOARD_TASK_NOT_FOUND);
+        }
+        // 任务所属项目决定团队归属与最后一道权限防线
+        teamAccessService.requireProject(task.getProjectId(), Role.EDITOR);
+
+        // 评论随任务删除；数据库外键级联之外再显式清理，保证不依赖数据库配置
+        commentMapper.delete(new LambdaQueryWrapper<BoardComment>()
+                .eq(BoardComment::getTaskId, taskId));
+        // 子任务保留，仅解绑父任务，避免级联删除用户未要求删除的任务
+        taskMapper.update(null, new LambdaUpdateWrapper<BoardTask>()
+                .eq(BoardTask::getParentTaskId, taskId)
+                .set(BoardTask::getParentTaskId, null));
+        taskMapper.deleteById(taskId);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("taskId", taskId);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("title", task.getTitle());
+        activityPublisher.publish(BoardActivityEvent.builder()
+                .teamId(task.getTeamId())
+                .projectId(task.getProjectId())
+                .actorUserId(userId)
+                .entityId(taskId)
+                .actorType(BoardActivityPublisher.ACTOR_TYPE_USER)
+                .action("deleted")
+                .entityType(BoardActivityPublisher.ENTITY_TYPE_TASK)
+                .wsType("task_deleted")
+                .metadata(metadata)
+                .payload(payload)
+                .build());
+    }
+
     /**
      * 父任务必须属于同一项目、自身没有父任务，且不能引用自己（仅允许一层父子关系）。
      */

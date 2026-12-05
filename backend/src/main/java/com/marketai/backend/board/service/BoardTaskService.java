@@ -35,4 +35,9 @@ public interface BoardTaskService {
      * 间隙不足时重排目标列；维护 completed_at 并发布活动事件。
      */
     MoveTaskResultVO move(Long userId, Long taskId, MoveBoardTaskRequest request);
+
+    /**
+     * 删除任务：同时删除评论，子任务仅解绑父任务，并发布 deleted 活动事件。
+     */
+    void delete(Long userId, Long taskId);
 }

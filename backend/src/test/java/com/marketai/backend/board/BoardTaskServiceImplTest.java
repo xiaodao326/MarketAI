@@ -575,6 +575,61 @@ class BoardTaskServiceImplTest {
         verify(taskMapper, times(1)).selectList(any());
     }
 
+    // ==================== delete ====================
+
+    @Test
+    @DisplayName("删除任务时解绑子任务并删除评论")
+    void deleteUnparentsChildrenAndDeletesComments() {
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existingTask("todo"));
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        service.delete(USER_ID, TASK_ID);
+
+        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor = updateWrapperCaptor();
+        verify(taskMapper).update(isNull(), wrapperCaptor.capture());
+        LambdaUpdateWrapper<BoardTask> wrapper = wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSet()).contains("parent_task_id");
+        // 子任务解绑：SET parent_task_id = NULL
+        assertThat(wrapper.getParamNameValuePairs().values()).containsNull();
+        verify(commentMapper).delete(any());
+        verify(taskMapper).deleteById(TASK_ID);
+    }
+
+    @Test
+    @DisplayName("删除任务发布 deleted 事件")
+    void deletePublishesDeletedEvent() {
+        when(taskMapper.selectById(TASK_ID)).thenReturn(existingTask("todo"));
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        service.delete(USER_ID, TASK_ID);
+
+        ArgumentCaptor<BoardActivityEvent> captor = ArgumentCaptor.forClass(BoardActivityEvent.class);
+        verify(activityPublisher).publish(captor.capture());
+        BoardActivityEvent event = captor.getValue();
+        assertThat(event.getAction()).isEqualTo("deleted");
+        assertThat(event.getWsType()).isEqualTo("task_deleted");
+        assertThat(event.getEntityId()).isEqualTo(TASK_ID);
+        assertThat(event.getEntityType()).isEqualTo(BoardActivityPublisher.ENTITY_TYPE_TASK);
+        assertThat(event.getActorUserId()).isEqualTo(USER_ID);
+        assertThat(event.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(event.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(event.getPayload()).isInstanceOfSatisfying(Map.class,
+                payload -> assertThat(payload).containsEntry("taskId", TASK_ID));
+        assertThat(event.getMetadata()).containsEntry("title", "旧标题");
+    }
+
+    @Test
+    @DisplayName("删除不存在的任务返回 8014")
+    void deleteMissingTaskReturns8014() {
+        when(taskMapper.selectById(TASK_ID)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.delete(USER_ID, TASK_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8014));
+        verify(commentMapper, never()).delete(any());
+        verify(taskMapper, never()).deleteById(any(java.io.Serializable.class));
+    }
+
     private FieldStrategy updateStrategyOf(TableInfo tableInfo, String property) {
         return tableInfo.getFieldList().stream()
                 .filter(field -> property.equals(field.getProperty()))
