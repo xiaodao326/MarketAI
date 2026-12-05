@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import {
   ArrowLeftIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
+  ChatBubbleLeftRightIcon,
   ClockIcon,
   ExclamationCircleIcon,
   EyeIcon,
@@ -17,6 +18,8 @@ import AppButton from '@/components/ui/AppButton.vue'
 import BlockPalette from '@/components/reports/BlockPalette.vue'
 import ReportCanvas from '@/components/reports/ReportCanvas.vue'
 import AnnotationLayer from '@/components/reports/AnnotationLayer.vue'
+import AnnotationSidebar from '@/components/reports/AnnotationSidebar.vue'
+import AnnotationThread from '@/components/reports/AnnotationThread.vue'
 import ExportPanel from '@/components/reports/ExportPanel.vue'
 import BlockConfigPanel from '@/components/reports/BlockConfigPanel.vue'
 import TemplateSelector from '@/components/reports/TemplateSelector.vue'
@@ -27,7 +30,7 @@ import { usePermission } from '@/composables/usePermission'
 import { useReportStore } from '@/stores/report'
 import { confirm, toast } from '@/utils/feedback'
 import type { ReportTemplate, ShareSettings } from '@/types/report'
-import type { CreateAnnotationPayload } from '@/types/annotation'
+import type { AnnotationFilter, CreateAnnotationPayload } from '@/types/annotation'
 
 const route = useRoute()
 const router = useRouter()
@@ -76,11 +79,23 @@ const editable = computed(
 
 // 批注：viewer 也可以参与讨论，移动端与预览模式只读
 const {
+  annotations,
   visibleAnnotations,
   activeId: activeAnnotationId,
-  hideResolved,
+  activeAnnotation,
+  filter: annotationFilter,
+  hideResolved: annotationHideResolved,
   load: loadAnnotations,
   create: createAnnotation,
+  resolve: resolveAnnotation,
+  reopen: reopenAnnotation,
+  remove: removeAnnotation,
+  convertToTask: convertAnnotationToTask,
+  addComment: addAnnotationComment,
+  updateComment: updateAnnotationComment,
+  deleteComment: deleteAnnotationComment,
+  aiSuggest: aiSuggestAnnotation,
+  applyAi: applyAnnotationAi,
   connect: connectAnnotations,
   setActive: setActiveAnnotation,
 } = useAnnotations(reportId)
@@ -88,6 +103,35 @@ const {
 const canAnnotate = computed(
   () => !isMobile.value && !previewing.value && !loading.value,
 )
+
+// 批注面板：侧栏与线程共用右侧 360px 容器，移动端全屏
+const annotationPanel = ref<'closed' | 'list' | 'thread'>('closed')
+const annotationOpen = computed(() => annotationPanel.value !== 'closed')
+const annotationCount = computed(() => annotations.value.length)
+
+/** 当前激活批注所在的 block，用于判断是否支持应用 AI 建议 */
+const activeAnnotationBlock = computed(() => {
+  const annotation = activeAnnotation.value
+  if (!annotation) return null
+  return blocks.value.find((block) => block.id === annotation.blockId) ?? null
+})
+
+// 解决/重开、删除、转任务、AI 建议需要 editor；移动端与预览模式只读
+const annotationCanEdit = computed(
+  () => canEditContent.value && !previewing.value && !isMobile.value,
+)
+
+// 只有 rich_text / ai_insight 支持把 AI 建议直接写回报告
+const annotationCanApplyAi = computed(
+  () =>
+    annotationCanEdit.value &&
+    (activeAnnotationBlock.value?.type === 'rich_text' ||
+      activeAnnotationBlock.value?.type === 'ai_insight'),
+)
+
+// AI 建议/应用为异步请求，防止按钮连点重复提交
+let suggesting = false
+let applyingAi = false
 
 // 配置面板：当前选中的 block id 为 null 时关闭
 const configBlockId = ref<string | null>(null)
@@ -131,7 +175,7 @@ async function handleLoad(): Promise<void> {
 
 /**
  * 创建批注前先保存报告：选区偏移来自当前 blocks，必须与服务器内容一致。
- * 保存成功后再创建，并把新批注设为激活状态（线程面板由后续任务接入）。
+ * 保存成功后再创建，并直接打开该批注的线程。
  */
 async function handleCreateAnnotation(payload: CreateAnnotationPayload): Promise<void> {
   const saved = await saveNow()
@@ -142,10 +186,185 @@ async function handleCreateAnnotation(payload: CreateAnnotationPayload): Promise
   try {
     const created = await createAnnotation(payload)
     setActiveAnnotation(created.id)
+    annotationPanel.value = 'thread'
+    scrollBlockIntoView(created.blockId)
   } catch (e: unknown) {
     toast.error(e instanceof Error ? e.message : '创建批注失败')
   }
 }
+
+function annotationErrorMessage(e: unknown, fallback: string): string {
+  return e instanceof Error && e.message ? e.message : fallback
+}
+
+/** 点击侧栏条目或高亮时，把对应 block 滚动到视口中央 */
+function scrollBlockIntoView(blockId: string): void {
+  if (!blockId) return
+  const element = document.querySelector<HTMLElement>(
+    `[data-block-id="${CSS.escape(blockId)}"]`,
+  )
+  element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+/** 打开某条批注的线程并同步高亮激活态 */
+function openAnnotationThread(id: number): void {
+  const target = annotations.value.find((annotation) => annotation.id === id)
+  setActiveAnnotation(id)
+  annotationPanel.value = 'thread'
+  if (target) scrollBlockIntoView(target.blockId)
+}
+
+function toggleAnnotationPanel(): void {
+  if (annotationPanel.value === 'closed') {
+    annotationPanel.value = 'list'
+  } else {
+    closeAnnotationPanel()
+  }
+}
+
+function closeAnnotationPanel(): void {
+  annotationPanel.value = 'closed'
+  setActiveAnnotation(null)
+}
+
+/** 从线程返回侧栏列表，同时取消高亮激活态 */
+function backToAnnotationList(): void {
+  annotationPanel.value = 'list'
+  setActiveAnnotation(null)
+}
+
+function handleAnnotationFilter(value: AnnotationFilter): void {
+  annotationFilter.value = value
+}
+
+function handleAnnotationHideResolved(value: boolean): void {
+  annotationHideResolved.value = value
+}
+
+async function handleResolveAnnotation(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await resolveAnnotation(id)
+    toast.success('批注已标记为已解决')
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '操作失败'))
+  }
+}
+
+async function handleReopenAnnotation(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await reopenAnnotation(id)
+    toast.success('批注已重新打开')
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '操作失败'))
+  }
+}
+
+async function handleRemoveAnnotation(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await removeAnnotation(id)
+    toast.success('批注已删除')
+    annotationPanel.value = 'list'
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '删除批注失败'))
+  }
+}
+
+async function handleConvertAnnotationToTask(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    const result = await convertAnnotationToTask(id)
+    toast.success(`已创建看板任务 #${result.taskId}`)
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '转任务失败'))
+  }
+}
+
+async function handleAddAnnotationComment(content: string): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await addAnnotationComment(id, content)
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '评论发送失败'))
+  }
+}
+
+async function handleUpdateAnnotationComment(
+  commentId: number,
+  content: string,
+): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await updateAnnotationComment(id, commentId, content)
+    toast.success('评论已更新')
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '评论更新失败'))
+  }
+}
+
+async function handleDeleteAnnotationComment(commentId: number): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null) return
+  try {
+    await deleteAnnotationComment(id, commentId)
+    toast.success('评论已删除')
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '评论删除失败'))
+  }
+}
+
+async function handleAiSuggestAnnotation(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null || suggesting) return
+  suggesting = true
+  try {
+    await aiSuggestAnnotation(id)
+    toast.success('AI 建议已生成')
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, 'AI 建议生成失败'))
+  } finally {
+    suggesting = false
+  }
+}
+
+/**
+ * 应用 AI 建议会直接改写报告 block：先保存当前编辑，再应用，
+ * 成功后重新加载报告与批注列表，保证画布与版本号是最新的。
+ */
+async function handleApplyAnnotationAi(): Promise<void> {
+  const id = activeAnnotationId.value
+  if (id === null || applyingAi) return
+  applyingAi = true
+  try {
+    const saved = await saveNow()
+    if (!saved) {
+      toast.error('报告保存失败，请稍后重试')
+      return
+    }
+    const result = await applyAnnotationAi(id)
+    toast.success(`已应用 AI 建议，报告更新到 v${result.version}`)
+    await load()
+    if (error.value) toast.error(error.value)
+    await loadAnnotations().catch(() => {})
+  } catch (e: unknown) {
+    toast.error(annotationErrorMessage(e, '应用 AI 建议失败'))
+  } finally {
+    applyingAi = false
+  }
+}
+
+// 他人删除当前批注后（WS 刷新），线程退回侧栏列表
+watch(activeAnnotation, (value) => {
+  if (!value && annotationPanel.value === 'thread') annotationPanel.value = 'list'
+})
 
 onMounted(handleLoad)
 
@@ -313,6 +532,17 @@ onBeforeRouteLeave(async () => {
         </div>
 
         <AppButton
+          v-if="!loading"
+          size="sm"
+          variant="secondary"
+          @click="toggleAnnotationPanel"
+        >
+          <ChatBubbleLeftRightIcon class="h-4 w-4" />
+          <span class="hidden sm:inline">批注（{{ annotationCount }}）</span>
+          <span class="sm:hidden">{{ annotationCount }}</span>
+        </AppButton>
+
+        <AppButton
           v-if="!isMobile"
           size="sm"
           variant="secondary"
@@ -394,7 +624,7 @@ onBeforeRouteLeave(async () => {
     </div>
 
     <!-- 主体：组件面板 / 画布 / 导出设置 -->
-    <div class="flex min-h-0 flex-1">
+    <div class="relative flex min-h-0 flex-1">
       <BlockPalette
         v-if="editable"
         class="border-r border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-[color:var(--color-surface)]"
@@ -425,13 +655,13 @@ onBeforeRouteLeave(async () => {
         >
           <template #overlay>
             <AnnotationLayer
-              :annotations="visibleAnnotations"
+              :annotations="annotations"
               :active-id="activeAnnotationId"
               :can-annotate="canAnnotate"
               :is-mobile="isMobile"
-              :hide-resolved="hideResolved"
+              :hide-resolved="annotationHideResolved"
               @create="handleCreateAnnotation"
-              @select="setActiveAnnotation"
+              @select="openAnnotationThread"
             />
           </template>
         </ReportCanvas>
@@ -449,6 +679,47 @@ onBeforeRouteLeave(async () => {
         @update:settings="updateSettings"
         @share="handleShare"
       />
+
+      <!-- 批注面板：侧栏与线程共用右侧 360px 容器，移动端全屏 -->
+      <div
+        v-if="annotationOpen"
+        :class="[
+          'z-40 flex flex-col overflow-hidden bg-[color:var(--color-surface)]',
+          isMobile
+            ? 'fixed inset-0'
+            : 'absolute bottom-0 right-0 top-0 w-[360px] border-l border-neutral-200 shadow-xl dark:border-neutral-800',
+        ]"
+      >
+        <AnnotationThread
+          v-if="annotationPanel === 'thread' && activeAnnotation"
+          :annotation="activeAnnotation"
+          :can-edit="annotationCanEdit"
+          :can-comment="true"
+          :can-apply="annotationCanApplyAi"
+          :is-mobile="isMobile"
+          @close="backToAnnotationList"
+          @resolve="handleResolveAnnotation"
+          @reopen="handleReopenAnnotation"
+          @remove="handleRemoveAnnotation"
+          @convert-to-task="handleConvertAnnotationToTask"
+          @add-comment="handleAddAnnotationComment"
+          @ai-suggest="handleAiSuggestAnnotation"
+          @apply-ai="handleApplyAnnotationAi"
+          @update-comment="handleUpdateAnnotationComment"
+          @delete-comment="handleDeleteAnnotationComment"
+        />
+        <AnnotationSidebar
+          v-else
+          :annotations="visibleAnnotations"
+          :active-id="activeAnnotationId"
+          :filter="annotationFilter"
+          :hide-resolved="annotationHideResolved"
+          @select="openAnnotationThread"
+          @update:filter="handleAnnotationFilter"
+          @update:hide-resolved="handleAnnotationHideResolved"
+          @close="closeAnnotationPanel"
+        />
+      </div>
     </div>
 
     <!-- 组件配置抽屉 -->
