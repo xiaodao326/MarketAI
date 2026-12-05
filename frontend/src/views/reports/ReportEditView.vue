@@ -694,7 +694,7 @@ onBeforeRouteLeave(async () => {
           v-if="annotationPanel === 'thread' && activeAnnotation"
           :annotation="activeAnnotation"
           :can-edit="annotationCanEdit"
-          :can-comment="true"
+          :can-comment="!isMobile"
           :can-apply="annotationCanApplyAi"
           :is-mobile="isMobile"
           @close="backToAnnotationList"

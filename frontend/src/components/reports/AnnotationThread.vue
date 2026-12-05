@@ -138,12 +138,13 @@ function canManageComment(comment: AnnotationComment): boolean {
 
 function submitComment(): void {
   const content = commentDraft.value.trim()
-  if (!content || !props.canComment) return
+  if (!content || !props.canComment || props.isMobile) return
   emit('add-comment', content)
   commentDraft.value = ''
 }
 
 function startEdit(comment: AnnotationComment): void {
+  if (props.isMobile) return
   editingId.value = comment.id
   editDraft.value = comment.content
 }
@@ -218,7 +219,7 @@ onMounted(async () => {
 
         <div class="ml-auto flex items-center gap-0.5">
           <button
-            v-if="canEdit && !latestAiComment"
+            v-if="canEdit && !isMobile && !latestAiComment"
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-brand-500 transition-colors hover:bg-brand-50 dark:text-brand-400 dark:hover:bg-brand-500/10"
             title="生成 AI 建议"
@@ -228,7 +229,7 @@ onMounted(async () => {
             <SparklesIcon class="h-4 w-4" />
           </button>
           <button
-            v-if="canEdit && annotation.status === 'open'"
+            v-if="canEdit && !isMobile && annotation.status === 'open'"
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-emerald-50 hover:text-emerald-600 dark:text-neutral-400 dark:hover:bg-emerald-500/10"
             title="标记已解决"
@@ -238,7 +239,7 @@ onMounted(async () => {
             <CheckIcon class="h-4 w-4" />
           </button>
           <button
-            v-if="canEdit && annotation.status !== 'open'"
+            v-if="canEdit && !isMobile && annotation.status !== 'open'"
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
             title="重新打开"
@@ -248,7 +249,7 @@ onMounted(async () => {
             <ArrowPathIcon class="h-4 w-4" />
           </button>
           <button
-            v-if="canEdit && annotation.status !== 'converted_to_task'"
+            v-if="canEdit && !isMobile && annotation.status !== 'converted_to_task'"
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
             title="转为看板任务"
@@ -258,7 +259,7 @@ onMounted(async () => {
             <ClipboardDocumentListIcon class="h-4 w-4" />
           </button>
           <button
-            v-if="canEdit"
+            v-if="canEdit && !isMobile"
             type="button"
             class="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10"
             title="删除批注"
@@ -340,7 +341,7 @@ onMounted(async () => {
             class="comment-markdown mt-2 break-words text-sm leading-relaxed text-neutral-700 dark:text-neutral-200"
             v-html="renderedAiContent"
           />
-          <div v-if="canEdit" class="mt-2 flex justify-end gap-2">
+          <div v-if="canEdit && !isMobile" class="mt-2 flex justify-end gap-2">
             <AppButton v-if="canApply" size="sm" @click="emit('apply-ai')">应用修改</AppButton>
             <AppButton size="sm" variant="secondary" @click="emit('ai-suggest')">
               调整措辞
@@ -360,7 +361,7 @@ onMounted(async () => {
 
     <!-- 底部评论输入 -->
     <div class="flex-shrink-0 border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
-      <template v-if="canComment">
+      <template v-if="canComment && !isMobile">
         <MentionInput v-model="commentDraft" :members="mentionMembers" />
         <div class="mt-2 flex items-center justify-between">
           <span class="text-[11px] text-neutral-400">支持 Markdown 与 @ 提及成员</span>
@@ -369,7 +370,9 @@ onMounted(async () => {
           </AppButton>
         </div>
       </template>
-      <p v-else class="text-xs text-neutral-400">你当前没有评论权限。</p>
+      <p v-else class="text-xs text-neutral-400">
+        {{ isMobile ? '移动端仅可查看批注，请在桌面端参与讨论。' : '你当前没有评论权限。' }}
+      </p>
     </div>
   </div>
 </template>
