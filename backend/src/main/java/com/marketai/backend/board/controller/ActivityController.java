@@ -26,6 +26,9 @@ import java.util.Map;
 @Tag(name = "活动流", description = "团队看板活动流查询")
 public class ActivityController {
 
+    /** 单页最大条数，与 Service 的截断口径保持一致 */
+    private static final int MAX_LIMIT = 100;
+
     private final ActivityService activityService;
 
     @GetMapping
@@ -36,12 +39,14 @@ public class ActivityController {
                                                       @RequestParam(required = false) Long beforeId,
                                                       @RequestParam(required = false) String entityType,
                                                       @RequestParam(required = false) Long entityId) {
-        List<ActivityLogVO> items = activityService.list(teamId, limit, beforeId, entityType, entityId);
+        // 先统一截断到 1..100，保证分页大小与 hasMore 判定使用同一口径
+        int capped = Math.min(Math.max(limit, 1), MAX_LIMIT);
+        List<ActivityLogVO> items = activityService.list(teamId, capped, beforeId, entityType, entityId);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("items", items);
-        // 返回条数等于请求 limit 时认为还有下一页
-        data.put("hasMore", items.size() == limit);
+        // 返回条数等于实际分页大小时认为还有下一页
+        data.put("hasMore", items.size() == capped);
         return Result.success(data);
     }
 }
