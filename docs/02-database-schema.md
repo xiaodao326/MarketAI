@@ -316,7 +316,7 @@ erDiagram
 | `data_source_user_config` | ~100K | 用户级数据源开关与凭据 |
 | `data_sync_logs` | ~1M | 每次同步的日志与统计 |
 | `reports` | ~100K | 团队报告内容与封面/分享配置 |
-| `report_versions` | ~500K | 报告版本快照（预留，尚无写入接口） |
+| `report_versions` | ~500K | 报告版本快照（无 HTTP 接口；AI 应用批注建议时写入） |
 | `report_schedules` | ~50K | 报告定时生成配置（预留，尚无调度接口） |
 | `report_templates` | ~100 | 系统级报告模板与内置模板 |
 | `report_export_tasks` | ~100K | 报告导出任务、快照与 7 天下载 token |
@@ -449,7 +449,7 @@ erDiagram
 
 ## 报告系统表（Phase 3）
 
-报告模块共六张表。`report_templates` 是**系统级模板**（没有 `user_id`，所有登录用户可读、管理员可写）；`report_versions`、`report_schedules` 仍是**预留能力**，尚无对应接口；`reports` 的分享字段已由 `/api/v2/reports/{id}/share` 管理，`report_export_tasks` 与 `report_share_access_logs` 支撑导出和公开分享。分享密码哈希永不返回，只返回 `hasSharePassword`。
+报告模块共六张表。`report_templates` 是**系统级模板**（没有 `user_id`，所有登录用户可读、管理员可写）；`report_versions` 没有独立 HTTP 接口，但批注「应用 AI 建议」会写入版本快照；`report_schedules` 仍是**预留能力**，尚无对应接口；`reports` 的分享字段已由 `/api/v2/reports/{id}/share` 管理，`report_export_tasks` 与 `report_share_access_logs` 支撑导出和公开分享。分享密码哈希永不返回，只返回 `hasSharePassword`。
 
 ### `reports`
 
@@ -475,7 +475,9 @@ erDiagram
 
 索引/外键：`uk_reports_share_token (share_token)`、`idx_reports_user_updated (user_id, updated_at)`、`idx_reports_team (team_id)`、`idx_reports_project (project_id)`、`idx_reports_status (status)`；`fk_reports_user_id`、`fk_reports_team_id`、`fk_reports_project_id`。
 
-### `report_versions`（预留）
+### `report_versions`
+
+无独立 HTTP 接口；批注应用 AI 建议时以 `changed_by=ai` 写入完整快照。
 
 | 列 | 类型 | 约束 | 说明 |
 |---|---|---|---|

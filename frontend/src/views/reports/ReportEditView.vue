@@ -374,8 +374,11 @@ function goBack(): void {
 
 function togglePreview(): void {
   previewing.value = !previewing.value
-  // 进入预览时关闭配置面板，避免遮挡画布
-  if (previewing.value) configBlockId.value = null
+  // 预览模式不显示批注层，进入预览时同时关闭侧栏/线程
+  if (previewing.value) {
+    configBlockId.value = null
+    closeAnnotationPanel()
+  }
 }
 
 function focusAiInput(): void {
@@ -655,6 +658,7 @@ onBeforeRouteLeave(async () => {
         >
           <template #overlay>
             <AnnotationLayer
+              v-if="!previewing"
               :annotations="annotations"
               :active-id="activeAnnotationId"
               :can-annotate="canAnnotate"
@@ -694,7 +698,7 @@ onBeforeRouteLeave(async () => {
           v-if="annotationPanel === 'thread' && activeAnnotation"
           :annotation="activeAnnotation"
           :can-edit="annotationCanEdit"
-          :can-comment="!isMobile"
+          :can-comment="!isMobile && !previewing"
           :can-apply="annotationCanApplyAi"
           :is-mobile="isMobile"
           @close="backToAnnotationList"

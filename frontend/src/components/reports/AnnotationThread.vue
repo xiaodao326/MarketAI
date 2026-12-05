@@ -358,18 +358,16 @@ onMounted(async () => {
             v-html="renderedAiContent"
           />
           <div v-if="canEdit && !isMobile" class="mt-2 flex items-center justify-end gap-2">
-            <!-- 已解决/已转任务的批注缓存已清除，不能再应用，仅展示处理结果 -->
-            <AppButton
-              v-if="canApply && annotation.status === 'open'"
-              size="sm"
-              @click="emit('apply-ai')"
-            >
-              应用修改
-            </AppButton>
-            <span v-else-if="canApply" class="text-[11px] text-neutral-400">批注已处理</span>
-            <AppButton size="sm" variant="secondary" @click="emit('ai-suggest')">
-              调整措辞
-            </AppButton>
+            <!-- 已解决/已转任务的批注缓存已清除，不能再应用或重新生成建议 -->
+            <template v-if="annotation.status === 'open'">
+              <AppButton v-if="canApply" size="sm" @click="emit('apply-ai')">
+                应用修改
+              </AppButton>
+              <AppButton size="sm" variant="secondary" @click="emit('ai-suggest')">
+                调整措辞
+              </AppButton>
+            </template>
+            <span v-else class="text-[11px] text-neutral-400">批注已处理</span>
           </div>
         </div>
 

@@ -134,7 +134,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 报告按 `team_id` 隔离（`user_id` 仅保留创建者审计）：创建时校验项目属于当前团队且角色 ≥ editor；详情/列表 viewer，更新/归档 editor。删除是归档 `status=archived`（幂等、不物理删除）；列表默认排除 archived，显式传 `status` 才按该状态过滤。
 - `version` 每次 PUT 成功 +1，归档不变；没有乐观锁，并发更新最后写入者获胜。更新语义：缺省/null 不修改，`templateCode`/`description` 空字符串清空，`blocks` 传 `[]` 清空，`coverConfig`/`settings` 整体替换，`projectId` 不可修改。
 - 模板全局可读、仅有管理员可写（`AdminChecker`）；内置模板 `full_analysis`、`investor_brief`、`competitor_quickview` 可改不可删；被任一报告引用的模板不可删。`share_password` 哈希永不返回，只返回 `hasSharePassword`。
-- 版本/定时**仅建表与保留字段，尚无 HTTP 接口**；分享已由 `/api/v2/reports/{id}/share` 管理。
+- 版本/定时**没有独立 HTTP 接口**（版本快照由批注「应用 AI 建议」写入，`changed_by=ai`）；分享已由 `/api/v2/reports/{id}/share` 管理。
 - 已有数据库必须手动执行 `db/migrations/2026-12-03-report-system.sql`（四张表 + 内置模板种子，幂等）；全新环境由 `db/init.sql` 建表。
 
 ### 报告导出与分享（Phase 3）
