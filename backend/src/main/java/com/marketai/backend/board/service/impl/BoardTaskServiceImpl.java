@@ -1,9 +1,11 @@
 package com.marketai.backend.board.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.marketai.backend.board.dto.CreateBoardTaskRequest;
 import com.marketai.backend.board.dto.MoveBoardTaskRequest;
 import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
+import com.marketai.backend.board.entity.BoardComment;
 import com.marketai.backend.board.entity.BoardTask;
 import com.marketai.backend.board.event.BoardActivityEvent;
 import com.marketai.backend.board.event.BoardActivityPublisher;
@@ -325,9 +327,19 @@ public class BoardTaskServiceImpl implements BoardTaskService {
             fullColumn.add(index, task);
             for (int i = 0; i < fullColumn.size(); i++) {
                 BoardTask columnTask = fullColumn.get(i);
-                columnTask.setPosition((i + 1) * POSITION_STEP);
-                taskMapper.updateById(columnTask);
+                int newPosition = (i + 1) * POSITION_STEP;
+                columnTask.setPosition(newPosition);
+                if (Objects.equals(columnTask.getId(), task.getId())) {
+                    // 移动任务稍后按实体更新，需要同时写入 status/completedAt
+                    continue;
+                }
+                // 兄弟任务只更新 position：避免把读取到的旧字段与原 updated_at 写回，
+                // 覆盖他人期间对标题/负责人等的修改
+                taskMapper.update(null, new LambdaUpdateWrapper<BoardTask>()
+                        .eq(BoardTask::getId, columnTask.getId())
+                        .set(BoardTask::getPosition, newPosition));
             }
+            taskMapper.updateById(task);
         } else {
             task.setPosition(targetPosition);
             taskMapper.updateById(task);
@@ -551,12 +563,24 @@ public class BoardTaskServiceImpl implements BoardTaskService {
     }
 
     /**
-     * 单任务视图：负责人/创建者单独加载，评论数与子任务数不参与创建/更新响应。
+     * 单任务视图：负责人/创建者单独加载，并单独统计评论数与子任务数。
+     * <p>create/update/move 的响应会被前端整体替换任务对象，计数必须准确，
+     * 否则卡片角标会被清零；列表路径仍使用批量统计避免 N+1。</p>
      */
     private BoardTaskVO toVO(BoardTask task) {
         Map<Long, User> users = loadUsers(List.of(task));
-        // 使用可变 Map：单任务场景没有评论/子任务统计，且 Map.of 不允许 null 键
-        return toVO(task, users, new HashMap<>(), new HashMap<>());
+        Map<Long, Long> commentCounts = new HashMap<>();
+        Map<Long, Long> subtaskCounts = new HashMap<>();
+        if (task.getId() != null) {
+            Long commentCount = commentMapper.selectCount(new LambdaQueryWrapper<BoardComment>()
+                    .eq(BoardComment::getTaskId, task.getId()));
+            Long subtaskCount = taskMapper.selectCount(new LambdaQueryWrapper<BoardTask>()
+                    .eq(BoardTask::getParentTaskId, task.getId()));
+            // Mapper 正常不会返回 null；单测 Mock 默认值为 null，这里兜底为 0
+            commentCounts.put(task.getId(), commentCount == null ? 0L : commentCount);
+            subtaskCounts.put(task.getId(), subtaskCount == null ? 0L : subtaskCount);
+        }
+        return toVO(task, users, commentCounts, subtaskCounts);
     }
 
     private BoardTaskVO toVO(BoardTask task, Map<Long, User> users,

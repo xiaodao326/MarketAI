@@ -2,6 +2,7 @@ package com.marketai.backend.board;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.config.GlobalConfig;
 import com.baomidou.mybatisplus.core.metadata.TableFieldInfo;
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
@@ -47,10 +48,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -433,14 +434,21 @@ class BoardTaskServiceImplTest {
         assertThat(result.isRebalanced()).isTrue();
         assertThat(result.getTask().getPosition()).isEqualTo(2000);
 
-        ArgumentCaptor<BoardTask> captor = ArgumentCaptor.forClass(BoardTask.class);
-        verify(taskMapper, times(3)).updateById(captor.capture());
-        assertThat(captor.getAllValues())
-                .extracting(BoardTask::getId, BoardTask::getPosition)
-                .containsExactly(
-                        tuple(60L, 1000),
-                        tuple(TASK_ID, 2000),
-                        tuple(61L, 3000));
+        // 兄弟任务只通过 wrapper 更新 position，不能走会覆盖全字段的 updateById
+        verify(taskMapper, never()).updateById(prev);
+        verify(taskMapper, never()).updateById(next);
+        verify(taskMapper, times(1)).updateById(moving);
+
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor =
+                ArgumentCaptor.forClass((Class) LambdaUpdateWrapper.class);
+        verify(taskMapper, times(2)).update(isNull(), wrapperCaptor.capture());
+        assertThat(wrapperCaptor.getAllValues())
+                .allSatisfy(wrapper -> assertThat(wrapper.getSqlSet()).contains("position"));
+        assertThat(wrapperCaptor.getAllValues().get(0).getParamNameValuePairs().values())
+                .containsExactly(1000);
+        assertThat(wrapperCaptor.getAllValues().get(1).getParamNameValuePairs().values())
+                .containsExactly(3000);
     }
 
     @Test
@@ -513,6 +521,23 @@ class BoardTaskServiceImplTest {
         ArgumentCaptor<BoardActivityEvent> captor = ArgumentCaptor.forClass(BoardActivityEvent.class);
         verify(activityPublisher).publish(captor.capture());
         assertThat(captor.getValue().getAction()).isEqualTo("moved");
+    }
+
+    @Test
+    @DisplayName("移动响应填充评论数与子任务数")
+    void move_returnsCommentAndSubtaskCounts() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+        when(commentMapper.selectCount(any())).thenReturn(3L);
+        when(taskMapper.selectCount(any())).thenReturn(2L);
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 0, "todo", 1000));
+
+        assertThat(result.getTask().getCommentCount()).isEqualTo(3L);
+        assertThat(result.getTask().getSubtaskCount()).isEqualTo(2L);
     }
 
     @Test
