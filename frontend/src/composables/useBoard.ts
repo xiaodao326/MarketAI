@@ -172,6 +172,11 @@ export function useBoard(projectId: Ref<number>) {
     removeTaskById(id)
   }
 
+  /** 用服务端返回的最新任务替换本地数据（详情抽屉保存后同步看板） */
+  function applyTask(task: BoardTask): void {
+    upsertTask(task)
+  }
+
   /**
    * 本地快照：Vue 的响应式数组可能包含 Proxy，structuredClone 无法直接克隆，
    * 先对每个任务取 toRaw 再整体深拷贝。
@@ -331,6 +336,7 @@ export function useBoard(projectId: Ref<number>) {
     createTask,
     updateTask,
     deleteTask,
+    applyTask,
     moveTask,
     connect,
     disconnect,

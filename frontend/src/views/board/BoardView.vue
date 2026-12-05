@@ -10,7 +10,8 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import BoardColumn from '@/components/board/BoardColumn.vue'
 import CreateTaskModal from '@/components/board/CreateTaskModal.vue'
-import type { BoardStatus, BoardTask } from '@/types/board'
+import TaskDetailDrawer from '@/components/board/TaskDetailDrawer.vue'
+import type { BoardStatus, BoardTask, BoardUser } from '@/types/board'
 import type { TeamMember } from '@/types/team'
 
 const route = useRoute()
@@ -28,7 +29,9 @@ const {
   load,
   loadMembers,
   createTask,
+  deleteTask,
   moveTask,
+  applyTask,
   connect,
   disconnect,
   findTask,
@@ -86,6 +89,69 @@ function handleMove(payload: {
   const task = findTask(payload.taskId)
   if (!task) return
   void moveTask(task, payload.toStatus, payload.newIndex)
+}
+
+// —— 任务详情抽屉 ——
+const selectedTask = ref<BoardTask | null>(null)
+
+const allTasks = computed<BoardTask[]>(() =>
+  COLUMN_META.flatMap((col) => columns.value[col.status]),
+)
+
+/** 团队 store 的成员字段是 userId，抽屉统一使用 BoardUser 结构 */
+const boardMembers = computed<BoardUser[]>(() =>
+  members.value.map((member) => ({
+    id: member.userId,
+    nickname: member.nickname,
+    avatarUrl: member.avatarUrl,
+  })),
+)
+
+const subtasks = computed<BoardTask[]>(() => {
+  const parentId = selectedTask.value?.id
+  if (!parentId) return []
+  return allTasks.value
+    .filter((task) => task.parentTaskId === parentId)
+    .sort((a, b) => a.position - b.position || a.id - b.id)
+})
+
+function openTask(task: BoardTask): void {
+  selectedTask.value = task
+}
+
+function handleTaskUpdated(task: BoardTask): void {
+  applyTask(task)
+  if (selectedTask.value?.id === task.id) selectedTask.value = task
+}
+
+async function handleTaskDeleted(taskId: number): Promise<void> {
+  try {
+    await deleteTask(taskId)
+    selectedTask.value = null
+    toast.success('任务已删除')
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '删除任务失败')
+  }
+}
+
+async function handleCreateSubtask(title: string): Promise<void> {
+  const parent = selectedTask.value
+  if (!parent) return
+  try {
+    await createTask({
+      title,
+      parentTaskId: parent.id,
+      status: 'todo',
+      category: parent.category,
+      priority: 'normal',
+    })
+    toast.success('子任务已创建')
+    await load()
+    // load 替换了 columns，重新指向最新的父任务对象以刷新子任务计数
+    selectedTask.value = findTask(parent.id) ?? null
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '子任务创建失败')
+  }
 }
 
 function memberInitial(member: TeamMember): string {
@@ -184,6 +250,7 @@ onBeforeUnmount(() => {
           :editable="canEditContent"
           @update:tasks="setColumn(col.status, $event)"
           @add="openCreate"
+          @open="openTask"
           @start="handleDragStart"
           @move="handleMove"
         />
@@ -216,6 +283,19 @@ onBeforeUnmount(() => {
       :default-status="createStatus"
       @close="showCreateModal = false"
       @created="handleCreated"
+    />
+
+    <TaskDetailDrawer
+      v-if="selectedTask"
+      :key="selectedTask.id"
+      :task="selectedTask"
+      :members="boardMembers"
+      :subtasks="subtasks"
+      :project-id="projectId"
+      @close="selectedTask = null"
+      @updated="handleTaskUpdated"
+      @deleted="handleTaskDeleted"
+      @create-subtask="handleCreateSubtask"
     />
   </div>
 </template>
