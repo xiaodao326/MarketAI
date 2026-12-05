@@ -10,31 +10,43 @@ import com.marketai.backend.annotation.dto.AnnotationAiResult;
 import com.marketai.backend.annotation.dto.SelectionInfo;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
+import com.marketai.backend.annotation.event.AnnotationEvent;
+import com.marketai.backend.annotation.event.AnnotationEventPublisher;
 import com.marketai.backend.annotation.mapper.AnnotationCommentMapper;
+import com.marketai.backend.annotation.mapper.AnnotationMapper;
 import com.marketai.backend.annotation.service.AnnotationAccessService;
 import com.marketai.backend.annotation.service.AnnotationAiService;
 import com.marketai.backend.annotation.service.AnnotationCommentService;
+import com.marketai.backend.annotation.service.AnnotationService;
 import com.marketai.backend.annotation.support.AnnotationBlockSupport;
 import com.marketai.backend.annotation.support.AnnotationSuggestionCache;
 import com.marketai.backend.annotation.support.CachedSuggestion;
 import com.marketai.backend.annotation.vo.AiSuggestionVO;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
+import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ApplySuggestionVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.report.ReportBlock;
 import com.marketai.backend.entity.Report;
+import com.marketai.backend.entity.ReportVersion;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.mapper.ReportVersionMapper;
 import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
+import org.jsoup.safety.Safelist;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -74,6 +86,10 @@ public class AnnotationAiServiceImpl implements AnnotationAiService {
     private final AnnotationCommentService annotationCommentService;
     private final LLMFactory llmFactory;
     private final ObjectMapper objectMapper;
+    private final AnnotationMapper annotationMapper;
+    private final ReportVersionMapper reportVersionMapper;
+    private final AnnotationService annotationService;
+    private final AnnotationEventPublisher eventPublisher;
 
     @Override
     public AiSuggestionVO suggest(Long userId, Long annotationId) {
@@ -106,6 +122,89 @@ public class AnnotationAiServiceImpl implements AnnotationAiService {
                 .suggestion(suggestion)
                 .modifiedBlockContent(result.getModifiedContent())
                 .comment(comment)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public ApplySuggestionVO apply(Long userId, Long annotationId) {
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        // 应用建议会修改报告内容，要求 editor 及以上
+        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
+
+        CachedSuggestion cached = suggestionCache.get(annotationId);
+        if (cached == null
+                || cached.getModifiedBlockContent() == null
+                || cached.getModifiedBlockContent().isBlank()
+                || !Objects.equals(cached.getBlockId(), annotation.getBlockId())) {
+            // 缓存过期、内容为空或与批注 block 不一致均视为建议不可用
+            throw new BusinessException(ResultCode.ANNOTATION_AI_SUGGESTION_NOT_FOUND);
+        }
+
+        List<ReportBlock> blocks = blockValidator.parseBlocks(report.getBlocks());
+        ReportBlock target = blocks.stream()
+                .filter(block -> Objects.equals(block.getId(), annotation.getBlockId()))
+                .findFirst()
+                .orElse(null);
+        if (target == null || !blockSupport.supportsAiApply(target.getType())) {
+            throw new BusinessException(ResultCode.ANNOTATION_BLOCK_NOT_SUPPORTED);
+        }
+
+        // 复制 config 后再修改，避免依赖输入 Map 的可变性
+        Map<String, Object> config = target.getConfig() == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(target.getConfig());
+        String content = cached.getModifiedBlockContent();
+        if ("rich_text".equals(target.getType())) {
+            // AI 输出按不可信 HTML 处理，写入报告前净化
+            config.put("html", Jsoup.clean(content, Safelist.relaxed()));
+        } else {
+            config.put("content", content);
+        }
+        target.setConfig(config);
+
+        String newBlocks = blockValidator.writeBlocks(blocks);
+        report.setBlocks(newBlocks);
+        report.setVersion(report.getVersion() + 1);
+        reportMapper.updateById(report);
+
+        LocalDateTime now = LocalDateTime.now();
+        // 保存应用后的完整快照，便于后续查看/回滚（本阶段暂无回滚 UI）
+        reportVersionMapper.insert(ReportVersion.builder()
+                .reportId(report.getId())
+                .version(report.getVersion())
+                .blocks(newBlocks)
+                .changedBy("ai")
+                .changeDescription("根据批注 #" + annotationId + " 的 AI 建议修改")
+                .createdByUserId(userId)
+                .createdAt(now)
+                .build());
+
+        annotation.setStatus("resolved");
+        annotation.setResolvedByUserId(userId);
+        annotation.setResolvedAt(now);
+        // 数据库 updated_at 由 ON UPDATE 维护，这里同步内存值供响应使用
+        annotation.setUpdatedAt(now);
+        annotationMapper.updateById(annotation);
+
+        // 建议已被消费，防止重复应用
+        suggestionCache.evict(annotationId);
+
+        // 复用批注服务组装带评论的 VO，避免重复实现 VO 拼装
+        AnnotationVO annotationVO = annotationService.get(annotationId);
+        eventPublisher.publish(AnnotationEvent.builder()
+                .reportId(annotation.getReportId())
+                .teamId(report.getTeamId())
+                .annotationId(annotationId)
+                .actorUserId(userId)
+                .type("annotation_updated")
+                .data(annotationVO)
+                .build());
+
+        return ApplySuggestionVO.builder()
+                .blockId(annotation.getBlockId())
+                .version(report.getVersion())
+                .annotation(annotationVO)
                 .build();
     }
 

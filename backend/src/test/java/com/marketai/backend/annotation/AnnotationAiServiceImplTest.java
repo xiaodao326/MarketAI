@@ -7,22 +7,30 @@ import com.marketai.backend.ai.llm.dto.ChatRequest;
 import com.marketai.backend.annotation.dto.AnnotationAiResult;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
+import com.marketai.backend.annotation.event.AnnotationEvent;
+import com.marketai.backend.annotation.event.AnnotationEventPublisher;
 import com.marketai.backend.annotation.mapper.AnnotationCommentMapper;
+import com.marketai.backend.annotation.mapper.AnnotationMapper;
 import com.marketai.backend.annotation.service.AnnotationAccessService;
 import com.marketai.backend.annotation.service.AnnotationCommentService;
+import com.marketai.backend.annotation.service.AnnotationService;
 import com.marketai.backend.annotation.service.impl.AnnotationAiServiceImpl;
 import com.marketai.backend.annotation.support.AnnotationBlockSupport;
 import com.marketai.backend.annotation.support.AnnotationSuggestionCache;
 import com.marketai.backend.annotation.support.CachedSuggestion;
 import com.marketai.backend.annotation.vo.AiSuggestionVO;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
+import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ApplySuggestionVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.dto.report.ReportBlock;
 import com.marketai.backend.entity.Report;
+import com.marketai.backend.entity.ReportVersion;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.ReportMapper;
+import com.marketai.backend.mapper.ReportVersionMapper;
 import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.service.report.ReportBlockValidator;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +42,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -93,6 +102,18 @@ class AnnotationAiServiceImplTest {
     @Mock
     private LLMProvider provider;
 
+    @Mock
+    private AnnotationMapper annotationMapper;
+
+    @Mock
+    private ReportVersionMapper reportVersionMapper;
+
+    @Mock
+    private AnnotationService annotationService;
+
+    @Mock
+    private AnnotationEventPublisher eventPublisher;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private AnnotationAiServiceImpl service;
@@ -101,7 +122,8 @@ class AnnotationAiServiceImplTest {
     void setUp() {
         service = new AnnotationAiServiceImpl(annotationAccessService, reportMapper, commentMapper,
                 userMapper, blockValidator, blockSupport, suggestionCache, annotationCommentService,
-                llmFactory, objectMapper);
+                llmFactory, objectMapper, annotationMapper, reportVersionMapper, annotationService,
+                eventPublisher);
     }
 
     @Test
@@ -320,6 +342,198 @@ class AnnotationAiServiceImplTest {
 
         verify(suggestionCache).releaseLock(ANNOTATION_ID);
         verify(annotationCommentService, never()).createAiComment(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("应用 rich_text 建议时净化脚本并递增报告版本")
+    @SuppressWarnings("unchecked")
+    void applyRichTextSanitizesHtmlAndBumpsVersion() {
+        ReportBlock block = richTextBlock("<p>旧内容</p>");
+        stubApplySuccess(block, cached("<script>x</script><p>新内容</p>", "block-a"));
+
+        ApplySuggestionVO vo = service.apply(USER_ID, ANNOTATION_ID);
+
+        // AI 输出按不可信 HTML 处理：脚本标签必须被清除
+        ArgumentCaptor<List<ReportBlock>> blocksCaptor = ArgumentCaptor.forClass(List.class);
+        verify(blockValidator).writeBlocks(blocksCaptor.capture());
+        Object html = blocksCaptor.getValue().get(0).getConfig().get("html");
+        assertThat(String.valueOf(html)).doesNotContain("<script").contains("新内容");
+
+        ArgumentCaptor<Report> reportCaptor = ArgumentCaptor.forClass(Report.class);
+        verify(reportMapper).updateById(reportCaptor.capture());
+        assertThat(reportCaptor.getValue().getVersion()).isEqualTo(4);
+        assertThat(reportCaptor.getValue().getBlocks()).isEqualTo("NEW_BLOCKS");
+        assertThat(vo.getBlockId()).isEqualTo("block-a");
+        assertThat(vo.getVersion()).isEqualTo(4);
+        assertThat(vo.getAnnotation().getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("应用 ai_insight 建议时替换纯文本 content")
+    @SuppressWarnings("unchecked")
+    void applyAiInsightReplacesContent() {
+        ReportBlock block = aiInsightBlock("旧结论");
+        stubApplySuccess(block, cached("新的洞察结论", "block-a"));
+
+        service.apply(USER_ID, ANNOTATION_ID);
+
+        ArgumentCaptor<List<ReportBlock>> blocksCaptor = ArgumentCaptor.forClass(List.class);
+        verify(blockValidator).writeBlocks(blocksCaptor.capture());
+        Map<String, Object> config = blocksCaptor.getValue().get(0).getConfig();
+        assertThat(config.get("content")).isEqualTo("新的洞察结论");
+        assertThat(config).doesNotContainKey("html");
+    }
+
+    @Test
+    @DisplayName("不支持的 block 类型返回 7019")
+    void applyUnsupportedBlockReturns7019() {
+        ReportBlock block = ReportBlock.builder()
+                .id("block-a")
+                .type("table")
+                .order(0)
+                .config(new LinkedHashMap<>())
+                .build();
+        stubApplyBase(block, cached("表格内容", "block-a"));
+
+        assertApplyCode(7019);
+
+        verify(reportMapper, never()).updateById(any());
+        verify(reportVersionMapper, never()).insert(any());
+        verify(suggestionCache, never()).evict(any());
+    }
+
+    @Test
+    @DisplayName("缓存缺失、内容为空或 blockId 不一致返回 7017")
+    void applyWithoutCacheReturns7017() {
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation());
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+
+        when(suggestionCache.get(ANNOTATION_ID)).thenReturn(null);
+        assertApplyCode(7017);
+
+        when(suggestionCache.get(ANNOTATION_ID)).thenReturn(cached("   ", "block-a"));
+        assertApplyCode(7017);
+
+        when(suggestionCache.get(ANNOTATION_ID)).thenReturn(cached("内容", "other-block"));
+        assertApplyCode(7017);
+
+        verify(reportMapper, never()).updateById(any());
+        verify(reportVersionMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("viewer 不能应用 AI 建议，返回 8004")
+    void applyRejectsViewer() {
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation());
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        assertApplyCode(8004);
+
+        // 角色不足时不能读取缓存或写任何数据
+        verifyNoInteractions(suggestionCache, reportMapper, reportVersionMapper,
+                annotationMapper, annotationService, eventPublisher);
+    }
+
+    @Test
+    @DisplayName("应用建议后批注置为已解决并清除缓存")
+    void applyResolvesAnnotationAndEvictsCache() {
+        ReportBlock block = richTextBlock("<p>旧内容</p>");
+        stubApplySuccess(block, cached("<p>新内容</p>", "block-a"));
+
+        service.apply(USER_ID, ANNOTATION_ID);
+
+        ArgumentCaptor<Annotation> annotationCaptor = ArgumentCaptor.forClass(Annotation.class);
+        verify(annotationMapper).updateById(annotationCaptor.capture());
+        Annotation updated = annotationCaptor.getValue();
+        assertThat(updated.getStatus()).isEqualTo("resolved");
+        assertThat(updated.getResolvedByUserId()).isEqualTo(USER_ID);
+        assertThat(updated.getResolvedAt()).isNotNull();
+        assertThat(updated.getUpdatedAt()).isNotNull();
+        verify(suggestionCache).evict(ANNOTATION_ID);
+
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        AnnotationEvent event = eventCaptor.getValue();
+        assertThat(event.getType()).isEqualTo("annotation_updated");
+        assertThat(event.getReportId()).isEqualTo(REPORT_ID);
+        assertThat(event.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(event.getActorUserId()).isEqualTo(USER_ID);
+    }
+
+    @Test
+    @DisplayName("应用建议写入 changed_by=ai 的版本快照")
+    void applyCreatesVersionWithChangedByAi() {
+        ReportBlock block = richTextBlock("<p>旧内容</p>");
+        stubApplySuccess(block, cached("<p>新内容</p>", "block-a"));
+
+        service.apply(USER_ID, ANNOTATION_ID);
+
+        ArgumentCaptor<ReportVersion> versionCaptor = ArgumentCaptor.forClass(ReportVersion.class);
+        verify(reportVersionMapper).insert(versionCaptor.capture());
+        ReportVersion version = versionCaptor.getValue();
+        assertThat(version.getReportId()).isEqualTo(REPORT_ID);
+        assertThat(version.getVersion()).isEqualTo(4);
+        // 版本快照与写入报告的 blocks 必须一致
+        assertThat(version.getBlocks()).isEqualTo("NEW_BLOCKS");
+        assertThat(version.getChangedBy()).isEqualTo("ai");
+        assertThat(version.getCreatedByUserId()).isEqualTo(USER_ID);
+        assertThat(version.getCreatedAt()).isNotNull();
+        assertThat(version.getChangeDescription()).contains(String.valueOf(ANNOTATION_ID));
+    }
+
+    private void stubApplyBase(ReportBlock block, CachedSuggestion cached) {
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation());
+        Report report = report();
+        report.setVersion(3);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report);
+        when(suggestionCache.get(ANNOTATION_ID)).thenReturn(cached);
+        when(blockValidator.parseBlocks(any())).thenReturn(List.of(block));
+    }
+
+    private void stubApplySuccess(ReportBlock block, CachedSuggestion cached) {
+        stubApplyBase(block, cached);
+        when(blockSupport.supportsAiApply(block.getType())).thenReturn(true);
+        when(blockValidator.writeBlocks(any())).thenReturn("NEW_BLOCKS");
+        // 真实实现会重新查询落库后的批注（updated_at 由数据库 ON UPDATE 刷新）
+        when(annotationService.get(ANNOTATION_ID)).thenReturn(AnnotationVO.builder()
+                .id(ANNOTATION_ID)
+                .status("resolved")
+                .updatedAt(LocalDateTime.now())
+                .build());
+    }
+
+    private ReportBlock richTextBlock(String html) {
+        return ReportBlock.builder()
+                .id("block-a")
+                .type("rich_text")
+                .order(0)
+                .config(new LinkedHashMap<>(Map.of("html", html)))
+                .build();
+    }
+
+    private ReportBlock aiInsightBlock(String content) {
+        return ReportBlock.builder()
+                .id("block-a")
+                .type("ai_insight")
+                .order(0)
+                .config(new LinkedHashMap<>(Map.of("content", content)))
+                .build();
+    }
+
+    private CachedSuggestion cached(String content, String blockId) {
+        return CachedSuggestion.builder()
+                .suggestion("建议")
+                .modifiedBlockContent(content)
+                .blockId(blockId)
+                .createdAt(LocalDateTime.now())
+                .build();
+    }
+
+    private void assertApplyCode(int code) {
+        assertThatThrownBy(() -> service.apply(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(code));
     }
 
     private void stubManualContext() {

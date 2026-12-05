@@ -419,6 +419,38 @@ class AnnotationServiceImplTest {
         verify(annotationMapper, never()).deleteById(ANNOTATION_ID);
     }
 
+    @Test
+    @DisplayName("获取单条批注返回评论并校验 viewer 权限")
+    void getReturnsAnnotationWithComments() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        AnnotationComment comment = comment(11L, ANNOTATION_ID, USER_ID, "评论", null, false, at(10, 0, 1));
+        when(commentMapper.selectList(any())).thenReturn(List.of(comment));
+        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(user(USER_ID, "创建者", null)));
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+
+        AnnotationVO vo = service.get(ANNOTATION_ID);
+
+        assertThat(vo.getId()).isEqualTo(ANNOTATION_ID);
+        assertThat(vo.getComments()).extracting(AnnotationCommentVO::getId).containsExactly(11L);
+        verify(annotationAccessService).requireReport(REPORT_ID, Role.VIEWER);
+    }
+
+    @Test
+    @DisplayName("获取批注时跨团队返回 8002")
+    void getRejectsCrossTeamReport() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.get(ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8002));
+        verify(commentMapper, never()).selectList(any());
+    }
+
     private void stubInsertAnnotationId() {
         doAnswer(invocation -> {
             Annotation inserted = invocation.getArgument(0);

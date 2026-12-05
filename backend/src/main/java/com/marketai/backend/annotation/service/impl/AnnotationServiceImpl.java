@@ -167,6 +167,14 @@ public class AnnotationServiceImpl implements AnnotationService {
     }
 
     @Override
+    public AnnotationVO get(Long annotationId) {
+        // 单条批注同样需要 viewer 权限；toVO/loadCommentVOs 与列表共用
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        annotationAccessService.requireReport(annotation.getReportId(), Role.VIEWER);
+        return toVO(annotation, loadCommentVOs(annotationId));
+    }
+
+    @Override
     @Transactional
     public AnnotationVO create(Long userId, Long reportId, CreateAnnotationRequest request) {
         Report report = annotationAccessService.requireReport(reportId, Role.VIEWER);

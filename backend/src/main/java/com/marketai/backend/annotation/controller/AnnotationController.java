@@ -9,6 +9,7 @@ import com.marketai.backend.annotation.service.AnnotationService;
 import com.marketai.backend.annotation.vo.AiSuggestionVO;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ApplySuggestionVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
@@ -124,6 +125,15 @@ public class AnnotationController {
                                             @PathVariable Long id) {
         checkAuth(user);
         return Result.success(annotationAiService.suggest(user.getId(), id));
+    }
+
+    @PostMapping("/annotations/{id}/apply-ai-suggestion")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "应用 AI 建议", description = "应用缓存的建议修改报告、递增版本并写入版本快照")
+    public Result<ApplySuggestionVO> applyAiSuggestion(@AuthenticationPrincipal User user,
+                                                       @PathVariable Long id) {
+        checkAuth(user);
+        return Result.success(annotationAiService.apply(user.getId(), id));
     }
 
     @DeleteMapping("/annotations/{id}/comments/{commentId}")

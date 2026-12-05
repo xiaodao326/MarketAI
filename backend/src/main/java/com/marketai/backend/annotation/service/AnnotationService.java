@@ -16,6 +16,11 @@ public interface AnnotationService {
     List<AnnotationVO> list(Long reportId);
 
     /**
+     * 获取单条批注及其评论，要求当前团队 viewer 及以上；不存在返回 7015。
+     */
+    AnnotationVO get(Long annotationId);
+
+    /**
      * 创建批注：要求当前团队 viewer 及以上，可选附带首条评论。
      */
     AnnotationVO create(Long userId, Long reportId, CreateAnnotationRequest request);
