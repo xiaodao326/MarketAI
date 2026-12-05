@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import dayjs from 'dayjs'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import {
@@ -11,6 +10,7 @@ import {
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import AppButton from '@/components/ui/AppButton.vue'
+import ActivityFeed from './ActivityFeed.vue'
 import MentionInput from './MentionInput.vue'
 import CommentItem from './CommentItem.vue'
 import { boardApi } from '@/api/board'
@@ -305,32 +305,6 @@ async function loadActivities(): Promise<void> {
   } finally {
     activitiesLoading.value = false
   }
-}
-
-const ACTION_LABELS: Record<string, string> = {
-  created: '创建了任务',
-  updated: '更新了任务',
-  moved: '移动了任务',
-  completed: '完成了任务',
-  assigned: '指派了任务',
-  commented: '评论了任务',
-  deleted: '删除了任务',
-  mentioned: '提及了成员',
-}
-
-function actionLabel(action: string): string {
-  return ACTION_LABELS[action] ?? action
-}
-
-function actorName(activity: ActivityLog): string {
-  if (activity.actor?.nickname) return activity.actor.nickname
-  if (activity.actorType === 'ai') return 'AI'
-  if (activity.actorType === 'system') return '系统'
-  return '团队成员'
-}
-
-function activityTime(value: string | null): string {
-  return value ? dayjs(value).format('MM-DD HH:mm') : ''
 }
 
 const SUBTASK_STATUS_LABELS: Record<BoardStatus, string> = {
@@ -705,28 +679,15 @@ onBeforeUnmount(() => {
               <p v-else class="mt-2 text-xs text-neutral-400">只读成员无法发表评论</p>
             </section>
 
-            <!-- 活动历史 -->
+            <!-- 活动历史：复用活动流组件（compact），数据仍为单任务查询 -->
             <section>
               <h3 class="mb-2 text-[13px] font-medium text-neutral-700 dark:text-neutral-300">活动历史</h3>
-              <div v-if="activitiesLoading" class="space-y-1.5">
-                <div class="ds-skeleton h-8 rounded" />
-                <div class="ds-skeleton h-8 rounded" />
-              </div>
-              <ul v-else-if="activities.length" class="space-y-1.5">
-                <li
-                  v-for="activity in activities"
-                  :key="activity.id"
-                  class="flex items-start gap-2 text-xs text-neutral-500 dark:text-neutral-400"
-                >
-                  <span class="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-neutral-300 dark:bg-neutral-600" />
-                  <div class="min-w-0">
-                    <span class="font-medium text-neutral-700 dark:text-neutral-300">{{ actorName(activity) }}</span>
-                    <span> {{ actionLabel(activity.action) }}</span>
-                    <span class="ml-1 text-neutral-400">{{ activityTime(activity.createdAt) }}</span>
-                  </div>
-                </li>
-              </ul>
-              <p v-else class="text-xs text-neutral-400">暂无活动记录</p>
+              <ActivityFeed
+                :activities="activities"
+                :loading="activitiesLoading"
+                :project-id="projectId"
+                compact
+              />
             </section>
           </div>
 

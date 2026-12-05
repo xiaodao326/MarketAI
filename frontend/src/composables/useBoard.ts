@@ -48,6 +48,7 @@ export function useBoard(projectId: Ref<number>) {
   const members = ref<TeamMember[]>([])
   const activities = ref<ActivityLog[]>([])
   const loading = ref(false)
+  const activitiesLoading = ref(false)
   const hasMoreActivities = ref(false)
 
   // connect/disconnect 由页面生命周期控制，句柄保存在闭包中
@@ -128,20 +129,24 @@ export function useBoard(projectId: Ref<number>) {
   async function loadActivities(): Promise<void> {
     const teamId = teamStore.currentTeam?.id
     if (!teamId) return
+    activitiesLoading.value = true
     try {
       const res = await boardApi.listActivities({ teamId, limit: 20 })
       activities.value = mergeActivities(res.items)
       hasMoreActivities.value = res.hasMore
     } catch {
       toast.error('活动流加载失败')
+    } finally {
+      activitiesLoading.value = false
     }
   }
 
   async function loadMoreActivities(): Promise<void> {
-    if (!hasMoreActivities.value) return
+    if (!hasMoreActivities.value || activitiesLoading.value) return
     const teamId = teamStore.currentTeam?.id
     if (!teamId) return
     const last = activities.value[activities.value.length - 1]
+    activitiesLoading.value = true
     try {
       const res = await boardApi.listActivities({
         teamId,
@@ -152,6 +157,8 @@ export function useBoard(projectId: Ref<number>) {
       hasMoreActivities.value = res.hasMore
     } catch {
       toast.error('活动流加载失败')
+    } finally {
+      activitiesLoading.value = false
     }
   }
 
@@ -328,6 +335,7 @@ export function useBoard(projectId: Ref<number>) {
     members,
     activities,
     loading,
+    activitiesLoading,
     hasMoreActivities,
     load,
     loadMembers,

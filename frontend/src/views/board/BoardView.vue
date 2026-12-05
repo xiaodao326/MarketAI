@@ -5,9 +5,10 @@ import { useProjectStore } from '@/stores/project'
 import { useBoard } from '@/composables/useBoard'
 import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
-import { ClockIcon, PlusIcon } from '@heroicons/vue/24/outline'
+import { ClockIcon, PlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppButton from '@/components/ui/AppButton.vue'
+import ActivityFeed from '@/components/board/ActivityFeed.vue'
 import BoardColumn from '@/components/board/BoardColumn.vue'
 import CreateTaskModal from '@/components/board/CreateTaskModal.vue'
 import TaskDetailDrawer from '@/components/board/TaskDetailDrawer.vue'
@@ -25,9 +26,14 @@ const project = computed(() => projectStore.currentProject)
 const {
   columns,
   members,
+  activities,
   loading,
+  activitiesLoading,
+  hasMoreActivities,
   load,
   loadMembers,
+  loadActivities,
+  loadMoreActivities,
   createTask,
   deleteTask,
   moveTask,
@@ -117,6 +123,25 @@ const subtasks = computed<BoardTask[]>(() => {
 
 function openTask(task: BoardTask): void {
   selectedTask.value = task
+}
+
+// —— 团队活动流抽屉 ——
+const showActivityPanel = ref(false)
+
+/** 每次打开都重新拉取首屏 20 条，保证不会漏掉离线期间的活动 */
+async function openActivityPanel(): Promise<void> {
+  showActivityPanel.value = true
+  if (!activitiesLoading.value) await loadActivities()
+}
+
+function handleActivitySelect(entityId: number): void {
+  const task = findTask(entityId)
+  if (!task) {
+    toast.info('该任务不在当前项目中')
+    return
+  }
+  showActivityPanel.value = false
+  openTask(task)
 }
 
 function handleTaskUpdated(task: BoardTask): void {
@@ -211,8 +236,7 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <!-- 活动流本任务仅占位，后续版本接入 -->
-        <AppButton variant="secondary" disabled title="活动流即将上线">
+        <AppButton variant="secondary" @click="openActivityPanel">
           <ClockIcon class="h-4 w-4" />活动流
         </AppButton>
 
@@ -297,5 +321,46 @@ onBeforeUnmount(() => {
       @deleted="handleTaskDeleted"
       @create-subtask="handleCreateSubtask"
     />
+
+    <!-- 团队活动流抽屉：桌面 360px，移动端全屏 -->
+    <Teleport to="body">
+      <transition name="fade">
+        <div v-if="showActivityPanel" class="fixed inset-0 z-[1000] flex justify-end">
+          <div class="absolute inset-0 bg-neutral-900/50 backdrop-blur-sm" @click="showActivityPanel = false" />
+
+          <aside
+            class="relative flex h-full w-full flex-col overflow-hidden bg-[color:var(--color-surface-elevated)] shadow-overlay sm:w-[360px]"
+          >
+            <header
+              class="flex flex-shrink-0 items-center justify-between gap-3 border-b border-[color:var(--color-border)] px-4 py-3"
+            >
+              <div class="flex items-center gap-2">
+                <ClockIcon class="h-4 w-4 text-brand-500 dark:text-brand-400" />
+                <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">活动流</span>
+              </div>
+              <button
+                type="button"
+                class="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                title="关闭"
+                @click="showActivityPanel = false"
+              >
+                <XMarkIcon class="h-5 w-5" />
+              </button>
+            </header>
+
+            <div class="min-h-0 flex-1 overflow-hidden">
+              <ActivityFeed
+                :activities="activities"
+                :loading="activitiesLoading"
+                :has-more="hasMoreActivities"
+                :project-id="projectId"
+                @load-more="loadMoreActivities"
+                @select="handleActivitySelect"
+              />
+            </div>
+          </aside>
+        </div>
+      </transition>
+    </Teleport>
   </div>
 </template>
