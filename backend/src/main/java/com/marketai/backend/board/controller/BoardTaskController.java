@@ -1,9 +1,11 @@
 package com.marketai.backend.board.controller;
 
 import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.MoveBoardTaskRequest;
 import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.service.BoardTaskService;
 import com.marketai.backend.board.vo.BoardTaskVO;
+import com.marketai.backend.board.vo.MoveTaskResultVO;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.entity.User;
@@ -58,5 +60,14 @@ public class BoardTaskController {
                                           @PathVariable Long id,
                                           @Valid @RequestBody UpdateBoardTaskRequest request) {
         return Result.success(boardTaskService.update(user.getId(), id, request));
+    }
+
+    @PutMapping("/tasks/{id}/move")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "移动看板任务", description = "乐观锁校验原状态/位置，按中值策略排序，必要时重排目标列")
+    public Result<MoveTaskResultVO> moveTask(@AuthenticationPrincipal User user,
+                                             @PathVariable Long id,
+                                             @Valid @RequestBody MoveBoardTaskRequest request) {
+        return Result.success(boardTaskService.move(user.getId(), id, request));
     }
 }

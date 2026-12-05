@@ -2,6 +2,7 @@ package com.marketai.backend.board.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.MoveBoardTaskRequest;
 import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.entity.BoardTask;
 import com.marketai.backend.board.event.BoardActivityEvent;
@@ -13,6 +14,7 @@ import com.marketai.backend.board.support.BoardTaskValues;
 import com.marketai.backend.board.vo.BoardCommentCountVO;
 import com.marketai.backend.board.vo.BoardTaskVO;
 import com.marketai.backend.board.vo.BoardUserVO;
+import com.marketai.backend.board.vo.MoveTaskResultVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
@@ -30,6 +32,7 @@ import com.marketai.backend.mapper.UserMapper;
 import com.marketai.backend.security.TeamAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -233,6 +236,131 @@ public class BoardTaskServiceImpl implements BoardTaskService {
         return vo;
     }
 
+    @Override
+    @Transactional
+    public MoveTaskResultVO move(Long userId, Long taskId, MoveBoardTaskRequest request) {
+        BoardTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BusinessException(ResultCode.BOARD_TASK_NOT_FOUND);
+        }
+        // 任务所属项目决定团队归属与最后一道权限防线
+        teamAccessService.requireProject(task.getProjectId(), Role.EDITOR);
+
+        String newStatus = request.getNewStatus();
+        if (newStatus == null || !BoardTaskValues.STATUSES.contains(newStatus)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        String oldStatus = task.getStatus();
+
+        // 乐观锁：数据库当前状态/位置必须与前端携带的旧值一致，否则说明已被他人移动
+        if (!Objects.equals(oldStatus, request.getOldStatus())
+                || !Objects.equals(task.getPosition(), request.getOldPosition())) {
+            throw new BusinessException(ResultCode.BOARD_TASK_CONFLICT);
+        }
+
+        // 目标列排除移动任务本身，按 position,id 升序
+        List<BoardTask> targetColumn = loadColumn(task.getProjectId(), newStatus, taskId);
+        int index = Math.max(0, Math.min(request.getNewPosition(), targetColumn.size()));
+
+        int oldIndex;
+        if (Objects.equals(oldStatus, newStatus)) {
+            // 同列场景无需再查原列：目标列（不含自身）+ 自身排序即可还原原索引
+            oldIndex = currentIndexInColumn(targetColumn, task);
+            // 同列同位置视为空操作：不写库、不发事件，避免无意义的广播
+            if (oldIndex == index) {
+                return MoveTaskResultVO.builder()
+                        .task(toVO(task))
+                        .rebalanced(false)
+                        .build();
+            }
+        } else {
+            oldIndex = indexOfTask(loadColumn(task.getProjectId(), oldStatus, null), taskId);
+        }
+
+        boolean enteringDone = BoardTaskValues.STATUS_DONE.equals(newStatus)
+                && !BoardTaskValues.STATUS_DONE.equals(oldStatus);
+        boolean leavingDone = BoardTaskValues.STATUS_DONE.equals(oldStatus)
+                && !BoardTaskValues.STATUS_DONE.equals(newStatus);
+        task.setStatus(newStatus);
+        if (enteringDone) {
+            task.setCompletedAt(LocalDateTime.now());
+        } else if (leavingDone) {
+            // 离开 done 清空完成时间
+            task.setCompletedAt(null);
+        }
+
+        boolean rebalanced = false;
+        boolean needRebalance = false;
+        Integer targetPosition = null;
+        if (targetColumn.isEmpty()) {
+            // 空列首条固定 1000
+            targetPosition = POSITION_STEP;
+        } else if (index == 0) {
+            // 插入首位：与下一个任务保持一个步长，空间不足则重排
+            int next = targetColumn.get(0).getPosition();
+            if (next > POSITION_STEP) {
+                targetPosition = next - POSITION_STEP;
+            } else {
+                needRebalance = true;
+            }
+        } else if (index == targetColumn.size()) {
+            // 插入列末：最后一个 position + 步长
+            targetPosition = targetColumn.get(targetColumn.size() - 1).getPosition() + POSITION_STEP;
+        } else {
+            // 插入中间：取前后邻任务的中值；整数中值不再增大说明间隙耗尽
+            int prev = targetColumn.get(index - 1).getPosition();
+            int next = targetColumn.get(index).getPosition();
+            int mid = prev + (next - prev) / 2;
+            if (mid > prev) {
+                targetPosition = mid;
+            } else {
+                needRebalance = true;
+            }
+        }
+
+        if (needRebalance) {
+            // 重排：移动任务插入目标索引后，整列按 1000 步长重新编号
+            rebalanced = true;
+            List<BoardTask> fullColumn = new ArrayList<>(targetColumn);
+            fullColumn.add(index, task);
+            for (int i = 0; i < fullColumn.size(); i++) {
+                BoardTask columnTask = fullColumn.get(i);
+                columnTask.setPosition((i + 1) * POSITION_STEP);
+                taskMapper.updateById(columnTask);
+            }
+        } else {
+            task.setPosition(targetPosition);
+            taskMapper.updateById(task);
+        }
+
+        BoardTaskVO vo = toVO(task);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("title", task.getTitle());
+        metadata.put("oldStatus", oldStatus);
+        metadata.put("newStatus", newStatus);
+        metadata.put("oldIndex", oldIndex);
+        metadata.put("newIndex", index);
+        metadata.put("oldPosition", request.getOldPosition());
+        metadata.put("newPositionValue", task.getPosition());
+        activityPublisher.publish(BoardActivityEvent.builder()
+                .teamId(task.getTeamId())
+                .projectId(task.getProjectId())
+                .actorUserId(userId)
+                .entityId(task.getId())
+                .actorType(BoardActivityPublisher.ACTOR_TYPE_USER)
+                .action(enteringDone ? "completed" : "moved")
+                .entityType(BoardActivityPublisher.ENTITY_TYPE_TASK)
+                .wsType("task_moved")
+                .metadata(metadata)
+                .payload(vo)
+                .build());
+
+        return MoveTaskResultVO.builder()
+                .task(vo)
+                .rebalanced(rebalanced)
+                .build();
+    }
+
     /**
      * 父任务必须属于同一项目、自身没有父任务，且不能引用自己（仅允许一层父子关系）。
      */
@@ -312,6 +440,53 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                 .last("LIMIT 1"));
         int max = last == null || last.getPosition() == null ? 0 : last.getPosition();
         return max + POSITION_STEP;
+    }
+
+    /**
+     * 查询某状态下的任务列（可排除指定任务），按 position、id 升序。
+     */
+    private List<BoardTask> loadColumn(Long projectId, String status, Long excludeTaskId) {
+        List<BoardTask> tasks = taskMapper.selectList(new LambdaQueryWrapper<BoardTask>()
+                .eq(BoardTask::getProjectId, projectId)
+                .eq(BoardTask::getStatus, status)
+                .ne(excludeTaskId != null, BoardTask::getId, excludeTaskId)
+                .orderByAsc(BoardTask::getPosition)
+                .orderByAsc(BoardTask::getId));
+        if (tasks == null) {
+            return List.of();
+        }
+        // 兜底排序，保证中值计算在任何数据来源下都稳定
+        return tasks.stream()
+                .sorted(Comparator.comparing(BoardTask::getPosition, Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(BoardTask::getId, Comparator.nullsLast(Long::compareTo)))
+                .toList();
+    }
+
+    /**
+     * 计算任务在「包含自身」的列中的 0 基索引。
+     * <p>columnWithoutSelf 已按 position、id 升序，统计排在任务之前（不含自身）的元素数量即可。</p>
+     */
+    private int currentIndexInColumn(List<BoardTask> columnWithoutSelf, BoardTask task) {
+        int index = 0;
+        for (BoardTask other : columnWithoutSelf) {
+            boolean before = other.getPosition() < task.getPosition()
+                    || (Objects.equals(other.getPosition(), task.getPosition())
+                    && other.getId() < task.getId());
+            if (!before) {
+                break;
+            }
+            index++;
+        }
+        return index;
+    }
+
+    private int indexOfTask(List<BoardTask> column, Long taskId) {
+        for (int i = 0; i < column.size(); i++) {
+            if (Objects.equals(column.get(i).getId(), taskId)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**

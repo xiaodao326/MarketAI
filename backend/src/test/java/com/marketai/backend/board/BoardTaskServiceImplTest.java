@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.MoveBoardTaskRequest;
 import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.entity.BoardTask;
 import com.marketai.backend.board.event.BoardActivityEvent;
@@ -17,6 +18,7 @@ import com.marketai.backend.board.mapper.BoardTaskMapper;
 import com.marketai.backend.board.service.impl.BoardTaskServiceImpl;
 import com.marketai.backend.board.vo.BoardCommentCountVO;
 import com.marketai.backend.board.vo.BoardTaskVO;
+import com.marketai.backend.board.vo.MoveTaskResultVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
@@ -45,9 +47,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -359,6 +364,178 @@ class BoardTaskServiceImplTest {
                         e -> assertThat(e.getCode()).isEqualTo(8014));
     }
 
+    // ==================== move ====================
+
+    @Test
+    @DisplayName("移动到空列使用 1000")
+    void move_toEmptyColumnUses1000() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        // 先查目标列（空），再查原列（含移动任务）
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 0, "todo", 1000));
+
+        assertThat(result.isRebalanced()).isFalse();
+        assertThat(result.getTask().getStatus()).isEqualTo("in_progress");
+        assertThat(result.getTask().getPosition()).isEqualTo(1000);
+        verify(taskMapper).updateById(moving);
+    }
+
+    @Test
+    @DisplayName("移动到列末使用最后一个 position + 1000")
+    void move_toEndAdds1000() {
+        BoardTask moving = existingTask("todo");
+        BoardTask last = task(60L, "in_progress", 3000, null);
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(last), List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 1, "todo", 1000));
+
+        assertThat(result.isRebalanced()).isFalse();
+        assertThat(result.getTask().getPosition()).isEqualTo(4000);
+    }
+
+    @Test
+    @DisplayName("插入两个任务之间使用中值")
+    void move_betweenTwoTasksUsesMidpoint() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(
+                List.of(task(60L, "in_progress", 1000, null), task(61L, "in_progress", 2000, null)),
+                List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 1, "todo", 1000));
+
+        assertThat(result.isRebalanced()).isFalse();
+        assertThat(result.getTask().getPosition()).isEqualTo(1500);
+    }
+
+    @Test
+    @DisplayName("间隙过小时重排目标列")
+    void move_whenGapTooSmallRebalancesColumn() {
+        BoardTask moving = existingTask("todo");
+        BoardTask prev = task(60L, "in_progress", 1000, null);
+        BoardTask next = task(61L, "in_progress", 1001, null);
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(prev, next), List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 1, "todo", 1000));
+
+        assertThat(result.isRebalanced()).isTrue();
+        assertThat(result.getTask().getPosition()).isEqualTo(2000);
+
+        ArgumentCaptor<BoardTask> captor = ArgumentCaptor.forClass(BoardTask.class);
+        verify(taskMapper, times(3)).updateById(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(BoardTask::getId, BoardTask::getPosition)
+                .containsExactly(
+                        tuple(60L, 1000),
+                        tuple(TASK_ID, 2000),
+                        tuple(61L, 3000));
+    }
+
+    @Test
+    @DisplayName("原状态过期返回 8015")
+    void move_rejectsStaleOldStatus() {
+        BoardTask moving = existingTask("in_progress");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        assertThatThrownBy(() -> service.move(USER_ID, TASK_ID,
+                moveRequest("review", 0, "todo", 1000)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8015));
+        verify(taskMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("原 position 过期返回 8015")
+    void move_rejectsStaleOldPosition() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+
+        assertThatThrownBy(() -> service.move(USER_ID, TASK_ID,
+                moveRequest("in_progress", 0, "todo", 2000)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8015));
+        verify(taskMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("移入 done 写入 completedAt 并发布 completed 事件")
+    void move_intoDoneSetsCompletedAt() {
+        BoardTask moving = existingTask("in_progress");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("done", 0, "in_progress", 1000));
+
+        assertThat(result.getTask().getCompletedAt()).isNotNull();
+        ArgumentCaptor<BoardActivityEvent> captor = ArgumentCaptor.forClass(BoardActivityEvent.class);
+        verify(activityPublisher).publish(captor.capture());
+        BoardActivityEvent event = captor.getValue();
+        assertThat(event.getAction()).isEqualTo("completed");
+        assertThat(event.getWsType()).isEqualTo("task_moved");
+        assertThat(event.getMetadata())
+                .containsEntry("oldStatus", "in_progress")
+                .containsEntry("newStatus", "done")
+                .containsEntry("oldIndex", 0)
+                .containsEntry("newIndex", 0)
+                .containsEntry("oldPosition", 1000)
+                .containsEntry("newPositionValue", 1000);
+    }
+
+    @Test
+    @DisplayName("移出 done 清空 completedAt 并发布 moved 事件")
+    void move_outOfDoneClearsCompletedAt() {
+        BoardTask moving = existingTask("done");
+        moving.setCompletedAt(java.time.LocalDateTime.now());
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        when(taskMapper.selectList(any())).thenReturn(List.of(), List.of(moving));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("review", 0, "done", 1000));
+
+        assertThat(result.getTask().getCompletedAt()).isNull();
+        ArgumentCaptor<BoardActivityEvent> captor = ArgumentCaptor.forClass(BoardActivityEvent.class);
+        verify(activityPublisher).publish(captor.capture());
+        assertThat(captor.getValue().getAction()).isEqualTo("moved");
+    }
+
+    @Test
+    @DisplayName("同列同位置移动为空操作，不更新也不发事件")
+    void move_sameStatusSameIndexIsNoOp() {
+        BoardTask moving = existingTask("todo");
+        when(taskMapper.selectById(TASK_ID)).thenReturn(moving);
+        when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project());
+        // 目标列排除自身；self 在含自身排序中仍位于索引 0
+        when(taskMapper.selectList(any())).thenReturn(List.of(
+                task(60L, "todo", 1000, null),
+                task(61L, "todo", 2000, null)));
+
+        MoveTaskResultVO result = service.move(USER_ID, TASK_ID,
+                moveRequest("todo", 0, "todo", 1000));
+
+        assertThat(result.isRebalanced()).isFalse();
+        assertThat(result.getTask().getPosition()).isEqualTo(1000);
+        verify(taskMapper, never()).updateById(any());
+        verify(activityPublisher, never()).publish(any());
+        verify(taskMapper, times(1)).selectList(any());
+    }
+
     private FieldStrategy updateStrategyOf(TableInfo tableInfo, String property) {
         return tableInfo.getFieldList().stream()
                 .filter(field -> property.equals(field.getProperty()))
@@ -372,6 +549,16 @@ class BoardTaskServiceImplTest {
         request.setProjectId(PROJECT_ID);
         request.setTitle("新任务");
         request.setStatus(status);
+        return request;
+    }
+
+    private MoveBoardTaskRequest moveRequest(String newStatus, int newPosition,
+                                             String oldStatus, int oldPosition) {
+        MoveBoardTaskRequest request = new MoveBoardTaskRequest();
+        request.setNewStatus(newStatus);
+        request.setNewPosition(newPosition);
+        request.setOldStatus(oldStatus);
+        request.setOldPosition(oldPosition);
         return request;
     }
 

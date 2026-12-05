@@ -86,7 +86,8 @@ public enum ResultCode {
     TEAM_SELF_REMOVE(8013, "请使用退出团队接口"),
 
     // 看板模块 8xxx
-    BOARD_TASK_NOT_FOUND(8014, "看板任务不存在");
+    BOARD_TASK_NOT_FOUND(8014, "看板任务不存在"),
+    BOARD_TASK_CONFLICT(8015, "任务已被其他成员移动，请刷新后重试");
 
     private final int code;
     private final String message;

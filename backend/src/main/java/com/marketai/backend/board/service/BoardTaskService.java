@@ -1,8 +1,10 @@
 package com.marketai.backend.board.service;
 
 import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.dto.MoveBoardTaskRequest;
 import com.marketai.backend.board.dto.UpdateBoardTaskRequest;
 import com.marketai.backend.board.vo.BoardTaskVO;
+import com.marketai.backend.board.vo.MoveTaskResultVO;
 
 import java.util.List;
 import java.util.Map;
@@ -27,4 +29,10 @@ public interface BoardTaskService {
      * 全量更新任务：null 可空字段会被清空，维护 completed_at 并发布活动事件。
      */
     BoardTaskVO update(Long userId, Long taskId, UpdateBoardTaskRequest request);
+
+    /**
+     * 移动任务：乐观锁校验 oldStatus/oldPosition，使用中值策略计算目标 position，
+     * 间隙不足时重排目标列；维护 completed_at 并发布活动事件。
+     */
+    MoveTaskResultVO move(Long userId, Long taskId, MoveBoardTaskRequest request);
 }
