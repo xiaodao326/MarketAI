@@ -70,7 +70,9 @@ public class TeamSecurityFilter extends OncePerRequestFilter {
             "/api/v1/reports",
             "/api/v2/reports",
             "/api/v1/datasource/collect",
-            "/api/v2/datasources/custom"
+            "/api/v2/datasources/custom",
+            "/api/v2/board",
+            "/api/v2/activities"
     );
 
     private static final String DATASOURCES_PREFIX = "/api/v2/datasources";

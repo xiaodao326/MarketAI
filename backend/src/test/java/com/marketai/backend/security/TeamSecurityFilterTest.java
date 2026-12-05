@@ -298,6 +298,35 @@ class TeamSecurityFilterTest {
         verifyNoInteractions(teamMemberMapper, redisTemplate);
     }
 
+    @Test
+    @DisplayName("看板任务路径需要团队上下文")
+    void shouldRequireTeamForBoardTasks() throws Exception {
+        MockHttpServletRequest request = request("/api/v2/board/tasks");
+        request.addHeader("X-Team-Id", "1");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(teamMemberMapper.selectOne(any())).thenReturn(member(1L, "admin"));
+        assertContextInsideChain(request, response, 1L, Role.ADMIN);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
+
+    @Test
+    @DisplayName("活动流路径需要团队上下文")
+    void shouldRequireTeamForActivities() throws Exception {
+        MockHttpServletRequest request = request("/api/v2/activities");
+        request.setParameter("teamId", "1");
+        request.addHeader("X-Team-Id", "1");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(teamMemberMapper.selectOne(any())).thenReturn(member(1L, "viewer"));
+        assertContextInsideChain(request, response, 1L, Role.VIEWER);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
+
     private void assertContextInsideChain(MockHttpServletRequest request,
                                           MockHttpServletResponse response,
                                           Long teamId,
