@@ -92,7 +92,7 @@ async function handleSubmit() {
 <template>
   <div class="w-full max-w-md mx-auto">
     <div class="mb-6">
-      <h2 class="text-[26px] font-bold tracking-tight text-neutral-900 dark:text-neutral-100">创建账号</h2>
+      <h2 class="font-serif text-[26px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100">创建账号</h2>
       <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1.5">注册以开始使用 MarketAI</p>
     </div>
 

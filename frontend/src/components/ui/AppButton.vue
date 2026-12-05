@@ -21,24 +21,24 @@ const props = withDefaults(defineProps<Props>(), {
 
 const sizeCls = computed(() => {
   switch (props.size) {
-    case 'sm': return 'h-8 px-3 text-xs'
-    case 'lg': return 'h-11 px-6 text-[15px]'
-    default:   return 'h-9 px-4 text-sm'
+    case 'sm': return 'h-7 px-2.5 text-xs'
+    case 'lg': return 'h-10 px-4 text-sm'
+    default:   return 'h-8 px-3 text-sm'
   }
 })
 
 const variantCls = computed(() => {
   switch (props.variant) {
     case 'primary':
-      return 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-sm hover:shadow-glow'
+      return 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-sm'
     case 'gradient':
-      return 'bg-brand-gradient text-white hover:opacity-90 shadow-glow'
+      return 'bg-brand-gradient text-white hover:opacity-90'
     case 'secondary':
       return 'bg-[color:var(--color-surface)] border border-[color:var(--color-border)] text-neutral-700 dark:text-neutral-200 hover:bg-[color:var(--color-surface-muted)] hover:border-[color:var(--color-border-strong)]'
     case 'ghost':
-      return 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+      return 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)]'
     case 'danger':
-      return 'bg-red-500 text-white hover:bg-red-600 active:bg-red-700 shadow-sm'
+      return 'bg-red-600 text-white hover:bg-red-700 active:bg-red-800 shadow-sm'
   }
 })
 </script>
@@ -48,7 +48,8 @@ const variantCls = computed(() => {
     :type="type"
     :disabled="disabled || loading"
     :class="[
-      'inline-flex items-center justify-center gap-1.5 rounded-md font-medium select-none',
+      'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium select-none',
+      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/25 focus-visible:border-brand-500',
       'transition-all duration-150 ease-out',
       'disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none',
       block && 'w-full',

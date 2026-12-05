@@ -40,7 +40,7 @@ const paddingClass = computed(() => {
   >
     <div
       v-if="highlight"
-      class="absolute top-0 inset-x-0 h-0.5 rounded-t-xl bg-brand-gradient"
+      class="absolute top-0 inset-x-0 h-0.5 rounded-t-xl bg-brand-500"
     ></div>
     <slot />
   </component>

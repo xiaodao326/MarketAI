@@ -20,7 +20,7 @@ const emit = defineEmits<{ (e: 'back'): void }>()
       <button
         v-if="backable"
         type="button"
-        class="mt-1 w-9 h-9 flex items-center justify-center rounded-md border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors flex-shrink-0"
+        class="mt-1 w-9 h-9 flex items-center justify-center rounded-lg border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-700 hover:border-brand-300 hover:bg-[color:var(--color-surface-muted)] transition-colors flex-shrink-0"
         @click="emit('back')"
         aria-label="返回"
       >
@@ -29,7 +29,7 @@ const emit = defineEmits<{ (e: 'back'): void }>()
         </svg>
       </button>
       <div class="min-w-0">
-        <h1 class="text-[22px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight leading-tight">
+        <h1 class="font-serif text-[24px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-normal leading-tight">
           {{ title }}
         </h1>
         <p

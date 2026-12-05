@@ -29,23 +29,23 @@ const features = allFeatures.filter(
     <div class="relative z-10 min-h-screen flex items-center justify-center px-4 py-10">
       <div class="w-full max-w-6xl grid lg:grid-cols-[1.05fr_1fr] rounded-2xl shadow-overlay border border-[color:var(--color-border)] overflow-hidden bg-[color:var(--color-surface-elevated)]">
         <!-- 左:品牌区 -->
-        <div class="hidden lg:flex relative p-12 flex-col justify-between text-white overflow-hidden bg-brand-gradient">
+        <div class="hidden lg:flex relative p-12 flex-col justify-between text-white overflow-hidden bg-brand-600">
           <!-- 内部装饰 -->
           <div class="pointer-events-none absolute inset-0 bg-mesh [background-size:32px_32px] opacity-20"></div>
           <div class="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-white/10 blur-3xl"></div>
 
           <div class="relative">
             <div class="flex items-center gap-3 mb-10">
-              <div class="w-11 h-11 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center shadow-glow">
+              <div class="w-11 h-11 rounded-lg bg-white/15 backdrop-blur flex items-center justify-center">
                 <SparklesIcon class="w-6 h-6 text-white" />
               </div>
               <div>
-                <h1 class="text-2xl font-bold tracking-tight">MarketAI</h1>
-                <p class="text-xs text-white/70 mt-0.5">AI 市场需求分析平台</p>
+                <h1 class="font-serif text-3xl font-semibold tracking-normal">MarketAI</h1>
+                <p class="text-[10px] uppercase tracking-[0.24em] text-white/60 mt-1">Market Analysis</p>
               </div>
             </div>
 
-            <h2 class="text-[28px] leading-tight font-bold mb-3">
+            <h2 class="font-serif text-[30px] leading-tight font-semibold tracking-normal mb-3">
               让 AI 替你<br/>读懂市场,看见机会
             </h2>
             <p class="text-white/85 text-[15px] leading-relaxed max-w-md">
@@ -74,11 +74,11 @@ const features = allFeatures.filter(
         <!-- 右:表单区 -->
         <div class="bg-[color:var(--color-surface)] p-8 sm:p-10 lg:p-14 flex flex-col justify-center">
           <div class="lg:hidden mb-8 flex items-center gap-2.5">
-            <div class="w-9 h-9 rounded-lg bg-brand-gradient flex items-center justify-center">
+            <div class="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center">
               <SparklesIcon class="w-5 h-5 text-white" />
             </div>
             <div>
-              <div class="text-base font-bold">MarketAI</div>
+              <div class="font-serif text-lg font-semibold">MarketAI</div>
               <div class="text-[11px] text-neutral-500">AI 市场需求分析平台</div>
             </div>
           </div>

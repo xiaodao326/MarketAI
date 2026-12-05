@@ -53,7 +53,7 @@ function go(to?: string) {
 <template>
   <nav class="flex items-center gap-1.5 text-sm" aria-label="Breadcrumb">
     <button
-      class="flex items-center text-neutral-400 hover:text-brand-500 transition-colors"
+      class="flex items-center text-neutral-400 hover:text-brand-700 transition-colors"
       @click="router.push('/dashboard')"
       aria-label="返回工作台"
     >
@@ -63,14 +63,14 @@ function go(to?: string) {
       <ChevronRightIcon class="w-3.5 h-3.5 text-neutral-300 dark:text-neutral-600 flex-shrink-0" />
       <button
         v-if="crumb.to"
-        class="text-neutral-500 dark:text-neutral-400 hover:text-brand-500 dark:hover:text-brand-400 transition-colors truncate max-w-[200px]"
+        class="text-neutral-500 dark:text-neutral-400 hover:text-brand-700 dark:hover:text-brand-400 transition-colors truncate max-w-[200px]"
         @click="go(crumb.to)"
       >
         {{ crumb.label }}
       </button>
       <span
         v-else
-        class="text-neutral-900 dark:text-neutral-100 font-medium truncate max-w-[200px]"
+        class="text-neutral-800 dark:text-neutral-100 font-medium truncate max-w-[200px]"
       >
         {{ crumb.label }}
       </span>

@@ -108,11 +108,11 @@ async function submitCreate(): Promise<void> {
 <template>
   <Menu as="div" class="relative">
     <MenuButton
-      class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+      class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-colors"
       title="切换团队"
     >
       <div
-        class="w-7 h-7 rounded-md bg-brand-50 dark:bg-brand-500/15 border border-brand-200/60 dark:border-brand-500/30 flex items-center justify-center text-brand-600 dark:text-brand-300 text-xs font-semibold flex-shrink-0"
+        class="w-7 h-7 rounded-lg bg-brand-500 flex items-center justify-center text-white text-xs font-semibold flex-shrink-0"
       >
         {{ teamInitial(currentTeam) }}
       </div>

@@ -109,22 +109,22 @@ function toggleSidebar() {
     <!-- ====== 侧边栏 ====== -->
     <aside
       :class="[
-        'fixed inset-y-0 left-0 z-30 flex flex-col bg-[color:var(--color-surface)] border-r border-[color:var(--color-border)]',
+        'fixed inset-y-0 left-0 z-30 flex flex-col bg-[color:var(--color-surface-muted)] border-r border-[color:var(--color-border)]',
         'transition-[width] duration-200 ease-out',
-        appStore.sidebarCollapsed ? 'w-[68px]' : 'w-[232px]',
+        appStore.sidebarCollapsed ? 'w-[68px]' : 'w-[240px]',
       ]"
     >
       <!-- Logo -->
       <div class="h-16 flex items-center px-4 border-b border-[color:var(--color-border)]">
         <div class="flex items-center gap-2.5 min-w-0">
           <div
-            class="w-8 h-8 rounded-lg bg-brand-gradient flex items-center justify-center flex-shrink-0 shadow-glow"
+            class="w-8 h-8 rounded-lg bg-brand-500 flex items-center justify-center flex-shrink-0"
           >
             <span class="text-white font-bold text-sm">M</span>
           </div>
           <div v-if="!appStore.sidebarCollapsed" class="min-w-0">
-            <div class="text-[15px] font-semibold leading-tight tracking-tight">MarketAI</div>
-            <div class="text-[10px] text-neutral-400 leading-tight mt-0.5">市场需求 AI 分析</div>
+            <div class="font-serif text-[17px] font-semibold leading-tight tracking-normal">MarketAI</div>
+            <div class="text-[9px] uppercase tracking-[0.24em] text-neutral-400 leading-tight mt-1">Market Analysis</div>
           </div>
         </div>
       </div>
@@ -139,10 +139,10 @@ function toggleSidebar() {
           :key="item.path"
           :to="item.path"
           :class="[
-            'group flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm transition-all',
+            'group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-all',
             isActive(item)
-              ? 'bg-brand-50 dark:bg-brand-500/10 text-brand-700 dark:text-brand-300 font-medium'
-              : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800',
+              ? 'bg-[color:var(--color-surface)] text-brand-700 dark:text-brand-300 font-medium shadow-[inset_0_0_0_1px_var(--color-border)]'
+              : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-neutral-800',
           ]"
         >
           <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
@@ -162,10 +162,10 @@ function toggleSidebar() {
             :key="item.path"
             :to="item.path"
             :class="[
-              'group flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm transition-all',
+              'group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-all',
               isProjectNavActive(item.path)
-                ? 'bg-brand-50 dark:bg-brand-500/10 text-brand-700 dark:text-brand-300 font-medium'
-                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800',
+                ? 'bg-[color:var(--color-surface)] text-brand-700 dark:text-brand-300 font-medium shadow-[inset_0_0_0_1px_var(--color-border)]'
+                : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-neutral-800',
             ]"
           >
             <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
@@ -177,7 +177,7 @@ function toggleSidebar() {
       <!-- 底部:折叠 / 设置 -->
       <div class="border-t border-[color:var(--color-border)] p-2 flex items-center gap-1" :class="appStore.sidebarCollapsed ? 'flex-col' : ''">
         <button
-          class="flex-1 inline-flex items-center justify-center h-9 rounded-md text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+          class="flex-1 inline-flex items-center justify-center h-9 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-[color:var(--color-surface)] dark:hover:bg-neutral-800 transition-colors"
           @click="toggleSidebar"
           :title="appStore.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
         >
@@ -191,15 +191,15 @@ function toggleSidebar() {
     <div
       :class="[
         'flex-1 flex flex-col min-h-screen transition-[margin] duration-200 ease-out',
-        appStore.sidebarCollapsed ? 'ml-[68px]' : 'ml-[232px]',
+        appStore.sidebarCollapsed ? 'ml-[68px]' : 'ml-[240px]',
       ]"
     >
       <!-- 顶部 Header -->
-      <header class="h-16 sticky top-0 z-20 bg-[color:var(--color-surface)]/85 backdrop-blur-md border-b border-[color:var(--color-border)] px-6 flex items-center justify-between gap-4">
+      <header class="h-14 sticky top-0 z-20 bg-[color:var(--color-canvas)]/85 backdrop-blur-md border-b border-[color:var(--color-border)] px-6 flex items-center justify-between gap-4">
         <!-- 左:折叠按钮(移动) + 面包屑 -->
         <div class="flex items-center gap-3 min-w-0 flex-1">
           <button
-            class="lg:hidden p-1.5 rounded-md text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            class="lg:hidden p-1.5 rounded-lg text-neutral-500 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800"
             @click="toggleSidebar"
           >
             <Bars3Icon class="w-5 h-5" />
@@ -212,7 +212,7 @@ function toggleSidebar() {
           <ThemeToggle />
           <button
             type="button"
-            class="hidden sm:flex items-center justify-center w-9 h-9 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all relative"
+            class="hidden sm:flex items-center justify-center w-9 h-9 rounded-lg text-neutral-500 dark:text-neutral-400 hover:text-brand-700 dark:hover:text-brand-300 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-all relative"
             title="通知"
           >
             <BellIcon class="w-5 h-5" />
@@ -229,8 +229,8 @@ function toggleSidebar() {
 
           <!-- 用户菜单 -->
           <Menu as="div" class="relative">
-            <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors">
-              <div class="w-7 h-7 rounded-md bg-brand-gradient flex items-center justify-center text-white text-xs font-semibold">
+            <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-colors">
+              <div class="w-7 h-7 rounded-lg bg-brand-500 flex items-center justify-center text-white text-xs font-semibold">
                 {{ userInitial }}
               </div>
               <span class="text-sm text-neutral-700 dark:text-neutral-200 hidden sm:block max-w-[100px] truncate">
@@ -245,21 +245,21 @@ function toggleSidebar() {
               leave-from-class="transform scale-100 opacity-100"
               leave-to-class="transform scale-95 opacity-0"
             >
-              <MenuItems class="absolute right-0 mt-2 w-56 bg-[color:var(--color-surface-elevated)] rounded-lg shadow-overlay border border-[color:var(--color-border)] py-1.5 focus:outline-none origin-top-right z-50">
+              <MenuItems class="absolute right-0 mt-2 w-56 bg-[color:var(--color-surface-elevated)] rounded-xl shadow-overlay border border-[color:var(--color-border)] py-1.5 focus:outline-none origin-top-right z-50">
                 <div class="px-3 py-2.5 border-b border-[color:var(--color-border)] mb-1">
                   <p class="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{{ userStore.userInfo?.nickname }}</p>
                   <p class="text-xs text-neutral-500 truncate mt-0.5">{{ userStore.userInfo?.email }}</p>
                 </div>
                 <MenuItem v-slot="{ active }">
                   <button
-                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
+                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-[color:var(--color-surface-muted)] dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
                   >
                     <UserCircleIcon class="w-4 h-4" />个人信息
                   </button>
                 </MenuItem>
                 <MenuItem v-slot="{ active }">
                   <button
-                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
+                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-[color:var(--color-surface-muted)] dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
                     @click="goTeamSettings"
                   >
                     <UserGroupIcon class="w-4 h-4" />团队设置
@@ -267,7 +267,7 @@ function toggleSidebar() {
                 </MenuItem>
                 <MenuItem v-slot="{ active }">
                   <button
-                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
+                    :class="['w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md mx-1 transition-colors', active ? 'bg-[color:var(--color-surface-muted)] dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100' : 'text-neutral-700 dark:text-neutral-300']"
                   >
                     <Cog6ToothIcon class="w-4 h-4" />偏好设置
                   </button>

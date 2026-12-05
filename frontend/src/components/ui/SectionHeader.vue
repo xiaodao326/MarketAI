@@ -18,8 +18,12 @@ withDefaults(defineProps<Props>(), {
       <component
         :is="level"
         :class="[
-          'font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight',
-          level === 'h1' ? 'text-[26px] leading-tight' : level === 'h2' ? 'text-xl' : 'text-base',
+          'font-semibold text-neutral-900 dark:text-neutral-100 tracking-normal',
+          level === 'h1'
+            ? 'font-serif text-[26px] leading-tight'
+            : level === 'h2'
+              ? 'font-serif text-xl'
+              : 'text-base',
         ]"
       >
         {{ title }}

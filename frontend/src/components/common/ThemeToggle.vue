@@ -11,7 +11,7 @@ onMounted(() => init())
 <template>
   <button
     type="button"
-    class="flex items-center justify-center w-9 h-9 rounded-md text-neutral-500 dark:text-neutral-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-all"
+    class="flex items-center justify-center w-9 h-9 rounded-lg text-neutral-500 dark:text-neutral-400 hover:text-brand-700 dark:hover:text-brand-300 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-all"
     :title="mode === 'light' ? '当前:浅色' : mode === 'dark' ? '当前:暗色' : '当前:跟随系统'"
     @click="toggle"
   >
