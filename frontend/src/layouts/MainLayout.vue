@@ -21,6 +21,7 @@ import {
   Bars3Icon,
   CircleStackIcon,
   DocumentTextIcon,
+  ViewColumnsIcon,
 } from '@heroicons/vue/24/outline'
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue'
 import Breadcrumb from '@/components/common/Breadcrumb.vue'
@@ -68,6 +69,7 @@ const projectNav = computed(() => {
     { path: `/projects/${id}/insights`,    label: 'AI 需求洞察', icon: LightBulbIcon },
     { path: `/projects/${id}/personas`,    label: '用户画像', icon: UserGroupIcon },
     { path: `/projects/${id}/competitors`, label: '竞品分析', icon: BuildingOffice2Icon },
+    { path: `/projects/${id}/board`,       label: '看板',     icon: ViewColumnsIcon },
   ]
 })
 

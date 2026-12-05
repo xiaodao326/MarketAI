@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import {
   PencilIcon, TrashIcon,
-  ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon,
+  ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon, ViewColumnsIcon,
   ArrowRightIcon, TagIcon, CalendarDaysIcon,
 } from '@heroicons/vue/24/outline'
 import ProjectEditModal from './projects/ProjectEditModal.vue'
@@ -77,6 +77,15 @@ const features = computed<FeatureCard[]>(() => [
     gradient: 'from-emerald-500/15 via-emerald-500/5 to-transparent',
     iconColor: 'text-emerald-600 dark:text-emerald-400',
     ring: 'hover:ring-emerald-300/50 dark:hover:ring-emerald-700/50',
+  },
+  {
+    key: 'board', label: '项目看板',
+    desc: '以看板管理分析任务,拖拽推进状态并与团队实时协作',
+    icon: ViewColumnsIcon, available: true,
+    route: `/projects/${id.value}/board`,
+    gradient: 'from-rose-500/15 via-rose-500/5 to-transparent',
+    iconColor: 'text-rose-600 dark:text-rose-400',
+    ring: 'hover:ring-rose-300/50 dark:hover:ring-rose-700/50',
   },
 ])
 

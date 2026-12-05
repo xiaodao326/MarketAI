@@ -65,6 +65,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '竞品分析', requiresAuth: true, breadcrumb: ['项目', ':project', '竞品分析'] },
   },
   {
+    path: '/projects/:id/board',
+    name: 'project-board',
+    component: () => import('@/views/board/BoardView.vue'),
+    meta: { title: '项目看板', requiresAuth: true, breadcrumb: ['项目', ':project', '看板'] },
+  },
+  {
     path: '/reports',
     name: 'reports',
     component: () => import('@/views/reports/ReportListView.vue'),
