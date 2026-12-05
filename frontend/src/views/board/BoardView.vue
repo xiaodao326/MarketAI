@@ -32,6 +32,7 @@ const {
   connect,
   disconnect,
   findTask,
+  captureSnapshot,
 } = useBoard(projectId)
 
 interface ColumnMeta {
@@ -69,6 +70,11 @@ function openCreate(status: BoardStatus = 'todo'): void {
 function handleCreated(): void {
   showCreateModal.value = false
   toast.success('任务已创建')
+}
+
+/** 拖拽开始：必须在 vue-draggable-plus 改写数组前保存回滚快照 */
+function handleDragStart(): void {
+  captureSnapshot()
 }
 
 function handleMove(payload: {
@@ -178,6 +184,7 @@ onBeforeUnmount(() => {
           :editable="canEditContent"
           @update:tasks="setColumn(col.status, $event)"
           @add="openCreate"
+          @start="handleDragStart"
           @move="handleMove"
         />
       </div>

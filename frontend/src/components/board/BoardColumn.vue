@@ -17,6 +17,7 @@ const props = withDefaults(
 const tasks = defineModel<BoardTask[]>('tasks', { required: true })
 
 const emit = defineEmits<{
+  start: [payload: { taskId: number; fromStatus: BoardStatus; oldIndex: number }]
   move: [payload: { taskId: number; fromStatus: BoardStatus; toStatus: BoardStatus; newIndex: number }]
   open: [task: BoardTask]
   add: [status: BoardStatus]
@@ -28,6 +29,14 @@ const STATUS_DOT: Record<BoardStatus, string> = {
   in_progress: 'bg-sky-500',
   review: 'bg-amber-500',
   done: 'bg-emerald-500',
+}
+
+/** 拖拽开始时通知父组件拍快照；此时 v-model 数组还未被 vue-draggable-plus 改写 */
+function handleStart(event: SortableEvent): void {
+  if (!event.item) return
+  const taskId = Number((event.item as HTMLElement).dataset.taskId)
+  if (!Number.isFinite(taskId)) return
+  emit('start', { taskId, fromStatus: props.status, oldIndex: event.oldIndex ?? -1 })
 }
 
 function handleEnd(event: SortableEvent): void {
@@ -79,6 +88,7 @@ function handleEnd(event: SortableEvent): void {
         chosen-class="ring-2 ring-brand-400"
         drag-class="rotate-2 scale-105 opacity-80 shadow-2xl"
         class="min-h-[120px] space-y-2.5"
+        @start="handleStart"
         @end="handleEnd"
       >
         <TaskCard v-for="task in tasks" :key="task.id" :task="task" @open="emit('open', task)" />

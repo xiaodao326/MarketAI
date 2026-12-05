@@ -53,6 +53,8 @@ export function useBoard(projectId: Ref<number>) {
   // connect/disconnect 由页面生命周期控制，句柄保存在闭包中
   let stopWatch: (() => void) | null = null
   let closeSocket: (() => void) | null = null
+  // 拖拽开始时的快照：必须在 @start 阶段拍，此时 v-model 数组尚未被改写
+  let startSnapshot: BoardGroup | null = null
 
   function findTask(id: number): BoardTask | undefined {
     for (const status of STATUSES) {
@@ -183,6 +185,15 @@ export function useBoard(projectId: Ref<number>) {
     })
   }
 
+  /**
+   * 在拖拽开始时保存快照。
+   * vue-draggable-plus 在 @end 前已经改写了 v-model 数组，若等到 moveTask 再拍，
+   * 快照本身就是“移动后”状态，回滚无效。
+   */
+  function captureSnapshot(): void {
+    startSnapshot = snapshotColumns()
+  }
+
   /** 目标列排除自身后取前后邻居计算本地 position，间隙不足时交给服务端重排 */
   function localPosition(target: BoardTask[], index: number): number {
     const prev = target[index - 1]
@@ -201,7 +212,9 @@ export function useBoard(projectId: Ref<number>) {
   async function moveTask(task: BoardTask, newStatus: BoardStatus, newIndex: number): Promise<void> {
     const oldStatus = task.status
     const oldPosition = task.position
-    const snapshot = snapshotColumns()
+    // 拖拽场景使用 @start 保存的快照；无拖拽的程序化移动现场快照仍处于移动前
+    const snapshot = startSnapshot ?? snapshotColumns()
+    startSnapshot = null
 
     removeTaskById(task.id)
     task.status = newStatus
@@ -240,22 +253,18 @@ export function useBoard(projectId: Ref<number>) {
     // 活动流对所有消息都追加，包括自己触发的操作
     if (message.activity) prependActivity(message.activity)
 
-    // 自己的操作已做过乐观更新，跳过任务状态变更避免重复
+    // 仅任务状态变更需要跳过自己触发的事件（乐观更新已处理），
+    // comment_added 等消息即使由自己触发也必须应用，避免评论数不同步。
     const currentUserId = userStore.userInfo?.userId ?? null
-    if (message.actorId != null && message.actorId === currentUserId) return
+    const isOwnActor = message.actorId != null && message.actorId === currentUserId
 
     switch (message.type) {
-      case 'task_created':
-      case 'task_updated':
-      case 'task_moved': {
-        const task = message.data as BoardTask | undefined
-        if (task) upsertTask(task)
-        break
-      }
-      case 'task_deleted': {
-        const data = message.data as { taskId?: number } | undefined
-        const id = data?.taskId ?? message.activity?.entityId
-        if (typeof id === 'number') removeTaskById(id)
+      case 'mention': {
+        const data = message.data as { taskId?: number; title?: string } | undefined
+        const title = data?.title || (data?.taskId ? findTask(data.taskId)?.title : undefined)
+        const actor = members.value.find((member) => member.userId === message.actorId)
+        const actorName = actor?.nickname || actor?.email || '团队成员'
+        toast.info(title ? `${actorName} 在任务「${title}」中提到了你` : `${actorName} 提到了你`)
         break
       }
       case 'comment_added': {
@@ -266,12 +275,19 @@ export function useBoard(projectId: Ref<number>) {
         }
         break
       }
-      case 'mention': {
-        const data = message.data as { taskId?: number; title?: string } | undefined
-        const title = data?.title || (data?.taskId ? findTask(data.taskId)?.title : undefined)
-        const actor = members.value.find((member) => member.userId === message.actorId)
-        const actorName = actor?.nickname || actor?.email || '团队成员'
-        toast.info(title ? `${actorName} 在任务「${title}」中提到了你` : `${actorName} 提到了你`)
+      case 'task_created':
+      case 'task_updated':
+      case 'task_moved': {
+        if (isOwnActor) break
+        const task = message.data as BoardTask | undefined
+        if (task) upsertTask(task)
+        break
+      }
+      case 'task_deleted': {
+        if (isOwnActor) break
+        const data = message.data as { taskId?: number } | undefined
+        const id = data?.taskId ?? message.activity?.entityId
+        if (typeof id === 'number') removeTaskById(id)
         break
       }
       default:
@@ -319,5 +335,6 @@ export function useBoard(projectId: Ref<number>) {
     connect,
     disconnect,
     findTask,
+    captureSnapshot,
   }
 }
