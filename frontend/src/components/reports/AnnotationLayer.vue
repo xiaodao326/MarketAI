@@ -106,6 +106,8 @@ function recompute(): void {
 
   for (const annotation of props.annotations) {
     if (props.hideResolved && annotation.status !== 'open') continue
+    // 脏数据可能缺少选区，直接跳过，避免 resolveAnchor 抛错
+    if (!annotation.selection) continue
     const block = blockMap.get(annotation.blockId)
     if (!block) continue
     const range = resolveAnchor(block, annotation.selection)

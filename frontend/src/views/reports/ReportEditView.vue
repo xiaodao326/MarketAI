@@ -215,6 +215,8 @@ function openAnnotationThread(id: number): void {
 }
 
 function toggleAnnotationPanel(): void {
+  // 预览模式只读，防御性拒绝打开批注面板
+  if (previewing.value) return
   if (annotationPanel.value === 'closed') {
     annotationPanel.value = 'list'
   } else {
@@ -535,7 +537,7 @@ onBeforeRouteLeave(async () => {
         </div>
 
         <AppButton
-          v-if="!loading"
+          v-if="!loading && !previewing"
           size="sm"
           variant="secondary"
           @click="toggleAnnotationPanel"
@@ -701,6 +703,7 @@ onBeforeRouteLeave(async () => {
           :can-comment="!isMobile && !previewing"
           :can-apply="annotationCanApplyAi"
           :is-mobile="isMobile"
+          :readonly="previewing"
           @close="backToAnnotationList"
           @resolve="handleResolveAnnotation"
           @reopen="handleReopenAnnotation"

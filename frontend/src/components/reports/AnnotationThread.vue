@@ -26,6 +26,8 @@ const props = defineProps<{
   canComment: boolean
   canApply: boolean
   isMobile: boolean
+  /** 预览/只读模式：不可编辑或删除评论 */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -138,9 +140,10 @@ function isAiCard(comment: AnnotationComment): boolean {
   return comment.id === latestAiComment.value?.id
 }
 
-/** 评论作者或团队 admin 可编辑/删除；移动端只读 */
+/** 评论作者或团队 admin 可编辑/删除；移动端与预览模式只读，AI 建议不可修改 */
 function canManageComment(comment: AnnotationComment): boolean {
-  if (props.isMobile) return false
+  if (props.isMobile || props.readonly) return false
+  if (comment.aiGenerated) return false
   if (canManageTeam.value) return true
   const currentUserId = userStore.userInfo?.userId
   return currentUserId !== undefined && comment.author?.id === currentUserId
@@ -154,7 +157,7 @@ function submitComment(): void {
 }
 
 function startEdit(comment: AnnotationComment): void {
-  if (props.isMobile) return
+  if (props.isMobile || props.readonly) return
   editingId.value = comment.id
   editDraft.value = comment.content
 }
@@ -165,8 +168,8 @@ function cancelEdit(): void {
 }
 
 function saveEdit(commentId: number): void {
-  // 移动端只读：即使编辑态意外残留也不提交
-  if (props.isMobile) return
+  // 移动端/预览模式只读：即使编辑态意外残留也不提交
+  if (props.isMobile || props.readonly) return
   const content = editDraft.value.trim()
   if (!content) return
   emit('update-comment', commentId, content)
@@ -174,8 +177,8 @@ function saveEdit(commentId: number): void {
 }
 
 async function askDeleteComment(comment: AnnotationComment): Promise<void> {
-  // 移动端只读，防御性跳过确认与提交
-  if (props.isMobile) return
+  // 移动端/预览模式只读，防御性跳过确认与提交
+  if (props.isMobile || props.readonly) return
   const ok = await confirm('删除后该评论将无法恢复，确定删除吗？', '删除评论', {
     confirmText: '删除',
     cancelText: '取消',
@@ -329,7 +332,7 @@ onMounted(async () => {
       <div v-for="comment in comments" :key="comment.id" class="mb-4 last:mb-0">
         <!-- 编辑态：原地替换为输入框 -->
         <div
-          v-if="editingId === comment.id && !isMobile"
+          v-if="editingId === comment.id && !isMobile && !readonly"
           class="rounded-lg border border-brand-300 bg-white p-2 dark:border-brand-500/40 dark:bg-neutral-800"
         >
           <MentionInput v-model="editDraft" :members="mentionMembers" />
