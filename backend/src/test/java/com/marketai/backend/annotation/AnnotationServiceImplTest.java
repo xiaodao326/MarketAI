@@ -1,10 +1,16 @@
 package com.marketai.backend.annotation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.annotation.dto.CreateAnnotationRequest;
+import com.marketai.backend.annotation.dto.SelectionInfo;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
+import com.marketai.backend.annotation.event.AnnotationEvent;
+import com.marketai.backend.annotation.event.AnnotationEventPublisher;
 import com.marketai.backend.annotation.mapper.AnnotationCommentMapper;
 import com.marketai.backend.annotation.mapper.AnnotationMapper;
+import com.marketai.backend.annotation.service.AnnotationAccessService;
+import com.marketai.backend.annotation.service.AnnotationCommentService;
 import com.marketai.backend.annotation.service.impl.AnnotationServiceImpl;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
@@ -16,11 +22,12 @@ import com.marketai.backend.common.vo.UserBriefVO;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.UserMapper;
-import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.service.report.ReportBlockValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -31,12 +38,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 批注服务单元测试：覆盖列表排序、评论分组、作者/提及信息批量填充与跨团队校验。
+ * 批注服务单元测试：覆盖列表查询、创建校验、状态流转、删除与权限事件。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("批注服务")
@@ -45,6 +53,12 @@ class AnnotationServiceImplTest {
     private static final Long REPORT_ID = 900L;
     private static final Long TEAM_ID = 10L;
     private static final Long USER_ID = 1L;
+    private static final Long ANNOTATION_ID = 700L;
+
+    private static final String RICH_TEXT_BLOCKS =
+            "[{\"id\":\"block-a\",\"type\":\"rich_text\",\"order\":0,\"config\":{},\"data\":{}}]";
+    private static final String PAGE_BREAK_BLOCKS =
+            "[{\"id\":\"page-a\",\"type\":\"page_break\",\"order\":0,\"config\":{},\"data\":{}}]";
 
     @Mock
     private AnnotationMapper annotationMapper;
@@ -56,22 +70,30 @@ class AnnotationServiceImplTest {
     private UserMapper userMapper;
 
     @Mock
-    private TeamAccessService teamAccessService;
+    private AnnotationAccessService annotationAccessService;
+
+    @Mock
+    private AnnotationCommentService annotationCommentService;
+
+    @Mock
+    private AnnotationEventPublisher eventPublisher;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ReportBlockValidator blockValidator = new ReportBlockValidator(objectMapper);
 
     private AnnotationServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new AnnotationServiceImpl(annotationMapper, commentMapper, userMapper,
-                teamAccessService, objectMapper);
+                annotationAccessService, annotationCommentService, blockValidator,
+                eventPublisher, objectMapper);
     }
 
     @Test
     @DisplayName("列表按创建时间排序并按批注分组评论")
     void listReturnsAnnotationsWithCommentsGrouped() throws Exception {
-        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
 
         // 故意打乱输入顺序，服务层需要兜底排序
         Annotation second = annotation(2L, "block-b", at(10, 0, 2), null, null);
@@ -117,7 +139,7 @@ class AnnotationServiceImplTest {
     @Test
     @DisplayName("跨团队报告返回 8002")
     void listRejectsCrossTeamReport() {
-        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER))
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
                 .thenThrow(new BusinessException(ResultCode.TEAM_FORBIDDEN));
 
         assertThatThrownBy(() -> service.list(REPORT_ID))
@@ -129,7 +151,7 @@ class AnnotationServiceImplTest {
     @Test
     @DisplayName("没有批注时返回空列表且不查询评论")
     void listReturnsEmptyForReportWithoutAnnotations() {
-        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
         when(annotationMapper.selectList(any())).thenReturn(List.of());
 
         assertThat(service.list(REPORT_ID)).isEmpty();
@@ -140,7 +162,7 @@ class AnnotationServiceImplTest {
     @Test
     @DisplayName("JSON 解析失败时降级为空值而不是抛错")
     void listDegradesMalformedJson() {
-        when(teamAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
 
         Annotation broken = Annotation.builder()
                 .id(1L)
@@ -175,8 +197,259 @@ class AnnotationServiceImplTest {
         assertThat(result.get(0).getComments().get(0).getMentionedUsers()).isEmpty();
     }
 
+    @Test
+    @DisplayName("viewer 可创建批注，highlightType 默认 discussion 并发布创建事件")
+    void createAcceptsViewerAndDefaultsHighlightType() {
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenReturn(reportWithBlocks(RICH_TEXT_BLOCKS));
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        stubInsertAnnotationId();
+
+        AnnotationVO vo = service.create(USER_ID, REPORT_ID,
+                createRequest("block-a", selection(0, 4, "选中文本")));
+
+        ArgumentCaptor<Annotation> annotationCaptor = ArgumentCaptor.forClass(Annotation.class);
+        verify(annotationMapper).insert(annotationCaptor.capture());
+        Annotation inserted = annotationCaptor.getValue();
+        assertThat(inserted.getReportId()).isEqualTo(REPORT_ID);
+        assertThat(inserted.getUserId()).isEqualTo(USER_ID);
+        assertThat(inserted.getBlockId()).isEqualTo("block-a");
+        assertThat(inserted.getHighlightType()).isEqualTo("discussion");
+        assertThat(inserted.getStatus()).isEqualTo("open");
+        assertThat(inserted.getCreatedAt()).isNotNull();
+        assertThat(inserted.getUpdatedAt()).isNotNull();
+
+        assertThat(vo.getId()).isEqualTo(ANNOTATION_ID);
+        assertThat(vo.getAuthor().getId()).isEqualTo(USER_ID);
+        assertThat(vo.getSelection().getText()).isEqualTo("选中文本");
+        assertThat(vo.getComments()).isEmpty();
+
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        AnnotationEvent event = eventCaptor.getValue();
+        assertThat(event.getType()).isEqualTo("annotation_created");
+        assertThat(event.getReportId()).isEqualTo(REPORT_ID);
+        assertThat(event.getTeamId()).isEqualTo(TEAM_ID);
+        assertThat(event.getAnnotationId()).isEqualTo(ANNOTATION_ID);
+        assertThat(event.getActorUserId()).isEqualTo(USER_ID);
+    }
+
+    @Test
+    @DisplayName("block 不存在时创建返回参数错误")
+    void createRejectsUnknownBlock() {
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenReturn(reportWithBlocks(RICH_TEXT_BLOCKS));
+
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID,
+                createRequest("missing-block", selection(0, 4, "选中文本"))))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(annotationMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("分页块不允许批注")
+    void createRejectsPageBreakBlock() {
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenReturn(reportWithBlocks(PAGE_BREAK_BLOCKS));
+
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID,
+                createRequest("page-a", selection(0, 4, "选中文本"))))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(annotationMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("非法选区返回参数错误")
+    void createRejectsInvalidSelection() {
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenReturn(reportWithBlocks(RICH_TEXT_BLOCKS));
+
+        // end <= start
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID,
+                createRequest("block-a", selection(4, 4, "选中文本"))))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        // 选中文本为空
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID,
+                createRequest("block-a", selection(0, 4, "   "))))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        // 选中文本超过 2000 字符
+        assertThatThrownBy(() -> service.create(USER_ID, REPORT_ID,
+                createRequest("block-a", selection(0, 2001, "x".repeat(2001)))))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(annotationMapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("带首条评论创建时返回评论并委托评论服务发布事件")
+    void createWithInitialCommentReturnsItAndPublishesCommentEvent() {
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER))
+                .thenReturn(reportWithBlocks(RICH_TEXT_BLOCKS));
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        stubInsertAnnotationId();
+
+        AnnotationCommentVO initial = AnnotationCommentVO.builder()
+                .id(501L)
+                .annotationId(ANNOTATION_ID)
+                .content("首条评论")
+                .author(UserBriefVO.builder().id(USER_ID).nickname("创建者").build())
+                .createdAt(at(10, 0, 1))
+                .build();
+        when(annotationCommentService.create(USER_ID, ANNOTATION_ID, "首条评论", true))
+                .thenReturn(initial);
+
+        CreateAnnotationRequest request = createRequest("block-a", selection(0, 4, "选中文本"));
+        request.setInitialComment("首条评论");
+        AnnotationVO vo = service.create(USER_ID, REPORT_ID, request);
+
+        verify(annotationCommentService).create(USER_ID, ANNOTATION_ID, "首条评论", true);
+        assertThat(vo.getComments()).hasSize(1);
+        assertThat(vo.getComments().get(0).getId()).isEqualTo(501L);
+        assertThat(vo.getComments().get(0).getContent()).isEqualTo("首条评论");
+    }
+
+    @Test
+    @DisplayName("标记已解决写入解决人与时间")
+    void updateStatusResolvedSetsResolverAndTimestamp() throws Exception {
+        Annotation open = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(open);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+
+        AnnotationVO vo = service.updateStatus(USER_ID, ANNOTATION_ID, "resolved");
+
+        assertThat(vo.getStatus()).isEqualTo("resolved");
+        assertThat(vo.getResolvedBy().getId()).isEqualTo(USER_ID);
+        assertThat(vo.getResolvedAt()).isNotNull();
+        assertThat(vo.getUpdatedAt()).isNotNull();
+        verify(annotationMapper).updateById(open);
+
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getType()).isEqualTo("annotation_updated");
+    }
+
+    @Test
+    @DisplayName("重新打开清空解决人与时间")
+    void updateStatusOpenClearsResolverAndTimestamp() throws Exception {
+        Annotation resolved = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0),
+                USER_ID, at(11, 0, 0));
+        resolved.setStatus("resolved");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(resolved);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+
+        AnnotationVO vo = service.updateStatus(USER_ID, ANNOTATION_ID, "open");
+
+        assertThat(vo.getStatus()).isEqualTo("open");
+        assertThat(vo.getResolvedBy()).isNull();
+        assertThat(vo.getResolvedAt()).isNull();
+        verify(annotationMapper).updateById(resolved);
+    }
+
+    @Test
+    @DisplayName("converted_to_task 不能通过状态接口设置")
+    void updateStatusRejectsConverted() throws Exception {
+        Annotation open = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(open);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+
+        assertThatThrownBy(() -> service.updateStatus(USER_ID, ANNOTATION_ID, "converted_to_task"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(annotationMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    @DisplayName("resolve 对已解决批注幂等，不重复更新与发事件")
+    void resolveIsIdempotent() throws Exception {
+        Annotation resolved = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0),
+                USER_ID, at(11, 0, 0));
+        resolved.setStatus("resolved");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(resolved);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+
+        AnnotationVO vo = service.resolve(USER_ID, ANNOTATION_ID);
+
+        assertThat(vo.getStatus()).isEqualTo("resolved");
+        verify(annotationMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    @DisplayName("删除批注先删评论再删批注并发布删除事件")
+    void deleteRemovesCommentsAndPublishesDeleted() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+
+        service.delete(USER_ID, ANNOTATION_ID);
+
+        verify(commentMapper).delete(any());
+        verify(annotationMapper).deleteById(ANNOTATION_ID);
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getType()).isEqualTo("annotation_deleted");
+        assertThat(eventCaptor.getValue().getAnnotationId()).isEqualTo(ANNOTATION_ID);
+    }
+
+    @Test
+    @DisplayName("viewer 不能解决或删除批注")
+    void viewerCannotResolveOrDelete() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.resolve(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8004));
+        assertThatThrownBy(() -> service.delete(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8004));
+        verify(annotationMapper, never()).updateById(any());
+        verify(annotationMapper, never()).deleteById(ANNOTATION_ID);
+    }
+
+    private void stubInsertAnnotationId() {
+        doAnswer(invocation -> {
+            Annotation inserted = invocation.getArgument(0);
+            inserted.setId(ANNOTATION_ID);
+            return 1;
+        }).when(annotationMapper).insert(any(Annotation.class));
+    }
+
+    private CreateAnnotationRequest createRequest(String blockId, SelectionInfo selection) {
+        CreateAnnotationRequest request = new CreateAnnotationRequest();
+        request.setBlockId(blockId);
+        request.setSelection(selection);
+        return request;
+    }
+
+    private SelectionInfo selection(int start, int end, String text) {
+        SelectionInfo selection = new SelectionInfo();
+        selection.setStartOffset(start);
+        selection.setEndOffset(end);
+        selection.setText(text);
+        selection.setPrefix("前文");
+        selection.setSuffix("后文");
+        return selection;
+    }
+
     private Report report() {
         return Report.builder().id(REPORT_ID).teamId(TEAM_ID).build();
+    }
+
+    private Report reportWithBlocks(String blocks) {
+        return Report.builder().id(REPORT_ID).teamId(TEAM_ID).blocks(blocks).build();
     }
 
     private LocalDateTime at(int hour, int minute, int second) {
@@ -224,3 +497,4 @@ class AnnotationServiceImplTest {
         return User.builder().id(id).nickname(nickname).avatarUrl(avatarUrl).build();
     }
 }
+

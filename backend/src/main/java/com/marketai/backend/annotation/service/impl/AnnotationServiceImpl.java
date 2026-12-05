@@ -4,22 +4,34 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketai.backend.annotation.dto.CreateAnnotationRequest;
+import com.marketai.backend.annotation.dto.SelectionInfo;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
+import com.marketai.backend.annotation.event.AnnotationEvent;
+import com.marketai.backend.annotation.event.AnnotationEventPublisher;
 import com.marketai.backend.annotation.mapper.AnnotationCommentMapper;
 import com.marketai.backend.annotation.mapper.AnnotationMapper;
+import com.marketai.backend.annotation.service.AnnotationAccessService;
+import com.marketai.backend.annotation.service.AnnotationCommentService;
 import com.marketai.backend.annotation.service.AnnotationService;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.common.BusinessException;
+import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
 import com.marketai.backend.common.vo.UserBriefVO;
+import com.marketai.backend.dto.report.ReportBlock;
+import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.User;
 import com.marketai.backend.mapper.UserMapper;
-import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.service.report.ReportBlockValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -36,21 +48,38 @@ import java.util.Set;
  * <p>列表接口一次返回批注及其评论：批注按创建时间升序，评论按 annotationId 分组、
  * 作者与提及用户批量加载；selection/mentioned_users 为数据库 JSON 列，解析失败
  * 时降级为 null/空列表，避免单条脏数据导致整个列表 500。</p>
+ * <p>写操作先通过 {@link AnnotationAccessService} 加载批注（不存在 7015）并校验团队角色，
+ * 成功后发布 {@link AnnotationEvent} 供 WebSocket 广播。</p>
  */
 @Service
 @RequiredArgsConstructor
 public class AnnotationServiceImpl implements AnnotationService {
 
+    private static final int SELECTION_TEXT_MAX_LENGTH = 2000;
+
+    private static final int SELECTION_CONTEXT_MAX_LENGTH = 32;
+
+    private static final String HIGHLIGHT_DISCUSSION = "discussion";
+
+    private static final String HIGHLIGHT_INFO = "info";
+
+    private static final String STATUS_OPEN = "open";
+
+    private static final String STATUS_RESOLVED = "resolved";
+
     private final AnnotationMapper annotationMapper;
     private final AnnotationCommentMapper commentMapper;
     private final UserMapper userMapper;
-    private final TeamAccessService teamAccessService;
+    private final AnnotationAccessService annotationAccessService;
+    private final AnnotationCommentService annotationCommentService;
+    private final ReportBlockValidator blockValidator;
+    private final AnnotationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
 
     @Override
     public List<AnnotationVO> list(Long reportId) {
         // 查看批注至少需要 viewer
-        teamAccessService.requireReport(reportId, Role.VIEWER);
+        annotationAccessService.requireReport(reportId, Role.VIEWER);
 
         List<Annotation> annotations = annotationMapper.selectList(new LambdaQueryWrapper<Annotation>()
                 .eq(Annotation::getReportId, reportId)
@@ -137,6 +166,257 @@ public class AnnotationServiceImpl implements AnnotationService {
         return result;
     }
 
+    @Override
+    @Transactional
+    public AnnotationVO create(Long userId, Long reportId, CreateAnnotationRequest request) {
+        Report report = annotationAccessService.requireReport(reportId, Role.VIEWER);
+        if (request == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        String blockId = trimToNull(request.getBlockId());
+        if (blockId == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        requireAnnotatableBlock(report, blockId);
+        validateSelection(request.getSelection());
+        String highlightType = normalizeHighlightType(request.getHighlightType());
+
+        LocalDateTime now = LocalDateTime.now();
+        Annotation annotation = Annotation.builder()
+                .reportId(reportId)
+                .userId(userId)
+                .blockId(blockId)
+                .selection(writeSelection(request.getSelection()))
+                .highlightType(highlightType)
+                .status(STATUS_OPEN)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        annotationMapper.insert(annotation);
+
+        // 可选首条评论：与批注在同一事务内创建，评论服务负责提及解析与评论事件
+        AnnotationCommentVO initialComment = null;
+        String initialCommentText = trimToNull(request.getInitialComment());
+        if (initialCommentText != null) {
+            initialComment = annotationCommentService.create(userId, annotation.getId(),
+                    initialCommentText, true);
+        }
+
+        AnnotationVO vo = AnnotationVO.builder()
+                .id(annotation.getId())
+                .reportId(annotation.getReportId())
+                .userId(annotation.getUserId())
+                .author(toUserVO(userMapper.selectById(userId)))
+                .blockId(annotation.getBlockId())
+                .selection(toSelectionVO(request.getSelection()))
+                .highlightType(annotation.getHighlightType())
+                .status(annotation.getStatus())
+                .createdAt(annotation.getCreatedAt())
+                .updatedAt(annotation.getUpdatedAt())
+                .comments(initialComment == null ? List.of() : List.of(initialComment))
+                .build();
+        publish(report, annotation, userId, "annotation_created", vo);
+        return vo;
+    }
+
+    @Override
+    @Transactional
+    public AnnotationVO updateStatus(Long userId, Long annotationId, String status) {
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
+
+        String normalized = status == null ? null : status.trim();
+        if (!STATUS_OPEN.equals(normalized) && !STATUS_RESOLVED.equals(normalized)) {
+            // converted_to_task 只能由 Task 6 的转任务接口设置
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+
+        // 幂等：状态未变化时不重复更新，也不重复广播
+        if (normalized.equals(annotation.getStatus())) {
+            return toVO(annotation, loadCommentVOs(annotationId));
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        if (STATUS_RESOLVED.equals(normalized)) {
+            annotation.setStatus(STATUS_RESOLVED);
+            annotation.setResolvedByUserId(userId);
+            annotation.setResolvedAt(now);
+        } else {
+            annotation.setStatus(STATUS_OPEN);
+            annotation.setResolvedByUserId(null);
+            annotation.setResolvedAt(null);
+        }
+        annotationMapper.updateById(annotation);
+        // 数据库 updated_at 由 ON UPDATE 维护，响应实体显式补上当前时间
+        annotation.setUpdatedAt(now);
+
+        AnnotationVO vo = toVO(annotation, loadCommentVOs(annotationId));
+        publish(report, annotation, userId, "annotation_updated", vo);
+        return vo;
+    }
+
+    @Override
+    @Transactional
+    public AnnotationVO resolve(Long userId, Long annotationId) {
+        return updateStatus(userId, annotationId, STATUS_RESOLVED);
+    }
+
+    @Override
+    @Transactional
+    public void delete(Long userId, Long annotationId) {
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
+
+        // 先删评论再删批注；数据库外键同时配置了级联删除，这里显式删除便于审计与测试
+        commentMapper.delete(new LambdaQueryWrapper<AnnotationComment>()
+                .eq(AnnotationComment::getAnnotationId, annotationId));
+        annotationMapper.deleteById(annotationId);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", annotationId);
+        data.put("reportId", annotation.getReportId());
+        publish(report, annotation, userId, "annotation_deleted", data);
+    }
+
+    /**
+     * 报告 blocks 中必须存在该 blockId，且分页块不允许批注。
+     */
+    private void requireAnnotatableBlock(Report report, String blockId) {
+        List<ReportBlock> blocks = blockValidator.parseBlocks(report.getBlocks());
+        ReportBlock target = blocks.stream()
+                .filter(block -> Objects.equals(block.getId(), blockId))
+                .findFirst()
+                .orElse(null);
+        if (target == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        if ("page_break".equals(target.getType())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+    }
+
+    /**
+     * 校验选区：偏移合法、文本非空且 ≤2000、上下文 ≤32。
+     */
+    private void validateSelection(SelectionInfo selection) {
+        if (selection == null
+                || selection.getStartOffset() == null || selection.getStartOffset() < 0
+                || selection.getEndOffset() == null
+                || selection.getEndOffset() <= selection.getStartOffset()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        String text = selection.getText();
+        if (text == null || text.trim().isEmpty() || text.length() > SELECTION_TEXT_MAX_LENGTH) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        if (tooLong(selection.getPrefix()) || tooLong(selection.getSuffix())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+    }
+
+    private boolean tooLong(String context) {
+        return context != null && context.length() > SELECTION_CONTEXT_MAX_LENGTH;
+    }
+
+    /**
+     * 高亮类型：缺省 discussion，仅允许 discussion/info。
+     */
+    private String normalizeHighlightType(String highlightType) {
+        String normalized = trimToNull(highlightType);
+        if (normalized == null) {
+            return HIGHLIGHT_DISCUSSION;
+        }
+        if (!HIGHLIGHT_DISCUSSION.equals(normalized) && !HIGHLIGHT_INFO.equals(normalized)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        return normalized;
+    }
+
+    private String writeSelection(SelectionInfo selection) {
+        try {
+            return objectMapper.writeValueAsString(selection);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException(ResultCode.INTERNAL_ERROR);
+        }
+    }
+
+    private AnnotationSelectionVO toSelectionVO(SelectionInfo selection) {
+        return AnnotationSelectionVO.builder()
+                .startOffset(selection.getStartOffset())
+                .endOffset(selection.getEndOffset())
+                .text(selection.getText())
+                .prefix(selection.getPrefix())
+                .suffix(selection.getSuffix())
+                .build();
+    }
+
+    /**
+     * 读取单条批注的全部评论并组装 VO，用于状态更新后的响应。
+     */
+    private List<AnnotationCommentVO> loadCommentVOs(Long annotationId) {
+        List<AnnotationComment> comments = commentMapper.selectList(
+                new LambdaQueryWrapper<AnnotationComment>()
+                        .eq(AnnotationComment::getAnnotationId, annotationId)
+                        .orderByAsc(AnnotationComment::getCreatedAt)
+                        .orderByAsc(AnnotationComment::getId));
+        if (comments == null || comments.isEmpty()) {
+            return List.of();
+        }
+
+        List<List<Long>> mentionIds = new ArrayList<>(comments.size());
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (AnnotationComment comment : comments) {
+            List<Long> ids = parseMentionIds(comment.getMentionedUsers());
+            mentionIds.add(ids);
+            addIfPresent(userIds, comment.getUserId());
+            userIds.addAll(ids);
+        }
+        Map<Long, User> users = loadUsers(userIds);
+
+        List<AnnotationCommentVO> result = new ArrayList<>(comments.size());
+        for (int i = 0; i < comments.size(); i++) {
+            result.add(toCommentVO(comments.get(i), mentionIds.get(i), users));
+        }
+        return result;
+    }
+
+    /**
+     * 组装批注 VO；作者与解决人按需查询。
+     */
+    private AnnotationVO toVO(Annotation annotation, List<AnnotationCommentVO> comments) {
+        User author = annotation.getUserId() == null
+                ? null : userMapper.selectById(annotation.getUserId());
+        User resolvedBy = annotation.getResolvedByUserId() == null
+                ? null : userMapper.selectById(annotation.getResolvedByUserId());
+        return AnnotationVO.builder()
+                .id(annotation.getId())
+                .reportId(annotation.getReportId())
+                .userId(annotation.getUserId())
+                .author(toUserVO(author))
+                .blockId(annotation.getBlockId())
+                .selection(parseSelection(annotation.getSelection()))
+                .highlightType(annotation.getHighlightType())
+                .status(annotation.getStatus())
+                .resolvedBy(toUserVO(resolvedBy))
+                .resolvedAt(annotation.getResolvedAt())
+                .createdAt(annotation.getCreatedAt())
+                .updatedAt(annotation.getUpdatedAt())
+                .comments(comments)
+                .build();
+    }
+
+    private void publish(Report report, Annotation annotation, Long actorUserId, String type,
+                         Object data) {
+        eventPublisher.publish(AnnotationEvent.builder()
+                .reportId(annotation.getReportId())
+                .teamId(report.getTeamId())
+                .annotationId(annotation.getId())
+                .actorUserId(actorUserId)
+                .type(type)
+                .data(data)
+                .build());
+    }
+
     /**
      * 批量加载用户信息，空集合直接返回空 Map。
      */
@@ -220,5 +500,13 @@ public class AnnotationServiceImpl implements AnnotationService {
         if (value != null) {
             target.add(value);
         }
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }
