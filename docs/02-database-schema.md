@@ -422,7 +422,7 @@ erDiagram
 | task_id | BIGINT | NOT NULL, FK → `board_tasks(id)` ON DELETE CASCADE | 所属任务 |
 | user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE RESTRICT | 评论者 |
 | content | TEXT | NOT NULL | Markdown 原文（1–5000 字符） |
-| mentioned_users | JSON | NULL | 被提及用户 ID 数组，如 `[3,7]` |
+| mentioned_users | JSON | NULL | 解析出的提及用户 ID 数组，如 `[3,7]`（含作者本人） |
 | created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP / ON UPDATE | |
 
 索引 `idx_board_comments_task_created (task_id, created_at)`；外键 `fk_board_comments_task`、`fk_board_comments_user`。
@@ -596,8 +596,9 @@ erDiagram
 | `board_tasks` | `idx_board_tasks_project_status_position` | 看板按项目/状态加载并按 position 排序 |
 | `board_tasks` | `idx_board_tasks_team_status` + `idx_board_tasks_assignee` | 团队任务统计与负责人筛选 |
 | `board_tasks` | `idx_board_tasks_parent` | 子任务计数与解绑 |
+| `board_tasks` | `idx_board_tasks_related_report` | 关联报告查询与外键约束 |
 | `board_comments` | `idx_board_comments_task_created` | 任务评论升序列表与评论数聚合 |
-| `activity_logs` | `idx_activity_logs_team_created` | 团队活动流时间倒序游标分页 |
+| `activity_logs` | `idx_activity_logs_team_created` | 团队活动流按 `id DESC` 游标分页 |
 | `activity_logs` | `idx_activity_logs_entity` | 单任务活动历史 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
@@ -632,7 +633,7 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `report_schedules.notification_channels` / `notification_targets` — 预留的通知渠道与目标列表
 - `report_export_tasks.report_snapshot` — 请求时的报告快照（`projectId/title/description/coverConfig/settings/blocks/version`），worker 只读快照，导出期间的编辑不影响正在生成的文件
 - `report_export_tasks.options` — `{"showDataSources":true,"showCharts":true,"showLogo":true,"includeRawAppendix":false}`
-- `board_comments.mentioned_users` — 用户 ID 数组，如 `[3,7]`；作者自己不会被写入
+- `board_comments.mentioned_users` — 用户 ID 数组，如 `[3,7]`；存储解析出的全部提及用户（含作者本人），只有通知列表排除作者
 - `activity_logs.metadata` — 活动详情对象，如 `{"title":"梳理竞品定价","oldStatus":"todo","newStatus":"done","oldIndex":2,"newIndex":0}`
 
 **注意**: 使用 MyBatis-Plus 的 `JacksonTypeHandler` 序列化 JSON 列时, Mapper 必须配置 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = JacksonTypeHandler.class)`, 否则 SELECT 查询中 JSON 字段返回 null。

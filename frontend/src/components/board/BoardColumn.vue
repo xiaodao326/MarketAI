@@ -9,7 +9,7 @@ const props = withDefaults(
   defineProps<{
     status: BoardStatus
     label: string
-    /** 是否允许编辑（显示新增按钮、可拖拽） */
+    /** 是否允许编辑（显示列内新增按钮）；拖拽由 draggable 单独控制 */
     editable?: boolean
     /** 移动端关闭拖拽，改由详情抽屉修改状态 */
     draggable?: boolean

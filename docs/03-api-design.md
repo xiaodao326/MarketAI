@@ -1143,7 +1143,7 @@ GET /api/v2/board/tasks/101/comments
 
 ### 查询活动流
 
-`limit` 默认 20、范围 1–100；`beforeId` 传上一页最后一条的 `id`。默认按 `created_at DESC, id DESC`。
+`limit` 默认 20、范围 1–100；`beforeId` 传上一页最后一条的 `id`，查询使用 `id < beforeId` 游标。实际 SQL 按 `ORDER BY id DESC` 倒序返回。
 
 ```http
 GET /api/v2/activities?teamId=3&limit=20&entityType=task&entityId=101
@@ -1177,12 +1177,13 @@ GET /api/v2/activities?teamId=3&limit=20&entityType=task&entityId=101
 
 端点 `ws://{host}/ws/board/{projectId}?token=<JWT>`（生产为 `wss`）。握手阶段校验 JWT、项目存在且当前用户是项目所属团队 active 成员；广播前再按团队 active 成员过滤。
 
+普通消息统一为 `{type, actorId, data, activity, timestamp}`，其中 `activity` 是**附带的活动流条目字段**（含解析后的 `metadata`），不是独立消息类型。
+
 | 消息类型 | 说明 |
 |---|---|
 | `task_created` / `task_updated` / `task_moved` / `task_deleted` | `data` 为任务 VO（删除为 `{taskId}`），附 `activity`；前端按 `actorId === 当前用户` 忽略自己触发的任务事件 |
-| `comment_added` | `data` 为评论 VO，用于评论数 +1 |
-| `activity` | 活动流新条目，含解析后的 `metadata` |
-| `mention` | 仅定向发送给被提及用户，`data` 含 `taskId/title`，不落通知表 |
+| `comment_added` | `data` 为评论 VO，用于评论数 +1，附 `activity` |
+| `mention` | 独立定向消息 `{type, actorId, data, timestamp}`（无 `activity`），仅发送给被提及用户，`data` 含 `taskId/title`，不落通知表 |
 
 ### 看板错误码
 
