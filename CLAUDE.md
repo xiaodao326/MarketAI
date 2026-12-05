@@ -63,7 +63,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 - 所有接口返回 `Result<T>`：成功时 **`code=0`**（不是 200），另有 `message`、`data`。
 - 业务异常由 `GlobalExceptionHandler` 转成 HTTP 200 + 非 0 `code`；只有 Spring Security 的未认证/无权限会走真正的 HTTP 401/403。
-- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告、8xxx 团队协作与看板；通用码 400/401/403/404/429/500。
+- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（含批注 7015–7019）、8xxx 团队协作与看板；通用码 400/401/403/404/429/500。
 - 新增业务错误应加到 `ResultCode`，通过 `BusinessException` 抛出，不要在 Controller 里手拼错误响应。
 
 ### 认证
@@ -176,6 +176,19 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 活动写入：Service 发布 `BoardActivityEvent`，`BoardActivityListener` 用 `@TransactionalEventListener(AFTER_COMMIT)` + `@Async("boardAsyncExecutor")` 异步落库并广播，失败只记日志、不影响业务请求。
 - 前端：路由 `/projects/:id/board`，页面 `views/board/BoardView.vue` + `components/board/*`；lg（≥1024px）显示四列，移动端只显示当前状态列 + 底部状态 tab 且禁用拖拽（改状态走详情抽屉），详情抽屉移动端全屏。新增依赖 `marked` + `dompurify`（已在 `package.json`）。
 - 已有库必须手动执行 `db/migrations/2026-12-05-kanban-board.sql`（三张表，`CREATE TABLE IF NOT EXISTS` 幂等）；全新环境由 `db/init.sql` 建表。
+
+### 报告批注（2026-12-05）
+
+- 两张表：`annotations`（`report_id` + `block_id`、JSON `selection`、`highlight_type=discussion/info`、`status=open/resolved/converted_to_task`、`resolved_by_user_id/resolved_at`）、`annotation_comments`（Markdown 原文、`mentioned_users` JSON 数组、`is_ai_generated`）。代码集中在 `com.marketai.backend.annotation`（controller/dto/vo/entity/mapper/service/event/listener/ws/support）。
+- 11 个接口（`/api/v2`）：`GET|POST /reports/{reportId}/annotations`、`PUT /annotations/{id}`、`POST /annotations/{id}/resolve`、`DELETE /annotations/{id}`、`POST /annotations/{id}/comments`、`PUT|DELETE /annotations/{id}/comments/{commentId}`、`POST /annotations/{id}/ai-suggest`、`POST /annotations/{id}/apply-ai-suggestion`、`POST /annotations/{id}/convert-to-task`。全部返回 `Result<T>`，成功 `code=0`，业务失败 HTTP 200 + 7xxx/8xxx。
+- 权限矩阵：viewer 可查看、创建批注、发表评论；评论作者可编辑/删除自己的评论，团队 admin 可编辑/删除任意评论；editor 才能解决/重新打开、删除批注、转任务、生成/应用 AI 建议。列表一次返回批注及评论，作者/提及用户批量加载。
+- 锚定策略：`selection={startOffset,endOffset,text,prefix,suffix}`，偏移是 block `textContent` 的 UTF-16 字符偏移（前端 `captureSelection` 用 TreeWalker 换算），`text` ≤2000、`prefix/suffix` ≤32。渲染时 `resolveAnchor` 先按偏移取 Range，若文本不一致则在 block 文本中搜索相同 `text`，按前后上下文匹配度与离原偏移距离评分选择候选；找不到视为 orphaned 不高亮。`blockId` 必须存在于报告 blocks，`page_break` 不可批注；不要求后端重算偏移。
+- AI：评论数 ≥3 且最后一条是用户评论时自动分析共识（`AnnotationAutoAiListener`，AFTER_COMMIT + 虚拟线程）；Redis 锁 `annotation:ai:lock:{id}`（NX，5 分钟）防并发，建议缓存 `annotation:suggestion:{id}` TTL 24 小时。手动 `ai-suggest` 失败返回 7018；自动分析失败只记日志。应用仅支持 `rich_text`（`config.html` 经 Jsoup `Safelist.relaxed()` 净化）与 `ai_insight`（`config.content` 纯文本），其他类型 7019；应用时报告 `version+1`、写 `report_versions` 快照（`changed_by=ai`、`created_by_user_id=操作人`）、批注置 `resolved` 并删除缓存，整体 `@Transactional`；缓存过期/缺失返回 7017。
+- WebSocket：`/ws/report-annotations/{reportId}?token=<JWT>`，`WebSocketConfig` 先 `WebSocketAuthInterceptor` 再 `AnnotationHandshakeInterceptor`（报告存在 + active 成员）；广播前重新查询团队 active 成员，查询失败 fail closed。消息信封 `{type, actorId, reportId, annotationId, data, timestamp}`，类型共 8 种：`annotation_created`、`annotation_updated`、`annotation_deleted`、`comment_added`、`comment_updated`、`comment_deleted`、`ai_comment_added`、`mention`。`mention` 只定向推送被提及用户（排除作者），是轻量在线提示，不落通知表。
+- @ 提及复用抽取后的 `common.mention.MentionParser`（看板与批注共用）；`mentioned_users` 保存全部解析结果（含作者），通知列表排除作者。前端 `composables/useAnnotations.ts` 收到任意事件防抖重拉列表，`mention` 弹 toast。
+- 移动端只读：`<1024px` 不显示创建浮层/操作按钮，侧栏与线程全屏，仅可查看高亮与讨论；预览模式不渲染批注层，公开分享页不加载批注。
+- 错误码：7015 批注不存在、7016 批注评论不存在、7017 AI 建议不存在或已过期、7018 AI 建议生成失败、7019 该内容块不支持自动应用修改。
+- 已有库必须手动执行 `db/migrations/2026-12-05-report-annotations.sql`（两张表，`CREATE TABLE IF NOT EXISTS` 幂等）；全新环境由 `db/init.sql` 建表。
 
 ### 持久化约定与坑
 

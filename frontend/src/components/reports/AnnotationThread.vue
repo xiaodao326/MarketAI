@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -48,6 +48,16 @@ const { canManageTeam } = usePermission()
 const commentDraft = ref('')
 const editingId = ref<number | null>(null)
 const editDraft = ref('')
+
+// 切换到另一条批注时清空草稿，避免把上一条批注的评论/编辑内容发到新批注
+watch(
+  () => props.annotation.id,
+  () => {
+    commentDraft.value = ''
+    editingId.value = null
+    editDraft.value = ''
+  },
+)
 
 /** 后端已按 created_at 升序返回，本地新增也追加在末尾；这里再按 id 兜底排序 */
 const comments = computed(() =>
@@ -155,6 +165,8 @@ function cancelEdit(): void {
 }
 
 function saveEdit(commentId: number): void {
+  // 移动端只读：即使编辑态意外残留也不提交
+  if (props.isMobile) return
   const content = editDraft.value.trim()
   if (!content) return
   emit('update-comment', commentId, content)
@@ -162,6 +174,8 @@ function saveEdit(commentId: number): void {
 }
 
 async function askDeleteComment(comment: AnnotationComment): Promise<void> {
+  // 移动端只读，防御性跳过确认与提交
+  if (props.isMobile) return
   const ok = await confirm('删除后该评论将无法恢复，确定删除吗？', '删除评论', {
     confirmText: '删除',
     cancelText: '取消',
@@ -171,6 +185,7 @@ async function askDeleteComment(comment: AnnotationComment): Promise<void> {
 }
 
 async function askConvert(): Promise<void> {
+  if (props.isMobile) return
   const ok = await confirm('将根据该批注创建一条看板任务，确定继续吗？', '转为看板任务', {
     confirmText: '创建任务',
     cancelText: '取消',
@@ -179,6 +194,7 @@ async function askConvert(): Promise<void> {
 }
 
 async function askRemove(): Promise<void> {
+  if (props.isMobile) return
   const ok = await confirm('删除后批注及其全部评论将无法恢复，确定删除吗？', '删除批注', {
     confirmText: '删除',
     cancelText: '取消',
@@ -313,7 +329,7 @@ onMounted(async () => {
       <div v-for="comment in comments" :key="comment.id" class="mb-4 last:mb-0">
         <!-- 编辑态：原地替换为输入框 -->
         <div
-          v-if="editingId === comment.id"
+          v-if="editingId === comment.id && !isMobile"
           class="rounded-lg border border-brand-300 bg-white p-2 dark:border-brand-500/40 dark:bg-neutral-800"
         >
           <MentionInput v-model="editDraft" :members="mentionMembers" />
@@ -341,8 +357,16 @@ onMounted(async () => {
             class="comment-markdown mt-2 break-words text-sm leading-relaxed text-neutral-700 dark:text-neutral-200"
             v-html="renderedAiContent"
           />
-          <div v-if="canEdit && !isMobile" class="mt-2 flex justify-end gap-2">
-            <AppButton v-if="canApply" size="sm" @click="emit('apply-ai')">应用修改</AppButton>
+          <div v-if="canEdit && !isMobile" class="mt-2 flex items-center justify-end gap-2">
+            <!-- 已解决/已转任务的批注缓存已清除，不能再应用，仅展示处理结果 -->
+            <AppButton
+              v-if="canApply && annotation.status === 'open'"
+              size="sm"
+              @click="emit('apply-ai')"
+            >
+              应用修改
+            </AppButton>
+            <span v-else-if="canApply" class="text-[11px] text-neutral-400">批注已处理</span>
             <AppButton size="sm" variant="secondary" @click="emit('ai-suggest')">
               调整措辞
             </AppButton>

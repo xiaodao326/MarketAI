@@ -9,6 +9,10 @@ const props = defineProps<{
   activeId: number | null
   filter: AnnotationFilter
   hideResolved: boolean
+  /** 当前是否为移动端只读视图 */
+  isMobile?: boolean
+  /** 全部批注数（不受侧栏过滤影响），缺省回退到当前列表长度 */
+  total?: number
 }>()
 
 const emit = defineEmits<{
@@ -36,7 +40,7 @@ const USER_COLORS = [
   '#14b8a6',
 ]
 
-const total = computed(() => props.annotations.length)
+const totalCount = computed(() => props.total ?? props.annotations.length)
 
 function colorForUser(userId: number): string {
   return USER_COLORS[Math.abs(userId) % USER_COLORS.length]
@@ -78,6 +82,8 @@ function statusClass(status: AnnotationStatus): string {
 }
 
 const emptyText = computed(() => {
+  // 移动端不允许创建批注，空态不再提示“选中文字添加”
+  if (props.isMobile) return '暂无可查看的批注'
   switch (props.filter) {
     case 'open':
       return '没有待讨论的批注。'
@@ -97,7 +103,7 @@ const emptyText = computed(() => {
       <div class="flex items-center gap-2">
         <ChatBubbleLeftRightIcon class="h-4 w-4 text-brand-500 dark:text-brand-400" />
         <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-          批注（{{ total }}）
+          批注（{{ totalCount }}）
         </span>
       </div>
       <button

@@ -324,6 +324,8 @@ erDiagram
 | `board_tasks` | ~500K | 团队项目看板任务（四状态、排序值与关联资源） |
 | `board_comments` | ~2M | 看板任务评论（Markdown 原文与 @ 提及用户） |
 | `activity_logs` | ~5M | 团队活动流（看板写操作异步落库） |
+| `annotations` | ~500K | 报告内联批注（block 内选区锚点、高亮类型与状态） |
+| `annotation_comments` | ~2M | 批注评论（Markdown 原文、@ 提及与 AI 建议标记） |
 
 ## 团队协作表
 
@@ -564,6 +566,43 @@ erDiagram
 
 索引/外键：`idx_share_log_report_created (report_id, created_at)`、`idx_share_log_token_created (share_token, created_at)`；`fk_share_log_report_id`。
 
+## 报告批注表（2026-12-05）
+
+批注锚定到报告某个 block 内的文本区间；报告内容变化后依靠文本指纹与前后上下文重新定位。批注与评论均按报告所属团队做权限校验（viewer 可查看/讨论，editor 可解决/删除/转任务/应用 AI），`user_id` 仅表示创建者/评论者。
+
+### `annotations`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 批注主键 |
+| report_id | BIGINT | NOT NULL, FK → `reports(id)` ON DELETE CASCADE | 所属报告 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE RESTRICT | 创建者 |
+| block_id | VARCHAR(50) | NOT NULL | 报告 `blocks[].id`，分页块 `page_break` 不允许批注 |
+| selection | JSON | NOT NULL | `{startOffset,endOffset,text,prefix,suffix}`，偏移为 block `textContent` 的 UTF-16 字符偏移；`text` ≤2000，`prefix/suffix` ≤32 |
+| highlight_type | VARCHAR(20) | NOT NULL DEFAULT 'discussion' | `discussion`（黄）/ `info`（蓝） |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'open' | `open` / `resolved` / `converted_to_task` |
+| resolved_by_user_id | BIGINT | NULL, FK → `users(id)` ON DELETE SET NULL | 解决/转任务操作者 |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP / ON UPDATE | |
+| resolved_at | DATETIME | NULL | 解决或转任务时间 |
+
+索引 `idx_annotations_report_status (report_id, status)`、`idx_annotations_report_block (report_id, block_id)`、`idx_annotations_user (user_id)`；外键 `fk_annotations_report_id`、`fk_annotations_user_id`、`fk_annotations_resolved_by`。
+
+### `annotation_comments`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 评论主键 |
+| annotation_id | BIGINT | NOT NULL, FK → `annotations(id)` ON DELETE CASCADE | 所属批注 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE RESTRICT | 评论者；AI 评论归属批注作者或操作者 |
+| content | TEXT | NOT NULL | Markdown 原文（1–5000 字符），AI 超长输出截断到 5000 |
+| mentioned_users | JSON | NULL | 解析出的提及用户 ID 数组（含作者本人），通知列表排除作者 |
+| is_ai_generated | TINYINT(1) | NOT NULL DEFAULT 0 | 1 表示 AI 共识/建议评论 |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP / ON UPDATE | |
+
+索引 `idx_annotation_comments_annotation_created (annotation_id, created_at)`；外键 `fk_annotation_comments_annotation_id`、`fk_annotation_comments_user_id`。
+
+> 迁移脚本：`db/migrations/2026-12-05-report-annotations.sql`（两张表，`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境关闭 `spring.sql.init`，升级时必须手动执行。全新环境由 `db/init.sql` 建表。
+
 ## 关键索引策略
 
 | 表 | 索引 | 场景 |
@@ -600,6 +639,10 @@ erDiagram
 | `board_comments` | `idx_board_comments_task_created` | 任务评论升序列表与评论数聚合 |
 | `activity_logs` | `idx_activity_logs_team_created` | 团队活动流按 `id DESC` 游标分页 |
 | `activity_logs` | `idx_activity_logs_entity` | 单任务活动历史 |
+| `annotations` | `idx_annotations_report_status` | 报告批注列表与状态筛选 |
+| `annotations` | `idx_annotations_report_block` | 批注层按 block 聚合高亮 |
+| `annotations` | `idx_annotations_user` | 用户批注审计与统计 |
+| `annotation_comments` | `idx_annotation_comments_annotation_created` | 线程评论按时间升序加载 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
 >
@@ -612,6 +655,8 @@ erDiagram
 > 团队协作三张表与 `projects.team_id` / `reports.team_id` 见 `db/migrations/2026-12-04-team-collaboration.sql`。脚本按 `CREATE TABLE IF NOT EXISTS → 加 nullable team_id → 默认团队与回填 → MODIFY NOT NULL → 索引/外键` 顺序执行，通过 `INFORMATION_SCHEMA` 判断实现幂等；**`team_id` 最终为 `NOT NULL`，升级时必须在启动新版后端前执行，并先备份数据库**。
 >
 > 团队看板三张表（`board_tasks` / `board_comments` / `activity_logs`）见 `db/migrations/2026-12-05-kanban-board.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境同样需手动执行。
+>
+> 报告批注两张表（`annotations` / `annotation_comments`）见 `db/migrations/2026-12-05-report-annotations.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；`init.sql` 已同步建表。
 
 ## JSON 列说明
 
@@ -635,6 +680,8 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `report_export_tasks.options` — `{"showDataSources":true,"showCharts":true,"showLogo":true,"includeRawAppendix":false}`
 - `board_comments.mentioned_users` — 用户 ID 数组，如 `[3,7]`；存储解析出的全部提及用户（含作者本人），只有通知列表排除作者
 - `activity_logs.metadata` — 活动详情对象，如 `{"title":"梳理竞品定价","oldStatus":"todo","newStatus":"done","oldIndex":2,"newIndex":0}`
+- `annotations.selection` — `{"startOffset":12,"endOffset":20,"text":"目标文本","prefix":"前文……","suffix":"后文……"}`；偏移是 block `textContent` 的 UTF-16 字符偏移，`prefix/suffix` 最多 32 字符
+- `annotation_comments.mentioned_users` — 用户 ID 数组，如 `[3,7]`；存储解析出的全部提及用户（含作者），只有 WebSocket `mention` 通知排除作者
 
 **注意**: 使用 MyBatis-Plus 的 `JacksonTypeHandler` 序列化 JSON 列时, Mapper 必须配置 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = JacksonTypeHandler.class)`, 否则 SELECT 查询中 JSON 字段返回 null。
 

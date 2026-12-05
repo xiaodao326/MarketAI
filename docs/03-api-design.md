@@ -41,7 +41,7 @@
 
 ### 业务错误码 (ResultCode)
 
-错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）、8xxx 团队协作与看板（8001–8013 团队，8014–8015 看板）。
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享，7015–7019 报告批注）、8xxx 团队协作与看板（8001–8013 团队，8014–8015 看板）。
 
 ```java
 // com.marketai.backend.common.ResultCode
@@ -1191,6 +1191,201 @@ GET /api/v2/activities?teamId=3&limit=20&entityType=task&entityId=101
 |---|---|---|
 | 8014 | `BOARD_TASK_NOT_FOUND` | 看板任务不存在 |
 | 8015 | `BOARD_TASK_CONFLICT` | 任务已被其他成员移动，请刷新后重试 |
+
+## 报告内联批注 (`/api/v2/reports/{reportId}/annotations`、`/api/v2/annotations`) — 2026-12-05
+
+报告编辑器内的团队内联批注：选中 block 文本创建批注，在线程中讨论并 @ 提及成员；AI 在讨论达到条件时给出修改建议，可将建议应用到 `rich_text` / `ai_insight` 并生成新版本。全部返回 `Result<T>`，成功 `code=0`；业务失败统一 HTTP 200 + 7xxx/8xxx。
+
+### 接口列表（11 个）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/api/v2/reports/{reportId}/annotations` | viewer | 一次返回报告全部批注及其评论（按 `created_at,id` 升序） |
+| POST | `/api/v2/reports/{reportId}/annotations` | viewer | 创建批注，可选 `initialComment`；创建前前端先保存报告 |
+| PUT | `/api/v2/annotations/{id}` | editor | 更新状态，仅允许 `open` / `resolved` |
+| POST | `/api/v2/annotations/{id}/resolve` | editor | 标记已解决，幂等；写 `resolvedBy/resolvedAt` |
+| DELETE | `/api/v2/annotations/{id}` | editor | 删除批注并级联删除评论 |
+| POST | `/api/v2/annotations/{id}/comments` | viewer | 创建 Markdown 评论并解析 `@昵称` |
+| PUT | `/api/v2/annotations/{id}/comments/{commentId}` | 作者或 admin | 编辑评论 |
+| DELETE | `/api/v2/annotations/{id}/comments/{commentId}` | 作者或 admin | 删除评论 |
+| POST | `/api/v2/annotations/{id}/ai-suggest` | editor | 调用 LLM 生成建议，插入 AI 评论并缓存 24 小时 |
+| POST | `/api/v2/annotations/{id}/apply-ai-suggestion` | editor | 应用缓存建议、报告 `version+1` 并写版本快照 |
+| POST | `/api/v2/annotations/{id}/convert-to-task` | editor | 创建关联报告的看板任务并把批注置为 `converted_to_task` |
+
+创建/查看/评论最低 viewer；解决/重新打开、删除批注、转任务、AI 生成/应用最低 editor；评论编辑/删除由 Service 校验作者或团队 admin。
+
+### 查询批注列表
+
+```http
+GET /api/v2/reports/88/annotations
+X-Team-Id: 3
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": [
+    {
+      "id": 501,
+      "reportId": 88,
+      "userId": 3,
+      "author": { "id": 3, "nickname": "小红", "avatarUrl": null },
+      "blockId": "blk_2",
+      "selection": {
+        "startOffset": 12,
+        "endOffset": 20,
+        "text": "增量市场",
+        "prefix": "当前仍属于",
+        "suffix": "，但竞争加剧"
+      },
+      "highlightType": "discussion",
+      "status": "open",
+      "resolvedBy": null,
+      "resolvedAt": null,
+      "createdAt": "2026-12-05T10:00:00",
+      "updatedAt": "2026-12-05T10:00:00",
+      "comments": [
+        {
+          "id": 9001,
+          "annotationId": 501,
+          "author": { "id": 7, "nickname": "小明", "avatarUrl": null },
+          "content": "同意，建议补充 **付费意愿** 数据。",
+          "mentionedUsers": [{ "id": 3, "nickname": "小红", "avatarUrl": null }],
+          "aiGenerated": false,
+          "createdAt": "2026-12-05T10:05:00",
+          "updatedAt": "2026-12-05T10:05:00"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 创建批注
+
+`blockId` 必须是报告 `blocks` 中存在的块，`page_break` 不允许批注；`selection.text` 非空且 ≤2000 字符，`startOffset >= 0`、`endOffset > startOffset`，`prefix/suffix` ≤32；`highlightType` 缺省 `discussion`，仅允许 `discussion/info`；`initialComment` ≤5000 字符。
+
+```http
+POST /api/v2/reports/88/annotations
+{
+  "blockId": "blk_2",
+  "selection": { "startOffset": 12, "endOffset": 20, "text": "增量市场", "prefix": "当前仍属于", "suffix": "，但竞争加剧" },
+  "highlightType": "discussion",
+  "initialComment": "这里的判断依据是什么？"
+}
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 501, "reportId": 88, "blockId": "blk_2", "highlightType": "discussion", "status": "open", "selection": { "startOffset": 12, "endOffset": 20, "text": "增量市场", "prefix": "当前仍属于", "suffix": "，但竞争加剧" }, "comments": [{ "id": 9000, "content": "这里的判断依据是什么？", "aiGenerated": false }] } }
+```
+
+### 更新状态 / 标记已解决
+
+```http
+PUT /api/v2/annotations/501
+{ "status": "resolved" }
+
+POST /api/v2/annotations/501/resolve
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 501, "status": "resolved", "resolvedBy": { "id": 3, "nickname": "小红", "avatarUrl": null }, "resolvedAt": "2026-12-05T10:30:00" } }
+```
+
+`PUT` 仅允许 `open/resolved`；`converted_to_task` 只能由转任务接口设置。状态未变化时幂等返回，不重复广播。重新打开使用 `PUT { "status": "open" }`，同时清空 `resolvedBy/resolvedAt`。
+
+### 删除批注
+
+```http
+DELETE /api/v2/annotations/501
+```
+
+```json
+{ "code": 0, "message": "success", "data": null }
+```
+
+### 评论
+
+`content` 为 Markdown 原文，trim 后 1–5000 字符；`@昵称` 只解析报告所属团队的 active 成员（昵称或邮箱前缀，去重）。`mentionedUsers` 返回全部解析结果（含作者），`mention` WebSocket 通知排除作者。
+
+```http
+POST /api/v2/annotations/501/comments
+{ "content": "请 @小明 补充一下 **付费意愿** 的数据。" }
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 9002, "annotationId": 501, "author": { "id": 3, "nickname": "小红", "avatarUrl": null }, "content": "请 @小明 补充一下 **付费意愿** 的数据。", "mentionedUsers": [{ "id": 7, "nickname": "小明", "avatarUrl": null }], "aiGenerated": false, "createdAt": "2026-12-05T10:10:00", "updatedAt": "2026-12-05T10:10:00" } }
+```
+
+```http
+PUT /api/v2/annotations/501/comments/9002
+{ "content": "已更新：请 @小明 明早前补充数据。" }
+
+DELETE /api/v2/annotations/501/comments/9002
+```
+
+编辑返回更新后的评论 VO；删除返回 `data: null`。非作者操作需要团队 admin（8004）。
+
+### 生成 / 应用 AI 建议
+
+手动生成忽略共识判断，始终返回 `suggestion` 与 `modifiedBlockContent`；同时插入一条 `aiGenerated=true` 的评论并缓存建议（Redis TTL 24 小时）。缓存缺失、过期或与批注 block 不一致时应用返回 7017。
+
+```http
+POST /api/v2/annotations/501/ai-suggest
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "suggestion": "建议补充付费意愿区间。", "modifiedBlockContent": "<p>当前仍属于增量市场，但竞争加剧，建议补充付费意愿区间。</p>", "comment": { "id": 9003, "content": "建议补充付费意愿区间。", "aiGenerated": true } } }
+```
+
+```http
+POST /api/v2/annotations/501/apply-ai-suggestion
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "blockId": "blk_2", "version": 6, "annotation": { "id": 501, "status": "resolved", "resolvedAt": "2026-12-05T10:40:00" } } }
+```
+
+仅 `rich_text`（写 `config.html`，AI 输出经 Jsoup `Safelist.relaxed()` 净化）与 `ai_insight`（写 `config.content`）可应用；其他类型返回 7019。应用成功后报告版本 +1 并写入 `report_versions` 快照（`changedBy=ai`），批注置 `resolved`。
+
+### 转看板任务
+
+报告必须关联项目；服务端用选中文本摘要（≤80 字，空则“批注跟进”）作为标题，附带报告链接与最近讨论摘要作为描述，创建 `category=report`、`status=todo` 的任务并关联 `relatedReportId`；批注置 `converted_to_task`，同一事务回滚。
+
+```http
+POST /api/v2/annotations/501/convert-to-task
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "taskId": 101, "annotation": { "id": 501, "status": "converted_to_task", "resolvedAt": "2026-12-05T10:45:00" } } }
+```
+
+已转任务的批注再次转换返回 `400`；报告缺少项目同样返回 `400`。
+
+### 实时协作 WebSocket
+
+端点 `ws://{host}/ws/report-annotations/{reportId}?token=<JWT>`（生产为 `wss`）。握手阶段校验 JWT、报告存在且当前用户是报告所属团队 active 成员；广播前重新查询团队 active 成员，查询失败 fail closed。
+
+消息统一为 `{type, actorId, reportId, annotationId, data, timestamp}`，共 8 种类型：
+
+| 消息类型 | 说明 |
+|---|---|
+| `annotation_created` / `annotation_updated` | `data` 为批注 VO（含评论）；`annotation_updated` 也用于解决/重开/转任务/应用 AI 后 |
+| `annotation_deleted` | `data` 为 `{id, reportId}` |
+| `comment_added` / `comment_updated` / `comment_deleted` | `data` 为评论 VO（删除为 `{id, annotationId}`） |
+| `ai_comment_added` | `data` 为 AI 评论 VO |
+| `mention` | 独立定向消息，仅发送给被提及用户（排除作者），不落通知表 |
+
+### 批注错误码
+
+| 码 | 名称 | 消息 |
+|---|---|---|
+| 7015 | `ANNOTATION_NOT_FOUND` | 批注不存在 |
+| 7016 | `ANNOTATION_COMMENT_NOT_FOUND` | 批注评论不存在 |
+| 7017 | `ANNOTATION_AI_SUGGESTION_NOT_FOUND` | AI 建议不存在或已过期 |
+| 7018 | `ANNOTATION_AI_SUGGESTION_FAILED` | AI 建议生成失败 |
+| 7019 | `ANNOTATION_BLOCK_NOT_SUPPORTED` | 该内容块不支持自动应用修改 |
 
 ## 分页规范
 
