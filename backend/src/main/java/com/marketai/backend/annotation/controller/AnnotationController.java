@@ -10,6 +10,7 @@ import com.marketai.backend.annotation.vo.AiSuggestionVO;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
 import com.marketai.backend.annotation.vo.ApplySuggestionVO;
+import com.marketai.backend.annotation.vo.ConvertTaskVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
@@ -134,6 +135,15 @@ public class AnnotationController {
                                                        @PathVariable Long id) {
         checkAuth(user);
         return Result.success(annotationAiService.apply(user.getId(), id));
+    }
+
+    @PostMapping("/annotations/{id}/convert-to-task")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "批注转看板任务", description = "创建关联报告的看板任务并把批注置为 converted_to_task")
+    public Result<ConvertTaskVO> convertToTask(@AuthenticationPrincipal User user,
+                                               @PathVariable Long id) {
+        checkAuth(user);
+        return Result.success(annotationService.convertToTask(user.getId(), id));
     }
 
     @DeleteMapping("/annotations/{id}/comments/{commentId}")

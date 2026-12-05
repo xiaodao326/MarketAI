@@ -2,6 +2,9 @@ package com.marketai.backend.annotation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.annotation.dto.CreateAnnotationRequest;
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.service.BoardTaskService;
+import com.marketai.backend.board.vo.BoardTaskVO;
 import com.marketai.backend.annotation.dto.SelectionInfo;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
@@ -15,6 +18,7 @@ import com.marketai.backend.annotation.service.impl.AnnotationServiceImpl;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ConvertTaskVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
@@ -38,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -52,6 +57,7 @@ class AnnotationServiceImplTest {
 
     private static final Long REPORT_ID = 900L;
     private static final Long TEAM_ID = 10L;
+    private static final Long PROJECT_ID = 50L;
     private static final Long USER_ID = 1L;
     private static final Long ANNOTATION_ID = 700L;
 
@@ -78,6 +84,9 @@ class AnnotationServiceImplTest {
     @Mock
     private AnnotationEventPublisher eventPublisher;
 
+    @Mock
+    private BoardTaskService boardTaskService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ReportBlockValidator blockValidator = new ReportBlockValidator(objectMapper);
 
@@ -87,7 +96,7 @@ class AnnotationServiceImplTest {
     void setUp() {
         service = new AnnotationServiceImpl(annotationMapper, commentMapper, userMapper,
                 annotationAccessService, annotationCommentService, blockValidator,
-                eventPublisher, objectMapper);
+                eventPublisher, boardTaskService, objectMapper);
     }
 
     @Test
@@ -451,6 +460,132 @@ class AnnotationServiceImplTest {
         verify(commentMapper, never()).selectList(any());
     }
 
+    @Test
+    @DisplayName("转任务创建关联报告的看板任务并附加讨论摘要")
+    void convertCreatesBoardTaskLinkedToReport() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenReturn(reportWithProject("市场 & 竞品"));
+
+        // 6 条评论只取最新 5 条；作者与内容都需要 HTML 转义
+        List<AnnotationComment> comments = List.of(
+                comment(11L, ANNOTATION_ID, 2L, "第一条", null, false, at(10, 0, 1)),
+                comment(12L, ANNOTATION_ID, 3L, "第二条", null, false, at(10, 0, 2)),
+                comment(13L, ANNOTATION_ID, 4L, "第三条", null, false, at(10, 0, 3)),
+                comment(14L, ANNOTATION_ID, 5L, "第四条", null, false, at(10, 0, 4)),
+                comment(15L, ANNOTATION_ID, 6L, "第五条", null, false, at(10, 0, 5)),
+                comment(16L, ANNOTATION_ID, 7L, "最后 <讨论>", null, false, at(10, 0, 6)));
+        when(commentMapper.selectList(any())).thenReturn(comments);
+        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                user(2L, "甲", null), user(3L, "乙", null), user(4L, "丙", null),
+                user(5L, "丁", null), user(6L, "戊", null), user(7L, "乙&丙", null)));
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(boardTaskService.create(eq(USER_ID), any(CreateBoardTaskRequest.class)))
+                .thenReturn(BoardTaskVO.builder().id(8001L).build());
+
+        ConvertTaskVO result = service.convertToTask(USER_ID, ANNOTATION_ID);
+
+        assertThat(result.getTaskId()).isEqualTo(8001L);
+
+        ArgumentCaptor<CreateBoardTaskRequest> requestCaptor =
+                ArgumentCaptor.forClass(CreateBoardTaskRequest.class);
+        verify(boardTaskService).create(eq(USER_ID), requestCaptor.capture());
+        CreateBoardTaskRequest request = requestCaptor.getValue();
+        assertThat(request.getProjectId()).isEqualTo(PROJECT_ID);
+        assertThat(request.getCategory()).isEqualTo("report");
+        assertThat(request.getPriority()).isEqualTo("normal");
+        assertThat(request.getStatus()).isEqualTo("todo");
+        assertThat(request.getRelatedReportId()).isEqualTo(REPORT_ID);
+        assertThat(request.getAiAssisted()).isFalse();
+        assertThat(request.getTitle()).isEqualTo("选中文本");
+
+        String description = request.getDescription();
+        assertThat(description).contains("市场 &amp; 竞品");
+        assertThat(description).contains("<blockquote>选中文本</blockquote>");
+        assertThat(description).contains("/reports/900/edit");
+        assertThat(description).contains("乙&amp;丙");
+        assertThat(description).contains("最后 &lt;讨论&gt;");
+        // 仅保留最新 5 条评论
+        assertThat(description).contains("第五条");
+        assertThat(description).doesNotContain("第一条");
+    }
+
+    @Test
+    @DisplayName("转任务后将批注置为 converted_to_task 并写入解决人")
+    void convertSetsStatusAndResolvedFields() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenReturn(reportWithProject("报告标题"));
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(boardTaskService.create(eq(USER_ID), any(CreateBoardTaskRequest.class)))
+                .thenReturn(BoardTaskVO.builder().id(8001L).build());
+
+        ConvertTaskVO result = service.convertToTask(USER_ID, ANNOTATION_ID);
+
+        assertThat(annotation.getStatus()).isEqualTo("converted_to_task");
+        assertThat(annotation.getResolvedByUserId()).isEqualTo(USER_ID);
+        assertThat(annotation.getResolvedAt()).isNotNull();
+        verify(annotationMapper).updateById(annotation);
+
+        assertThat(result.getAnnotation().getStatus()).isEqualTo("converted_to_task");
+        assertThat(result.getAnnotation().getResolvedBy().getId()).isEqualTo(USER_ID);
+        assertThat(result.getAnnotation().getResolvedAt()).isNotNull();
+
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getType()).isEqualTo("annotation_updated");
+        assertThat(eventCaptor.getValue().getAnnotationId()).isEqualTo(ANNOTATION_ID);
+    }
+
+    @Test
+    @DisplayName("viewer 不能转任务")
+    void convertRejectsViewer() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenThrow(new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN));
+
+        assertThatThrownBy(() -> service.convertToTask(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(8004));
+        verify(boardTaskService, never()).create(any(), any());
+        verify(annotationMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("报告未关联项目时转任务返回参数错误")
+    void convertRejectsReportWithoutProject() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+
+        assertThatThrownBy(() -> service.convertToTask(USER_ID, ANNOTATION_ID))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(boardTaskService, never()).create(any(), any());
+        verify(annotationMapper, never()).updateById(any());
+    }
+
+    @Test
+    @DisplayName("任务创建失败时不更新批注")
+    void convertRollsBackWhenTaskCreationFails() throws Exception {
+        Annotation annotation = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenReturn(reportWithProject("报告标题"));
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+        when(boardTaskService.create(eq(USER_ID), any(CreateBoardTaskRequest.class)))
+                .thenThrow(new IllegalStateException("任务创建失败"));
+
+        assertThatThrownBy(() -> service.convertToTask(USER_ID, ANNOTATION_ID))
+                .isInstanceOf(IllegalStateException.class);
+        verify(annotationMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+
     private void stubInsertAnnotationId() {
         doAnswer(invocation -> {
             Annotation inserted = invocation.getArgument(0);
@@ -482,6 +617,11 @@ class AnnotationServiceImplTest {
 
     private Report reportWithBlocks(String blocks) {
         return Report.builder().id(REPORT_ID).teamId(TEAM_ID).blocks(blocks).build();
+    }
+
+    private Report reportWithProject(String title) {
+        return Report.builder().id(REPORT_ID).teamId(TEAM_ID).projectId(PROJECT_ID)
+                .title(title).build();
     }
 
     private LocalDateTime at(int hour, int minute, int second) {

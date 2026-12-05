@@ -18,6 +18,10 @@ import com.marketai.backend.annotation.service.AnnotationService;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ConvertTaskVO;
+import com.marketai.backend.board.dto.CreateBoardTaskRequest;
+import com.marketai.backend.board.service.BoardTaskService;
+import com.marketai.backend.board.vo.BoardTaskVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
@@ -30,6 +34,7 @@ import com.marketai.backend.service.report.ReportBlockValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -67,6 +72,16 @@ public class AnnotationServiceImpl implements AnnotationService {
 
     private static final String STATUS_RESOLVED = "resolved";
 
+    private static final String STATUS_CONVERTED_TO_TASK = "converted_to_task";
+
+    /** 转任务标题最大长度 */
+    private static final int TASK_TITLE_MAX_LENGTH = 80;
+
+    /** 任务描述中最多附带的评论条数 */
+    private static final int TASK_DISCUSSION_MAX_COMMENTS = 5;
+
+    private static final String DEFAULT_TASK_TITLE = "批注跟进";
+
     private final AnnotationMapper annotationMapper;
     private final AnnotationCommentMapper commentMapper;
     private final UserMapper userMapper;
@@ -74,6 +89,7 @@ public class AnnotationServiceImpl implements AnnotationService {
     private final AnnotationCommentService annotationCommentService;
     private final ReportBlockValidator blockValidator;
     private final AnnotationEventPublisher eventPublisher;
+    private final BoardTaskService boardTaskService;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -267,6 +283,49 @@ public class AnnotationServiceImpl implements AnnotationService {
     @Transactional
     public AnnotationVO resolve(Long userId, Long annotationId) {
         return updateStatus(userId, annotationId, STATUS_RESOLVED);
+    }
+
+    @Override
+    @Transactional
+    public ConvertTaskVO convertToTask(Long userId, Long annotationId) {
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        // 转任务会创建看板任务，要求 editor 及以上
+        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
+        if (report.getProjectId() == null) {
+            // 看板任务必须归属项目；历史报告缺项目时无法转换
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+
+        AnnotationSelectionVO selection = parseSelection(annotation.getSelection());
+        String selectionText = selection == null ? null : selection.getText();
+        List<AnnotationCommentVO> comments = loadCommentVOs(annotationId);
+
+        CreateBoardTaskRequest request = new CreateBoardTaskRequest();
+        request.setProjectId(report.getProjectId());
+        request.setTitle(buildTaskTitle(selectionText));
+        request.setDescription(buildTaskDescription(report, selectionText, comments));
+        request.setStatus("todo");
+        request.setCategory("report");
+        request.setPriority("normal");
+        request.setRelatedReportId(report.getId());
+        request.setAiAssisted(false);
+        BoardTaskVO task = boardTaskService.create(userId, request);
+
+        // 与任务创建处于同一事务：任务创建失败时这里不会执行，整体回滚
+        LocalDateTime now = LocalDateTime.now();
+        annotation.setStatus(STATUS_CONVERTED_TO_TASK);
+        annotation.setResolvedByUserId(userId);
+        annotation.setResolvedAt(now);
+        // 数据库 updated_at 由 ON UPDATE 维护，响应实体显式补上当前时间
+        annotation.setUpdatedAt(now);
+        annotationMapper.updateById(annotation);
+
+        AnnotationVO vo = toVO(annotation, comments);
+        publish(report, annotation, userId, "annotation_updated", vo);
+        return ConvertTaskVO.builder()
+                .taskId(task.getId())
+                .annotation(vo)
+                .build();
     }
 
     @Override
@@ -508,6 +567,57 @@ public class AnnotationServiceImpl implements AnnotationService {
         if (value != null) {
             target.add(value);
         }
+    }
+
+    /**
+     * 任务标题取选中文本摘要：去空白后截断 80 字，空则使用默认标题。
+     */
+    private String buildTaskTitle(String selectionText) {
+        String title = selectionText == null ? "" : selectionText.trim();
+        if (title.isEmpty()) {
+            return DEFAULT_TASK_TITLE;
+        }
+        return title.length() > TASK_TITLE_MAX_LENGTH
+                ? title.substring(0, TASK_TITLE_MAX_LENGTH)
+                : title;
+    }
+
+    /**
+     * 任务描述 HTML：报告标题、选中文本、最新讨论摘要与报告链接。
+     * <p>报告标题、选中文本、评论作者与内容均来自用户输入，一律 HTML 转义。</p>
+     */
+    private String buildTaskDescription(Report report, String selectionText,
+                                        List<AnnotationCommentVO> comments) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("<p>报告：").append(HtmlUtils.htmlEscape(safe(report.getTitle())))
+                .append("</p>");
+        builder.append("<blockquote>").append(HtmlUtils.htmlEscape(safe(selectionText)))
+                .append("</blockquote>");
+        if (comments != null && !comments.isEmpty()) {
+            builder.append("<p>讨论摘要：</p><ul>");
+            // 只附带最新若干条评论，避免任务描述过长
+            int start = Math.max(0, comments.size() - TASK_DISCUSSION_MAX_COMMENTS);
+            for (int i = start; i < comments.size(); i++) {
+                AnnotationCommentVO comment = comments.get(i);
+                String author = comment.getAuthor() == null
+                        || comment.getAuthor().getNickname() == null
+                        ? "用户"
+                        : comment.getAuthor().getNickname();
+                builder.append("<li><strong>").append(HtmlUtils.htmlEscape(author))
+                        .append("</strong>：")
+                        .append(HtmlUtils.htmlEscape(safe(comment.getContent())))
+                        .append("</li>");
+            }
+            builder.append("</ul>");
+        }
+        String link = "/reports/" + report.getId() + "/edit";
+        builder.append("<p>报告链接：<a href=\"").append(link).append("\">")
+                .append(link).append("</a></p>");
+        return builder.toString();
+    }
+
+    private String safe(String value) {
+        return value == null ? "" : value;
     }
 
     private String trimToNull(String value) {

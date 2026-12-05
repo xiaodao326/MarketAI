@@ -2,6 +2,7 @@ package com.marketai.backend.annotation.service;
 
 import com.marketai.backend.annotation.dto.CreateAnnotationRequest;
 import com.marketai.backend.annotation.vo.AnnotationVO;
+import com.marketai.backend.annotation.vo.ConvertTaskVO;
 
 import java.util.List;
 
@@ -39,4 +40,10 @@ public interface AnnotationService {
      * 标记批注已解决，幂等；要求 editor 及以上。
      */
     AnnotationVO resolve(Long userId, Long annotationId);
+
+    /**
+     * 转为看板任务：要求 editor 及以上，报告必须关联项目；
+     * 在同一事务内创建任务并把批注置为 converted_to_task。
+     */
+    ConvertTaskVO convertToTask(Long userId, Long annotationId);
 }
