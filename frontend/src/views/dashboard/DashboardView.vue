@@ -42,8 +42,8 @@ interface MetricConfig {
 const METRIC_CONFIG: MetricConfig[] = [
   { key: 'searchHeatIndex',     label: '搜索热度', icon: MagnifyingGlassIcon,     format: v => v.toLocaleString(), tone: 'brand' },
   { key: 'socialMentions',      label: '社媒讨论', icon: ChatBubbleLeftRightIcon, format: v => v.toLocaleString(), tone: 'accent' },
-  { key: 'competitorActiveCount', label: '竞品活跃', icon: BuildingOffice2Icon,   format: v => String(v),          tone: 'success' },
-  { key: 'sentimentScore',      label: '情感值',   icon: FaceSmileIcon,           format: v => `${v}%`,            tone: 'warning' },
+  { key: 'competitorActiveCount', label: '活跃关键词', icon: BuildingOffice2Icon,   format: v => String(v),          tone: 'success' },
+  { key: 'sentimentScore',      label: '情感值（代理）', icon: FaceSmileIcon,      format: v => `${v}%`,            tone: 'warning' },
 ]
 
 const TIME_RANGES = [
@@ -119,7 +119,8 @@ onMounted(async () => {
     <!-- 数据来源说明：避免把热榜命中误读为全量搜索指数 -->
     <p class="mb-4 text-[11px] leading-relaxed text-neutral-400">
       数据说明：社媒讨论来自微博/知乎/百度热榜（NewsNow 实时聚合）；搜索热度来自百度指数，
-      需要团队所有者提交 Cookie 与 Cipher-Text。
+      需要团队所有者提交 Cookie 与 Cipher-Text；活跃关键词为真实去重关键词数；情感值为搜索热度
+      的代理指标，不是独立情感模型结果。
     </p>
 
     <BaiduCredentialCard

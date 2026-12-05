@@ -147,7 +147,7 @@ public class DashboardServiceImpl implements DashboardService {
                 .map(d -> lookup.getOrDefault(d + "|baidu_index|search_volume", 0L))
                 .collect(Collectors.toList());
             series.add(TrendSeriesVO.builder()
-                .name("情感值")
+                .name("情感值（代理）")
                 .data(deriveSentiment(searchVals))
                 .yaxisIndex(1).build());
         }
