@@ -83,7 +83,10 @@ public enum ResultCode {
     TEAM_REQUIRED(8010, "请先选择或创建团队"),
     TEAM_MEMBER_EXISTS(8011, "该用户已是团队成员"),
     TEAM_OWNER_IMMUTABLE(8012, "团队所有者不可被修改或移除"),
-    TEAM_SELF_REMOVE(8013, "请使用退出团队接口");
+    TEAM_SELF_REMOVE(8013, "请使用退出团队接口"),
+
+    // 看板模块 8xxx
+    BOARD_TASK_NOT_FOUND(8014, "看板任务不存在");
 
     private final int code;
     private final String message;
