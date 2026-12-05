@@ -298,12 +298,12 @@ public class AnnotationServiceImpl implements AnnotationService {
     @Transactional
     public ConvertTaskVO convertToTask(Long userId, Long annotationId) {
         Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        // 转任务会创建看板任务，要求 editor 及以上；先做团队/角色校验，避免跨团队泄露批注状态
+        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
         if (STATUS_CONVERTED_TO_TASK.equals(annotation.getStatus())) {
             // 已是终态：重复转换会创建重复任务并覆盖解决人
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "该批注已转为任务");
         }
-        // 转任务会创建看板任务，要求 editor 及以上
-        Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
         if (report.getProjectId() == null) {
             // 看板任务必须归属项目；历史报告缺项目时无法转换
             throw new BusinessException(ResultCode.PARAM_ERROR);

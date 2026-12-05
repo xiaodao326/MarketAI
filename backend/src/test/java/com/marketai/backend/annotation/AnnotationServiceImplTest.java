@@ -591,6 +591,8 @@ class AnnotationServiceImplTest {
     void convertRejectsAlreadyConvertedAnnotation() throws Exception {
         Annotation converted = annotationWithSelectionText("选中文本", "converted_to_task");
         when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(converted);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR))
+                .thenReturn(reportWithProject("报告标题"));
 
         assertThatThrownBy(() -> service.convertToTask(USER_ID, ANNOTATION_ID))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
