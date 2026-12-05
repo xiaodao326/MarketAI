@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -143,6 +144,34 @@ class AnnotationAiServiceImplTest {
         assertThat(cacheCaptor.getValue().getModifiedBlockContent()).isEqualTo("<p>补充后的正文</p>");
         assertThat(cacheCaptor.getValue().getBlockId()).isEqualTo("block-a");
         assertThat(cacheCaptor.getValue().getCreatedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("缓存写入失败仍返回建议与 AI 评论且不重复插入")
+    void suggestCacheFailureStillReturnsSuggestion() {
+        stubManualContext();
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+        when(llmFactory.getProvider()).thenReturn(provider);
+        when(provider.chatStructured(any(ChatRequest.class), eq(AnnotationAiResult.class)))
+                .thenReturn(result(true, "已达成共识", "建议补充数据", "<p>补充后的正文</p>"));
+        AnnotationCommentVO aiComment = AnnotationCommentVO.builder()
+                .id(COMMENT_ID + 2)
+                .annotationId(ANNOTATION_ID)
+                .content("建议补充数据")
+                .aiGenerated(true)
+                .build();
+        when(annotationCommentService.createAiComment(USER_ID, ANNOTATION_ID, "建议补充数据"))
+                .thenReturn(aiComment);
+        doThrow(new RuntimeException("Redis 连接失败"))
+                .when(suggestionCache).save(eq(ANNOTATION_ID), any(CachedSuggestion.class));
+
+        AiSuggestionVO vo = service.suggest(USER_ID, ANNOTATION_ID);
+
+        assertThat(vo.getSuggestion()).isEqualTo("建议补充数据");
+        assertThat(vo.getModifiedBlockContent()).isEqualTo("<p>补充后的正文</p>");
+        assertThat(vo.getComment()).isSameAs(aiComment);
+        // 缓存失败不应触发重试或二次插入 AI 评论
+        verify(annotationCommentService).createAiComment(USER_ID, ANNOTATION_ID, "建议补充数据");
     }
 
     @Test

@@ -170,16 +170,21 @@ public class AnnotationAiServiceImpl implements AnnotationAiService {
     }
 
     /**
-     * 建议缓存不参与业务事务；写入失败不影响已经生成的评论。
+     * 建议缓存不参与业务事务；写入失败只记日志，不影响已经生成的评论与建议。
+     * <p>apply 时读不到缓存会返回 7017，用户可重新生成建议。</p>
      */
     private void saveSuggestion(Long annotationId, String blockId, String suggestion,
                                 String modifiedContent) {
-        suggestionCache.save(annotationId, CachedSuggestion.builder()
-                .suggestion(suggestion)
-                .modifiedBlockContent(modifiedContent)
-                .blockId(blockId)
-                .createdAt(LocalDateTime.now())
-                .build());
+        try {
+            suggestionCache.save(annotationId, CachedSuggestion.builder()
+                    .suggestion(suggestion)
+                    .modifiedBlockContent(modifiedContent)
+                    .blockId(blockId)
+                    .createdAt(LocalDateTime.now())
+                    .build());
+        } catch (Exception e) {
+            log.warn("AI 建议缓存写入失败: annotationId={}, 原因={}", annotationId, e.getMessage(), e);
+        }
     }
 
     /**
