@@ -107,7 +107,7 @@ const createdText = computed(() => {
       </div>
       <!-- 内容已经 marked 解析与 DOMPurify 净化，@ 高亮在净化后的文本节点上完成 -->
       <div
-        class="comment-markdown mt-1 text-sm leading-relaxed text-neutral-700 dark:text-neutral-300"
+        class="comment-markdown mt-1 break-words text-sm leading-relaxed text-neutral-700 dark:text-neutral-300"
         v-html="renderedContent"
       />
     </div>

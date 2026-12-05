@@ -321,6 +321,9 @@ erDiagram
 | `report_templates` | ~100 | 系统级报告模板与内置模板 |
 | `report_export_tasks` | ~100K | 报告导出任务、快照与 7 天下载 token |
 | `report_share_access_logs` | ~1M | 分享链接访问日志（IP/UA/referer/结果） |
+| `board_tasks` | ~500K | 团队项目看板任务（四状态、排序值与关联资源） |
+| `board_comments` | ~2M | 看板任务评论（Markdown 原文与 @ 提及用户） |
+| `activity_logs` | ~5M | 团队活动流（看板写操作异步落库） |
 
 ## 团队协作表
 
@@ -380,6 +383,67 @@ erDiagram
 - 新建项目/报告自动写入当前团队；列表按 `team_id` 过滤，跨团队资源返回 `8002`。
 
 > **`alert_rules` 不存在**：仓库当前没有告警规则表，团队迁移脚本不创建它。未来新增告警能力时必须带 `team_id NOT NULL` 并复用 `TeamAccessService`。
+
+## 团队看板表（2026-12-05）
+
+看板任务按 `team_id + project_id` 归属，均受当前团队上下文与 `TeamAccessService` 校验。四状态固定为 `todo / in_progress / review / done`；同一项目同一状态内按 `position ASC, id ASC` 排序。
+
+### `board_tasks`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 任务主键 |
+| team_id | BIGINT | NOT NULL, FK → `teams(id)` ON DELETE CASCADE | 所属团队 |
+| project_id | BIGINT | NOT NULL, FK → `projects(id)` ON DELETE CASCADE | 所属项目 |
+| parent_task_id | BIGINT | NULL, FK → `board_tasks(id)` ON DELETE SET NULL | 父任务；仅允许一层父子关系，删除父任务时子任务解绑 |
+| title | VARCHAR(200) | NOT NULL | 任务标题 |
+| description | TEXT | NULL | 任务描述，前端 TipTap 输出的 HTML |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'todo' | `todo` / `in_progress` / `review` / `done` |
+| category | VARCHAR(30) | NOT NULL DEFAULT 'research' | `research` / `competitor` / `persona` / `strategy` / `report` / `tech` / `custom` |
+| priority | VARCHAR(20) | NOT NULL DEFAULT 'normal' | `low` / `normal` / `high` / `urgent` |
+| assignee_id | BIGINT | NULL, FK → `users(id)` ON DELETE SET NULL | 负责人，必须是团队 active 成员 |
+| created_by_user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE RESTRICT | 创建者 |
+| due_date | DATE | NULL | 截止日期 |
+| position | INT | NOT NULL DEFAULT 0 | 同项目同状态内升序；步长 1000，间隙不足时服务端重排 |
+| ai_assisted | TINYINT(1) | NOT NULL DEFAULT 0 | 是否 AI 辅助生成 |
+| related_report_id | BIGINT | NULL, FK → `reports(id)` ON DELETE SET NULL | 关联报告，需同团队 |
+| related_persona_id | BIGINT | NULL, FK → `personas(id)` ON DELETE SET NULL | 关联用户画像，需属于该项目 |
+| related_competitor_id | BIGINT | NULL, FK → `competitors(id)` ON DELETE SET NULL | 关联竞品，需属于该项目 |
+| completed_at | DATETIME | NULL | `status=done` 时写入，移出 done 时清空 |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP / ON UPDATE | |
+
+索引 `idx_board_tasks_project_status_position (project_id, status, position)`、`idx_board_tasks_team_status (team_id, status)`、`idx_board_tasks_assignee (assignee_id)`、`idx_board_tasks_parent (parent_task_id)`、`idx_board_tasks_related_report (related_report_id)`；外键 `fk_board_tasks_team/project/parent/assignee/created_by/related_report/related_persona/related_competitor`。
+
+### `board_comments`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 评论主键 |
+| task_id | BIGINT | NOT NULL, FK → `board_tasks(id)` ON DELETE CASCADE | 所属任务 |
+| user_id | BIGINT | NOT NULL, FK → `users(id)` ON DELETE RESTRICT | 评论者 |
+| content | TEXT | NOT NULL | Markdown 原文（1–5000 字符） |
+| mentioned_users | JSON | NULL | 被提及用户 ID 数组，如 `[3,7]` |
+| created_at / updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP / ON UPDATE | |
+
+索引 `idx_board_comments_task_created (task_id, created_at)`；外键 `fk_board_comments_task`、`fk_board_comments_user`。
+
+### `activity_logs`
+
+| 列 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | BIGINT | PK AUTO_INCREMENT | 活动主键 |
+| team_id | BIGINT | NOT NULL, FK → `teams(id)` ON DELETE CASCADE | 所属团队 |
+| user_id | BIGINT | NULL, FK → `users(id)` ON DELETE SET NULL | 操作者；系统/AI 活动为 NULL |
+| actor_type | VARCHAR(20) | NOT NULL | `user` / `ai` / `system` |
+| action | VARCHAR(50) | NOT NULL | `created` / `updated` / `moved` / `commented` / `completed` / `assigned` / `deleted` / `mentioned` |
+| entity_type | VARCHAR(50) | NOT NULL | 实体类型；本阶段为 `task` |
+| entity_id | BIGINT | NOT NULL | 实体 ID |
+| metadata | JSON | NULL | 变更详情，如 `{title,oldStatus,newStatus,oldIndex,newIndex}` |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 活动时间 |
+
+索引 `idx_activity_logs_team_created (team_id, created_at)`、`idx_activity_logs_entity (entity_type, entity_id)`；外键 `fk_activity_logs_team`、`fk_activity_logs_user`。
+
+> 迁移脚本：`db/migrations/2026-12-05-kanban-board.sql`（三张表，`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境关闭 `spring.sql.init`，升级时必须手动执行。全新环境由 `db/init.sql` 建表。
 
 ## 报告系统表（Phase 3）
 
@@ -529,6 +593,12 @@ erDiagram
 | `report_export_tasks` | `idx_report_export_report` | 按报告查询导出任务 |
 | `report_share_access_logs` | `idx_share_log_report_created` | 所有者分页查看访问日志 |
 | `report_share_access_logs` | `idx_share_log_token_created` | 按分享链接统计访问 |
+| `board_tasks` | `idx_board_tasks_project_status_position` | 看板按项目/状态加载并按 position 排序 |
+| `board_tasks` | `idx_board_tasks_team_status` + `idx_board_tasks_assignee` | 团队任务统计与负责人筛选 |
+| `board_tasks` | `idx_board_tasks_parent` | 子任务计数与解绑 |
+| `board_comments` | `idx_board_comments_task_created` | 任务评论升序列表与评论数聚合 |
+| `activity_logs` | `idx_activity_logs_team_created` | 团队活动流时间倒序游标分页 |
+| `activity_logs` | `idx_activity_logs_entity` | 单任务活动历史 |
 
 > 升级旧库时，`uk_trend_data` 建索引前会先按 `(project_id, LEFT(keyword,50), source, metric_type, data_date)` 删除重复行（保留 id 最小的一条），迁移脚本见 `db/migrations/2026-12-01-multi-datasource.sql`。
 >
@@ -539,6 +609,8 @@ erDiagram
 > 报告导出任务与分享访问日志见 `db/migrations/2026-12-04-report-export-share.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境关闭了 `spring.sql.init`，升级时必须手动执行。
 >
 > 团队协作三张表与 `projects.team_id` / `reports.team_id` 见 `db/migrations/2026-12-04-team-collaboration.sql`。脚本按 `CREATE TABLE IF NOT EXISTS → 加 nullable team_id → 默认团队与回填 → MODIFY NOT NULL → 索引/外键` 顺序执行，通过 `INFORMATION_SCHEMA` 判断实现幂等；**`team_id` 最终为 `NOT NULL`，升级时必须在启动新版后端前执行，并先备份数据库**。
+>
+> 团队看板三张表（`board_tasks` / `board_comments` / `activity_logs`）见 `db/migrations/2026-12-05-kanban-board.sql`（`CREATE TABLE IF NOT EXISTS`，可重复执行）；生产环境同样需手动执行。
 
 ## JSON 列说明
 
@@ -560,6 +632,8 @@ Phase 1 使用 MySQL JSON 类型存储动态结构:
 - `report_schedules.notification_channels` / `notification_targets` — 预留的通知渠道与目标列表
 - `report_export_tasks.report_snapshot` — 请求时的报告快照（`projectId/title/description/coverConfig/settings/blocks/version`），worker 只读快照，导出期间的编辑不影响正在生成的文件
 - `report_export_tasks.options` — `{"showDataSources":true,"showCharts":true,"showLogo":true,"includeRawAppendix":false}`
+- `board_comments.mentioned_users` — 用户 ID 数组，如 `[3,7]`；作者自己不会被写入
+- `activity_logs.metadata` — 活动详情对象，如 `{"title":"梳理竞品定价","oldStatus":"todo","newStatus":"done","oldIndex":2,"newIndex":0}`
 
 **注意**: 使用 MyBatis-Plus 的 `JacksonTypeHandler` 序列化 JSON 列时, Mapper 必须配置 `@TableName(autoResultMap = true)` + `@TableField(typeHandler = JacksonTypeHandler.class)`, 否则 SELECT 查询中 JSON 字段返回 null。
 

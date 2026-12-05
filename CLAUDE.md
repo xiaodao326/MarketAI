@@ -63,7 +63,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 
 - 所有接口返回 `Result<T>`：成功时 **`code=0`**（不是 200），另有 `message`、`data`。
 - 业务异常由 `GlobalExceptionHandler` 转成 HTTP 200 + 非 0 `code`；只有 Spring Security 的未认证/无权限会走真正的 HTTP 401/403。
-- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告、8xxx 团队协作；通用码 400/401/403/404/429/500。
+- `ResultCode` 按模块分段：1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告、8xxx 团队协作与看板；通用码 400/401/403/404/429/500。
 - 新增业务错误应加到 `ResultCode`，通过 `BusinessException` 抛出，不要在 Controller 里手拼错误响应。
 
 ### 认证
@@ -164,6 +164,18 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - 前端：`stores/team.ts` 持久化 `marketai_team` / `marketai_team_id`，`request.ts` 给所有 v1/v2 请求附加 `X-Team-Id`；`/team/settings` 与 `/invitation/accept` 路由；切换团队先 confirm，调用 `/switch` 后若在 `/projects/:id` 或 `/reports/:id` 跳 `/dashboard`，否则 `window.location.reload()`（URL 不变）。请求返回 8002/8010 时清团队 localStorage 并回工作台。
 - 邀请配置：`TeamProperties` 默认值，环境变量为 `MARKETAI_TEAM_INVITE_BASE_URL`、`MARKETAI_TEAM_INVITATION_EXPIRY_DAYS`、`MARKETAI_TEAM_FROM_ADDRESS`；SMTP 走标准 `SPRING_MAIL_*`，未配置时 `InvitationMailService` 只记日志、不阻塞邀请。
 - 已有库必须先执行 `db/migrations/2026-12-04-team-collaboration.sql`（顺序：建表 → nullable team_id → 默认团队/回填 → NOT NULL → 索引外键；幂等）。`alert_rules` 表不存在，本阶段不创建；品牌配置只存不用；团队删除/所有权转让、viewer 评论未实现。
+
+### 团队看板（2026-12-05）
+
+- 三张表：`board_tasks`（`team_id` + `project_id` 归属，四状态 `todo/in_progress/review/done`，分类/优先级/负责人/截止日期/position/AI 辅助标记/关联报告·画像·竞品/父子任务）、`board_comments`（Markdown 原文，`mentioned_users` JSON 数组）、`activity_logs`（`actor_type=user/ai/system`、`action`、`entity_type/entity_id`、JSON `metadata`）。代码集中在 `com.marketai.backend.board`（controller/dto/vo/entity/mapper/service/event/listener/ws）。
+- 8 个接口：`GET|POST /api/v2/board/tasks`、`PUT|DELETE /api/v2/board/tasks/{id}`、`PUT /api/v2/board/tasks/{id}/move`、`GET|POST /api/v2/board/tasks/{id}/comments`、`GET /api/v2/activities`。全部返回 `Result<T>`；成功 `code=0`，业务失败仍是 HTTP 200 + 8xxx（不要写真实 403）。
+- 权限：查看任务/评论/活动流至少 viewer；创建/更新/移动/删除任务、发表评论至少 editor。任务与项目必须属于当前团队；`assigneeId` 必须是团队 active 成员；关联报告需同团队、关联画像/竞品需属于该项目；父任务必须同项目且只允许一层。错误码 `8014 BOARD_TASK_NOT_FOUND`、`8015 BOARD_TASK_CONFLICT`（move 的 `oldStatus/oldPosition` 与库中值不一致）。
+- position 策略：新建任务为同列 `max(position)+1000`（空列 1000）；移动插入中间取前后邻任务 position 的中值；整数间隙耗尽（中值不再大于前值）时在同一事务内把目标列按 1000 步长重排，并返回 `rebalanced=true`，前端静默重拉。排序统一 `position ASC, id ASC`。
+- WebSocket：`/ws/board/{projectId}?token=<JWT>`（`WebSocketConfig` 注册，`BoardHandshakeInterceptor` 复用 `WebSocketAuthInterceptor` 的 userId 并校验项目所属团队的 active 成员）。消息类型 `task_created`、`task_updated`、`task_moved`、`task_deleted`、`comment_added`、`activity`、`mention`；广播前重新查询团队 active 成员，`mention` 只定向推送给被提及者。前端 `composables/useBoard.ts` 用 `useWebSocket` 自动重连，按 `actorId === 当前用户` 忽略自己触发的任务事件。
+- @ 提及是轻量通知：不建通知表/通知中心，实时提示走 WebSocket `mention`，留痕写入 `activity_logs`（`action=mentioned`）。评论 Markdown 由 `marked` 解析后必须经 `dompurify` 净化再 `v-html`，禁止直接渲染。
+- 活动写入：Service 发布 `BoardActivityEvent`，`BoardActivityListener` 用 `@TransactionalEventListener(AFTER_COMMIT)` + `@Async("boardAsyncExecutor")` 异步落库并广播，失败只记日志、不影响业务请求。
+- 前端：路由 `/projects/:id/board`，页面 `views/board/BoardView.vue` + `components/board/*`；lg（≥1024px）显示四列，移动端只显示当前状态列 + 底部状态 tab 且禁用拖拽（改状态走详情抽屉），详情抽屉移动端全屏。新增依赖 `marked` + `dompurify`（已在 `package.json`）。
+- 已有库必须手动执行 `db/migrations/2026-12-05-kanban-board.sql`（三张表，`CREATE TABLE IF NOT EXISTS` 幂等）；全新环境由 `db/init.sql` 建表。
 
 ### 持久化约定与坑
 

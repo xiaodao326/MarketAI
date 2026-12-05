@@ -41,7 +41,7 @@
 
 ### 业务错误码 (ResultCode)
 
-错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）、8xxx 团队协作（8001–8013）。
+错误码按模块分段：通用 400/401/403/404/429/500；1xxx 认证、2xxx 项目、3xxx 洞察、4xxx 画像、5xxx 竞品、6xxx 数据源、7xxx 报告（7001–7007 报告/模板，7008–7014 导出与分享）、8xxx 团队协作与看板（8001–8013 团队，8014–8015 看板）。
 
 ```java
 // com.marketai.backend.common.ResultCode
@@ -993,6 +993,203 @@ POST /api/v2/teams/12/invitations
 - 采集使用**项目所属团队的 owner**（`teams.owner_user_id`）的数据源配置，而不是项目创建者；创建者被移出团队后采集仍继续。
 - 项目级同步进度 WebSocket 推送给项目所属团队的 active 成员；源级聚合事件仍广播给已认证连接。
 - 自定义上传向导只加载当前团队的非归档项目；上传时后端仍按团队 + editor 校验。
+
+## 团队看板 (`/api/v2/board`、`/api/v2/activities`) — 2026-12-05
+
+基础路径 `/api/v2/board` 与 `/api/v2/activities`，全部返回 `Result<T>`，成功 `code=0`。**业务错误统一返回 HTTP 200 + 非 0 `code`（8xxx），只有 Spring Security 未认证/无权限才走真实 401/403。** 任务、项目必须属于当前团队；查看类接口最低 viewer，写操作最低 editor。
+
+### 接口列表（8 个）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/api/v2/board/tasks?projectId={id}` | viewer | 返回 `{todo:[], in_progress:[], review:[], done:[]}`，按 `position,id` 升序 |
+| POST | `/api/v2/board/tasks` | editor | 创建任务；`status/category/priority` 缺省回退 `todo/research/normal` |
+| PUT | `/api/v2/board/tasks/{id}` | editor | 全量更新；可空字段传 `null` 即清空 |
+| PUT | `/api/v2/board/tasks/{id}/move` | editor | 移动/排序；校验 `oldStatus/oldPosition`，必要时重排目标列 |
+| DELETE | `/api/v2/board/tasks/{id}` | editor | 硬删除任务与评论，子任务仅解绑父任务 |
+| POST | `/api/v2/board/tasks/{id}/comments` | editor | 创建评论，解析 `@昵称`，作者不通知自己 |
+| GET | `/api/v2/board/tasks/{id}/comments` | viewer | 按 `created_at ASC` 返回评论与提及用户 |
+| GET | `/api/v2/activities` | viewer | 团队活动流，`beforeId` 游标分页，可按 `entityType/entityId` 过滤 |
+
+### 查询看板任务
+
+```http
+GET /api/v2/board/tasks?projectId=12
+X-Team-Id: 3
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "todo": [
+      {
+        "id": 101,
+        "projectId": 12,
+        "parentTaskId": null,
+        "title": "梳理竞品定价策略",
+        "description": "<p>对比三家竞品的定价</p>",
+        "status": "todo",
+        "category": "competitor",
+        "priority": "high",
+        "assignee": { "id": 7, "nickname": "小明", "avatarUrl": null },
+        "createdBy": { "id": 3, "nickname": "小红", "avatarUrl": null },
+        "dueDate": "2026-12-10",
+        "position": 1000,
+        "aiAssisted": false,
+        "relatedReportId": null,
+        "relatedPersonaId": null,
+        "relatedCompetitorId": 5,
+        "completedAt": null,
+        "createdAt": "2026-12-05T10:00:00",
+        "updatedAt": "2026-12-05T10:00:00",
+        "commentCount": 2,
+        "subtaskCount": 0
+      }
+    ],
+    "in_progress": [],
+    "review": [],
+    "done": []
+  }
+}
+```
+
+### 创建任务
+
+```http
+POST /api/v2/board/tasks
+{ "projectId": 12, "title": "梳理竞品定价策略", "category": "competitor", "priority": "high", "assigneeId": 7, "dueDate": "2026-12-10" }
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 101, "projectId": 12, "title": "梳理竞品定价策略", "status": "todo", "category": "competitor", "priority": "high", "position": 1000, "commentCount": 0, "subtaskCount": 0 } }
+```
+
+`projectId/title` 必填，`title` ≤ 200 字符；`assigneeId` 必须是团队 active 成员；`parentTaskId` 必须同项目且父任务自身不能有父任务。
+
+### 更新任务
+
+全量提交可编辑字段；`title/status/category/priority/aiAssisted` 必填，其余可空字段传 `null` 清空。状态变化时服务端维护 `completed_at` 并写活动。
+
+```http
+PUT /api/v2/board/tasks/101
+{ "title": "梳理竞品定价策略", "description": "<p>更新后的描述</p>", "status": "in_progress", "category": "competitor", "priority": "high", "assigneeId": 7, "dueDate": "2026-12-12", "aiAssisted": false, "parentTaskId": null, "relatedReportId": null, "relatedPersonaId": null, "relatedCompetitorId": 5 }
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 101, "status": "in_progress", "position": 1000, "completedAt": null } }
+```
+
+### 移动 / 排序任务
+
+`newPosition` 是目标列内 0 基索引；`oldStatus/oldPosition` 是任务当前持久化值，用于乐观锁。成功返回 `{ task, rebalanced }`；`rebalanced=true` 表示目标列 position 已按 1000 步长重排，前端应静默重拉。
+
+```http
+PUT /api/v2/board/tasks/101/move
+{ "newStatus": "done", "newPosition": 0, "oldStatus": "in_progress", "oldPosition": 1000 }
+```
+
+```json
+{ "code": 0, "message": "success", "data": { "task": { "id": 101, "status": "done", "position": 1000, "completedAt": "2026-12-05T11:30:00" }, "rebalanced": false } }
+```
+
+冲突（数据库当前 `status/position` 与请求旧值不一致）返回 `8015`。
+
+### 删除任务
+
+```http
+DELETE /api/v2/board/tasks/101
+```
+
+```json
+{ "code": 0, "message": "success", "data": null }
+```
+
+### 创建评论
+
+`content` 为 Markdown 原文，长度 1–5000；`@昵称` 会被解析为团队成员（昵称或邮箱前缀，忽略非成员并去重），被提及者在线时收到 `mention` WebSocket 消息。
+
+```http
+POST /api/v2/board/tasks/101/comments
+{ "content": "请 @小明 确认下定价数据 **本周五** 前。" }
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": 9001,
+    "taskId": 101,
+    "author": { "id": 3, "nickname": "小红", "avatarUrl": null },
+    "content": "请 @小明 确认下定价数据 **本周五** 前。",
+    "mentionedUsers": [{ "id": 7, "nickname": "小明", "avatarUrl": null }],
+    "createdAt": "2026-12-05T11:00:00",
+    "updatedAt": "2026-12-05T11:00:00"
+  }
+}
+```
+
+### 查询评论
+
+```http
+GET /api/v2/board/tasks/101/comments
+```
+
+```json
+{ "code": 0, "message": "success", "data": [{ "id": 9001, "taskId": 101, "author": { "id": 3, "nickname": "小红", "avatarUrl": null }, "content": "请 @小明 确认下定价数据 **本周五** 前。", "mentionedUsers": [{ "id": 7, "nickname": "小明", "avatarUrl": null }], "createdAt": "2026-12-05T11:00:00", "updatedAt": "2026-12-05T11:00:00" }] }
+```
+
+### 查询活动流
+
+`limit` 默认 20、范围 1–100；`beforeId` 传上一页最后一条的 `id`。默认按 `created_at DESC, id DESC`。
+
+```http
+GET /api/v2/activities?teamId=3&limit=20&entityType=task&entityId=101
+```
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "items": [
+      {
+        "id": 8801,
+        "teamId": 3,
+        "actorId": 3,
+        "actor": { "id": 3, "nickname": "小红", "avatarUrl": null },
+        "actorType": "user",
+        "action": "moved",
+        "entityType": "task",
+        "entityId": 101,
+        "metadata": { "title": "梳理竞品定价策略", "oldStatus": "in_progress", "newStatus": "done", "oldIndex": 0, "newIndex": 0 },
+        "createdAt": "2026-12-05T11:30:00"
+      }
+    ],
+    "hasMore": false
+  }
+}
+```
+
+### 实时协作 WebSocket
+
+端点 `ws://{host}/ws/board/{projectId}?token=<JWT>`（生产为 `wss`）。握手阶段校验 JWT、项目存在且当前用户是项目所属团队 active 成员；广播前再按团队 active 成员过滤。
+
+| 消息类型 | 说明 |
+|---|---|
+| `task_created` / `task_updated` / `task_moved` / `task_deleted` | `data` 为任务 VO（删除为 `{taskId}`），附 `activity`；前端按 `actorId === 当前用户` 忽略自己触发的任务事件 |
+| `comment_added` | `data` 为评论 VO，用于评论数 +1 |
+| `activity` | 活动流新条目，含解析后的 `metadata` |
+| `mention` | 仅定向发送给被提及用户，`data` 含 `taskId/title`，不落通知表 |
+
+### 看板错误码
+
+| 码 | 名称 | 消息 |
+|---|---|---|
+| 8014 | `BOARD_TASK_NOT_FOUND` | 看板任务不存在 |
+| 8015 | `BOARD_TASK_CONFLICT` | 任务已被其他成员移动，请刷新后重试 |
 
 ## 分页规范
 

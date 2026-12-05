@@ -9,9 +9,12 @@ const props = withDefaults(
   defineProps<{
     status: BoardStatus
     label: string
+    /** 是否允许编辑（显示新增按钮、可拖拽） */
     editable?: boolean
+    /** 移动端关闭拖拽，改由详情抽屉修改状态 */
+    draggable?: boolean
   }>(),
-  { editable: true },
+  { editable: true, draggable: true },
 )
 
 const tasks = defineModel<BoardTask[]>('tasks', { required: true })
@@ -77,13 +80,13 @@ function handleEnd(event: SortableEvent): void {
         v-if="!tasks.length"
         class="pointer-events-none absolute inset-2 flex items-center justify-center rounded-lg border-2 border-dashed border-[color:var(--color-border)] text-xs text-neutral-400"
       >
-        拖拽任务到这里
+        {{ editable && draggable ? '拖拽任务到这里' : '暂无任务' }}
       </div>
       <VueDraggable
         v-model="tasks"
         group="board"
         :animation="150"
-        :disabled="!editable"
+        :disabled="!editable || !draggable"
         ghost-class="opacity-40"
         chosen-class="ring-2 ring-brand-400"
         drag-class="rotate-2 scale-105 opacity-80 shadow-2xl"

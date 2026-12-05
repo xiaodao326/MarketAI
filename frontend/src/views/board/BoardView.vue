@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useMediaQuery } from '@vueuse/core'
 import { useProjectStore } from '@/stores/project'
 import { useBoard } from '@/composables/useBoard'
 import { usePermission } from '@/composables/usePermission'
@@ -58,6 +59,9 @@ const COLUMN_META: ColumnMeta[] = [
 
 /** 移动端当前展示的单列 */
 const activeStatus = ref<BoardStatus>('todo')
+
+/** lg（≥1024px）及以上显示四列；移动端只渲染当前状态列并禁用拖拽 */
+const isDesktop = useMediaQuery('(min-width: 1024px)')
 
 const totalTasks = computed(() =>
   COLUMN_META.reduce((sum, col) => sum + columns.value[col.status].length, 0),
@@ -262,23 +266,22 @@ onBeforeUnmount(() => {
 
     <!-- 四列看板（lg）/ 单列 + 底部 tab（移动端） -->
     <div v-else class="grid grid-cols-1 items-start gap-4 lg:grid-cols-4">
-      <div
-        v-for="col in COLUMN_META"
-        :key="col.status"
-        :class="[activeStatus === col.status ? 'block' : 'hidden', 'lg:block']"
-      >
-        <BoardColumn
-          :status="col.status"
-          :label="col.label"
-          :tasks="columns[col.status]"
-          :editable="canEditContent"
-          @update:tasks="setColumn(col.status, $event)"
-          @add="openCreate"
-          @open="openTask"
-          @start="handleDragStart"
-          @move="handleMove"
-        />
-      </div>
+      <template v-for="col in COLUMN_META" :key="col.status">
+        <div v-if="isDesktop || activeStatus === col.status">
+          <BoardColumn
+            :status="col.status"
+            :label="col.label"
+            :tasks="columns[col.status]"
+            :editable="canEditContent"
+            :draggable="isDesktop"
+            @update:tasks="setColumn(col.status, $event)"
+            @add="openCreate"
+            @open="openTask"
+            @start="handleDragStart"
+            @move="handleMove"
+          />
+        </div>
+      </template>
     </div>
 
     <!-- 移动端底部状态 tab -->
@@ -287,6 +290,7 @@ onBeforeUnmount(() => {
         v-for="col in COLUMN_META"
         :key="col.status"
         type="button"
+        :aria-current="activeStatus === col.status ? 'page' : undefined"
         :class="[
           'flex flex-1 flex-col items-center gap-0.5 py-2.5 text-xs transition-colors',
           activeStatus === col.status
@@ -296,7 +300,16 @@ onBeforeUnmount(() => {
         @click="activeStatus = col.status"
       >
         <span>{{ col.label }}</span>
-        <span class="text-[10px] text-neutral-400">{{ columns[col.status].length }}</span>
+        <span
+          :class="[
+            'mt-0.5 rounded-full px-1.5 text-[10px]',
+            activeStatus === col.status
+              ? 'bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300'
+              : 'text-neutral-400',
+          ]"
+        >
+          {{ columns[col.status].length }}
+        </span>
       </button>
     </nav>
 
