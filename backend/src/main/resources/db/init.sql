@@ -606,3 +606,15 @@ CREATE TABLE IF NOT EXISTS `annotation_comments` (
     CONSTRAINT `fk_annotation_comments_annotation_id` FOREIGN KEY (`annotation_id`) REFERENCES `annotations`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_annotation_comments_user_id` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='批注评论表';
+
+-- ============================================================
+-- NewsNow 热榜聚合数据源
+-- 需配合 docker compose 中的 newsnow sidecar；base_url 可按环境覆盖。
+-- ============================================================
+INSERT INTO `data_sources`
+    (`code`, `name`, `category`, `enabled`, `sync_interval_hours`, `config`, `status`)
+SELECT 'newsnow', '热榜聚合', 'social', 1, 1,
+       JSON_OBJECT('base_url', 'http://localhost:4444',
+                   'platforms', 'weibo,zhihu,baidu'),
+       'warning'
+WHERE NOT EXISTS (SELECT 1 FROM `data_sources` WHERE `code` = 'newsnow');

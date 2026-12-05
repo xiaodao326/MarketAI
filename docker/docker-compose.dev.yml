@@ -45,6 +45,18 @@ services:
       timeout: 3s
       retries: 5
 
+  # 公开热榜聚合 sidecar（NewsNow，MIT）；后端通过 http://localhost:4444 访问
+  newsnow:
+    image: ghcr.io/ourongxing/newsnow:latest
+    container_name: marketai-newsnow-dev
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${NEWSNOW_JWT_SECRET:-change-me-newsnow-secret}
+      INIT_TABLE: "true"
+      ENABLE_CACHE: "true"
+    ports:
+      - "4444:4444"
+
 volumes:
   mysql_dev_data:
   redis_dev_data:

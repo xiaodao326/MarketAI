@@ -16,6 +16,15 @@
           AND data_date BETWEEN #{startDate} AND #{endDate}
     </select>
 
+    <!-- 跨数据源汇总同一指标（社媒讨论 = 微博 + 知乎/百度热榜聚合） -->
+    <select id="sumMetric" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(value), 0)
+        FROM trend_data
+        WHERE project_id = #{projectId}
+          AND metric_type = #{metricType}
+          AND data_date BETWEEN #{startDate} AND #{endDate}
+    </select>
+
     <!-- 活跃关键词数 (项目+时间段内出现过的去重关键词数量) -->
     <select id="countDistinctKeywords" resultType="long">
         SELECT COUNT(DISTINCT keyword)

@@ -18,6 +18,12 @@ public interface DashboardMapper {
                         @Param("startDate") LocalDate startDate,
                         @Param("endDate") LocalDate endDate);
 
+    /** 跨所有数据源汇总某个指标（例如微博热榜 + NewsNow 热榜的 social_mentions）。 */
+    BigDecimal sumMetric(@Param("projectId") Long projectId,
+                         @Param("metricType") String metricType,
+                         @Param("startDate") LocalDate startDate,
+                         @Param("endDate") LocalDate endDate);
+
     long countDistinctKeywords(@Param("projectId") Long projectId,
                                @Param("startDate") LocalDate startDate,
                                @Param("endDate") LocalDate endDate);

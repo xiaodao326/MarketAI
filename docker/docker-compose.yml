@@ -52,6 +52,18 @@ services:
     networks:
       - marketai-net
 
+  # 公开热榜聚合 sidecar（NewsNow，MIT）。仅供 backend 内网访问，不对外发布端口。
+  newsnow:
+    image: ghcr.io/ourongxing/newsnow:latest
+    container_name: marketai-newsnow
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${NEWSNOW_JWT_SECRET:-change-me-newsnow-secret}
+      INIT_TABLE: "true"
+      ENABLE_CACHE: "true"
+    networks:
+      - marketai-net
+
   backend:
     build:
       context: ../backend
@@ -74,6 +86,8 @@ services:
       GOOGLE_TRENDS_API_KEY: ${GOOGLE_TRENDS_API_KEY:-}
       TWITTER_API_KEY: ${TWITTER_API_KEY:-}
       G2_API_KEY: ${G2_API_KEY:-}
+      # NewsNow 热榜聚合 sidecar；容器内通过服务名访问
+      MARKETAI_NEWSNOW_BASE_URL: ${MARKETAI_NEWSNOW_BASE_URL:-http://newsnow:4444}
       # 导出文件目录使用命名卷持久化，容器重启/重建后文件仍可下载
       MARKETAI_EXPORT_STORAGE_DIR: /app/exports
       MARKETAI_EXPORT_RETENTION_DAYS: ${MARKETAI_EXPORT_RETENTION_DAYS:-7}
@@ -102,6 +116,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      newsnow:
+        condition: service_started
     networks:
       - marketai-net
 

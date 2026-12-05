@@ -76,8 +76,9 @@ public class DashboardServiceImpl implements DashboardService {
 
         BigDecimal curSearch  = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    curStart, today);
         BigDecimal prevSearch = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    prevStart, prevEnd);
-        BigDecimal curSocial  = dashboardMapper.sumValue(projectId, "weibo",       "social_mentions", curStart, today);
-        BigDecimal prevSocial = dashboardMapper.sumValue(projectId, "weibo",       "social_mentions", prevStart, prevEnd);
+        // 社媒讨论聚合所有真实热榜来源（微博旧连接器 + NewsNow 的微博/知乎/百度热榜）
+        BigDecimal curSocial  = dashboardMapper.sumMetric(projectId, "social_mentions", curStart, today);
+        BigDecimal prevSocial = dashboardMapper.sumMetric(projectId, "social_mentions", prevStart, prevEnd);
 
         long curKw  = dashboardMapper.countDistinctKeywords(projectId, curStart, today);
         long prevKw = dashboardMapper.countDistinctKeywords(projectId, prevStart, prevEnd);
@@ -111,9 +112,13 @@ public class DashboardServiceImpl implements DashboardService {
 
         // 构建查找表: "date|source|metricType" -> 合计值
         Map<String, Long> lookup = new HashMap<>();
+        // 跨来源按日汇总: "date|metricType" -> 合计值（社媒讨论合并微博与热榜）
+        Map<String, Long> metricLookup = new HashMap<>();
         for (DailyMetricDTO dto : rawData) {
             String k = dto.getDataDate() + "|" + dto.getSource() + "|" + dto.getMetricType();
             lookup.merge(k, dto.getDailyTotal().longValue(), Long::sum);
+            String metricKey = dto.getDataDate() + "|" + dto.getMetricType();
+            metricLookup.merge(metricKey, dto.getDailyTotal().longValue(), Long::sum);
         }
 
         List<TrendSeriesVO> series = new ArrayList<>();
@@ -131,7 +136,7 @@ public class DashboardServiceImpl implements DashboardService {
             series.add(TrendSeriesVO.builder()
                 .name("社媒讨论")
                 .data(dates.stream()
-                    .map(d -> lookup.getOrDefault(d + "|weibo|social_mentions", 0L))
+                    .map(d -> metricLookup.getOrDefault(d + "|social_mentions", 0L))
                     .collect(Collectors.toList()))
                 .yaxisIndex(0).build());
         }
