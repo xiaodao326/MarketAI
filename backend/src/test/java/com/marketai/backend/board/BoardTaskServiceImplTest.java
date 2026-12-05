@@ -382,7 +382,18 @@ class BoardTaskServiceImplTest {
         assertThat(result.isRebalanced()).isFalse();
         assertThat(result.getTask().getStatus()).isEqualTo("in_progress");
         assertThat(result.getTask().getPosition()).isEqualTo(1000);
-        verify(taskMapper).updateById(moving);
+
+        // 移动任务只通过 wrapper 更新 status/position/completedAt，不写回可编辑内容字段
+        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor = updateWrapperCaptor();
+        verify(taskMapper).update(isNull(), wrapperCaptor.capture());
+        LambdaUpdateWrapper<BoardTask> wrapper = wrapperCaptor.getValue();
+        assertThat(wrapper.getSqlSet())
+                .contains("status", "position", "completed_at")
+                .doesNotContain("title", "description", "assignee_id");
+        assertThat(wrapper.getParamNameValuePairs().values())
+                .contains("in_progress", 1000)
+                .containsNull();
+        verify(taskMapper, never()).updateById(any());
     }
 
     @Test
@@ -434,21 +445,24 @@ class BoardTaskServiceImplTest {
         assertThat(result.isRebalanced()).isTrue();
         assertThat(result.getTask().getPosition()).isEqualTo(2000);
 
-        // 兄弟任务只通过 wrapper 更新 position，不能走会覆盖全字段的 updateById
-        verify(taskMapper, never()).updateById(prev);
-        verify(taskMapper, never()).updateById(next);
-        verify(taskMapper, times(1)).updateById(moving);
+        // 全列都通过 wrapper 更新，任何一行都不能走会覆盖全字段的 updateById
+        verify(taskMapper, never()).updateById(any());
 
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor =
-                ArgumentCaptor.forClass((Class) LambdaUpdateWrapper.class);
-        verify(taskMapper, times(2)).update(isNull(), wrapperCaptor.capture());
-        assertThat(wrapperCaptor.getAllValues())
+        ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> wrapperCaptor = updateWrapperCaptor();
+        verify(taskMapper, times(3)).update(isNull(), wrapperCaptor.capture());
+        List<LambdaUpdateWrapper<BoardTask>> wrappers = wrapperCaptor.getAllValues();
+        assertThat(wrappers)
                 .allSatisfy(wrapper -> assertThat(wrapper.getSqlSet()).contains("position"));
-        assertThat(wrapperCaptor.getAllValues().get(0).getParamNameValuePairs().values())
-                .containsExactly(1000);
-        assertThat(wrapperCaptor.getAllValues().get(1).getParamNameValuePairs().values())
-                .containsExactly(3000);
+        // 兄弟任务只写 position
+        assertThat(wrappers.get(0).getParamNameValuePairs().values()).containsExactly(1000);
+        assertThat(wrappers.get(1).getParamNameValuePairs().values()).containsExactly(3000);
+        // 移动任务只写 status/position/completedAt
+        assertThat(wrappers.get(2).getSqlSet())
+                .contains("status", "completed_at")
+                .doesNotContain("title", "description", "assignee_id");
+        assertThat(wrappers.get(2).getParamNameValuePairs().values())
+                .contains("in_progress", 2000)
+                .containsNull();
     }
 
     @Test
@@ -575,6 +589,11 @@ class BoardTaskServiceImplTest {
         request.setTitle("新任务");
         request.setStatus(status);
         return request;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static ArgumentCaptor<LambdaUpdateWrapper<BoardTask>> updateWrapperCaptor() {
+        return ArgumentCaptor.forClass((Class) LambdaUpdateWrapper.class);
     }
 
     private MoveBoardTaskRequest moveRequest(String newStatus, int newPosition,

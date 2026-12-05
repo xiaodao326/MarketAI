@@ -330,7 +330,7 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                 int newPosition = (i + 1) * POSITION_STEP;
                 columnTask.setPosition(newPosition);
                 if (Objects.equals(columnTask.getId(), task.getId())) {
-                    // 移动任务稍后按实体更新，需要同时写入 status/completedAt
+                    // 移动任务在循环结束后统一按 wrapper 更新 status/position/completedAt
                     continue;
                 }
                 // 兄弟任务只更新 position：避免把读取到的旧字段与原 updated_at 写回，
@@ -339,10 +339,10 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                         .eq(BoardTask::getId, columnTask.getId())
                         .set(BoardTask::getPosition, newPosition));
             }
-            taskMapper.updateById(task);
+            updateMovedTask(task);
         } else {
             task.setPosition(targetPosition);
-            taskMapper.updateById(task);
+            updateMovedTask(task);
         }
 
         BoardTaskVO vo = toVO(task);
@@ -452,6 +452,19 @@ public class BoardTaskServiceImpl implements BoardTaskService {
                 .last("LIMIT 1"));
         int max = last == null || last.getPosition() == null ? 0 : last.getPosition();
         return max + POSITION_STEP;
+    }
+
+    /**
+     * 更新移动任务：只写 status/position/completedAt。
+     * <p>不使用 updateById，避免把读取任务时的旧 title/description/assignee 与原 updated_at
+     * 写回，静默覆盖他人期间对同一任务的修改。completedAt 显式 set(null) 才能清空。</p>
+     */
+    private void updateMovedTask(BoardTask task) {
+        taskMapper.update(null, new LambdaUpdateWrapper<BoardTask>()
+                .eq(BoardTask::getId, task.getId())
+                .set(BoardTask::getStatus, task.getStatus())
+                .set(BoardTask::getPosition, task.getPosition())
+                .set(BoardTask::getCompletedAt, task.getCompletedAt()));
     }
 
     /**
