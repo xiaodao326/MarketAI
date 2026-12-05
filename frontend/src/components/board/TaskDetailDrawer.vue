@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
@@ -93,6 +93,13 @@ const descriptionHtml = ref(props.task?.description ?? '')
 const savingIndicator = ref(false)
 const visible = ref(true)
 
+/**
+ * 用户实际修改过的字段集合。
+ * 保存时未触碰的字段一律使用最新 props.task 值，避免抽屉里的旧快照
+ * 在远端已移动/改派后把对方改动覆盖回去。
+ */
+const touched = new Set<string>()
+
 let closing = false
 
 // TipTap v3 用 undoRedo 关闭内置历史，与报告编辑器保持一致
@@ -102,9 +109,43 @@ const editor = useEditor({
   editable: canEditContent.value,
   onUpdate: ({ editor: instance }) => {
     descriptionHtml.value = instance.getHTML()
+    touched.add('description')
     scheduleDescriptionSave()
   },
 })
+
+/**
+ * 用最新的服务端任务回灌表单与编辑器。
+ * 仅在用户没有未保存修改时调用；TipTap 关闭 emitUpdate，避免回灌再次触发保存。
+ */
+function hydrate(task: BoardTask): void {
+  form.title = task.title
+  form.status = task.status
+  form.category = task.category
+  form.priority = task.priority
+  form.assigneeId = task.assignee?.id ?? null
+  form.dueDate = task.dueDate ?? ''
+  form.aiAssisted = task.aiAssisted
+  form.relatedReportId = task.relatedReportId
+  form.relatedPersonaId = task.relatedPersonaId
+  form.relatedCompetitorId = task.relatedCompetitorId
+  savedTitle.value = task.title
+  descriptionHtml.value = task.description ?? ''
+  const nextContent = task.description ?? ''
+  if (editor.value && editor.value.getHTML() !== nextContent) {
+    editor.value.commands.setContent(nextContent, { emitUpdate: false })
+  }
+}
+
+watch(
+  () => props.task,
+  (task) => {
+    if (!task) return
+    // 有未保存修改时不覆盖用户正在编辑的输入
+    if (touched.size > 0) return
+    hydrate(task)
+  },
+)
 
 /** TipTap 空文档会返回 <p></p>，空内容按 null 提交以便清空描述 */
 function normalizeDescription(html: string): string | null {
@@ -124,20 +165,35 @@ function buildPayload(): UpdateBoardTaskPayload | null {
   if (!task) return null
   const title = form.title.trim()
   if (!title) return null
+  // 未触碰的字段取服务端最新任务值；只有用户实际改过的字段才使用本地表单值
   return {
-    title,
-    description: normalizeDescription(descriptionHtml.value),
-    status: form.status,
-    category: form.category,
-    priority: form.priority,
-    assigneeId: form.assigneeId,
-    dueDate: form.dueDate || null,
-    aiAssisted: form.aiAssisted,
+    title: touched.has('title') ? title : task.title,
+    description: touched.has('description')
+      ? normalizeDescription(descriptionHtml.value)
+      : task.description,
+    status: touched.has('status') ? form.status : task.status,
+    category: touched.has('category') ? form.category : task.category,
+    priority: touched.has('priority') ? form.priority : task.priority,
+    assigneeId: touched.has('assigneeId') ? form.assigneeId : (task.assignee?.id ?? null),
+    dueDate: touched.has('dueDate') ? form.dueDate || null : task.dueDate,
+    aiAssisted: touched.has('aiAssisted') ? form.aiAssisted : task.aiAssisted,
     parentTaskId: task.parentTaskId,
-    relatedReportId: form.relatedReportId,
-    relatedPersonaId: form.relatedPersonaId,
-    relatedCompetitorId: form.relatedCompetitorId,
+    relatedReportId: touched.has('relatedReportId')
+      ? form.relatedReportId
+      : task.relatedReportId,
+    relatedPersonaId: touched.has('relatedPersonaId')
+      ? form.relatedPersonaId
+      : task.relatedPersonaId,
+    relatedCompetitorId: touched.has('relatedCompetitorId')
+      ? form.relatedCompetitorId
+      : task.relatedCompetitorId,
   }
+}
+
+/** 标记字段为用户已修改并立即保存 */
+function handleFieldChange(field: string): void {
+  touched.add(field)
+  void persist()
 }
 
 /** 全量保存当前可编辑字段；保存期间的变更排队，完成后只再提交一次最新值 */
@@ -160,6 +216,8 @@ async function persist(): Promise<void> {
   try {
     const updated = await boardApi.updateTask(taskId, payload)
     savedTitle.value = updated.title
+    // 仍有保存期间的变更排队时保留 touched，等下一次提交成功后再清空
+    if (!pendingSave) touched.clear()
     emit('updated', updated)
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '任务保存失败')
@@ -197,7 +255,10 @@ function handleTitleBlur(): void {
     return
   }
   form.title = title
-  if (title !== savedTitle.value) void persist()
+  if (title !== savedTitle.value) {
+    touched.add('title')
+    void persist()
+  }
 }
 
 function handleTitleEnter(): void {
@@ -336,6 +397,7 @@ function requestClose(): void {
     clearTimeout(descTimer)
     descTimer = null
   }
+  if (titleDirty) touched.add('title')
   if (canEditContent.value && props.task && (titleDirty || descriptionDirty)) void persist()
   visible.value = false
   setTimeout(() => emit('close'), 180)
@@ -425,7 +487,7 @@ onBeforeUnmount(() => {
                     v-model="form.status"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('status')"
                   >
                     <option v-for="opt in STATUS_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                   </select>
@@ -436,7 +498,7 @@ onBeforeUnmount(() => {
                     v-model="form.category"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('category')"
                   >
                     <option v-for="opt in CATEGORY_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                   </select>
@@ -447,7 +509,7 @@ onBeforeUnmount(() => {
                     v-model="form.priority"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('priority')"
                   >
                     <option v-for="opt in PRIORITY_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                   </select>
@@ -458,7 +520,7 @@ onBeforeUnmount(() => {
                     v-model="form.assigneeId"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('assigneeId')"
                   >
                     <option :value="null">未指派</option>
                     <option v-for="member in members" :key="member.id" :value="member.id">
@@ -473,7 +535,7 @@ onBeforeUnmount(() => {
                     type="date"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('dueDate')"
                   />
                 </div>
                 <div class="flex items-end">
@@ -483,7 +545,7 @@ onBeforeUnmount(() => {
                       type="checkbox"
                       :disabled="!canEditContent"
                       class="h-4 w-4 rounded border-[color:var(--color-border)] text-brand-500 focus:ring-brand-500/30"
-                      @change="persist"
+                      @change="handleFieldChange('aiAssisted')"
                     />
                     AI 辅助生成
                   </label>
@@ -547,7 +609,7 @@ onBeforeUnmount(() => {
                     v-model="form.relatedReportId"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('relatedReportId')"
                   >
                     <option :value="null">不关联</option>
                     <option v-for="report in reports" :key="report.id" :value="report.id">{{ report.title }}</option>
@@ -567,7 +629,7 @@ onBeforeUnmount(() => {
                     v-model="form.relatedPersonaId"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('relatedPersonaId')"
                   >
                     <option :value="null">不关联</option>
                     <option v-for="persona in personas" :key="persona.id" :value="persona.id">{{ persona.name }}</option>
@@ -587,7 +649,7 @@ onBeforeUnmount(() => {
                     v-model="form.relatedCompetitorId"
                     :disabled="!canEditContent"
                     class="w-full rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-3 py-2 text-sm disabled:cursor-default disabled:opacity-70"
-                    @change="persist"
+                    @change="handleFieldChange('relatedCompetitorId')"
                   >
                     <option :value="null">不关联</option>
                     <option v-for="competitor in competitors" :key="competitor.id" :value="competitor.id">

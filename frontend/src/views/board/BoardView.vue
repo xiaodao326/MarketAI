@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { useProjectStore } from '@/stores/project'
@@ -102,7 +102,16 @@ function handleMove(payload: {
 }
 
 // —— 任务详情抽屉 ——
-const selectedTask = ref<BoardTask | null>(null)
+// 只保存 id，任务对象始终从看板数据实时解析：WS 远端更新会同步到抽屉，
+// 远端子任务/任务被删除时 selectedTask 变为 null，抽屉随之关闭。
+const selectedTaskId = ref<number | null>(null)
+const selectedTask = computed<BoardTask | null>(() =>
+  selectedTaskId.value == null ? null : (findTask(selectedTaskId.value) ?? null),
+)
+
+watch(selectedTask, (task) => {
+  if (!task && selectedTaskId.value != null) selectedTaskId.value = null
+})
 
 const allTasks = computed<BoardTask[]>(() =>
   COLUMN_META.flatMap((col) => columns.value[col.status]),
@@ -126,7 +135,7 @@ const subtasks = computed<BoardTask[]>(() => {
 })
 
 function openTask(task: BoardTask): void {
-  selectedTask.value = task
+  selectedTaskId.value = task.id
 }
 
 // —— 团队活动流抽屉 ——
@@ -149,14 +158,14 @@ function handleActivitySelect(entityId: number): void {
 }
 
 function handleTaskUpdated(task: BoardTask): void {
+  // 只看板数据源，抽屉通过 selectedTask 计算属性自动指向最新对象
   applyTask(task)
-  if (selectedTask.value?.id === task.id) selectedTask.value = task
 }
 
 async function handleTaskDeleted(taskId: number): Promise<void> {
   try {
     await deleteTask(taskId)
-    selectedTask.value = null
+    selectedTaskId.value = null
     toast.success('任务已删除')
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '删除任务失败')
@@ -176,8 +185,8 @@ async function handleCreateSubtask(title: string): Promise<void> {
     })
     toast.success('子任务已创建')
     await load()
-    // load 替换了 columns，重新指向最新的父任务对象以刷新子任务计数
-    selectedTask.value = findTask(parent.id) ?? null
+    // load 替换了 columns，子任务计数由计算属性从最新列数据得出
+    selectedTaskId.value = parent.id
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '子任务创建失败')
   }
@@ -329,7 +338,7 @@ onBeforeUnmount(() => {
       :members="boardMembers"
       :subtasks="subtasks"
       :project-id="projectId"
-      @close="selectedTask = null"
+      @close="selectedTaskId = null"
       @updated="handleTaskUpdated"
       @deleted="handleTaskDeleted"
       @create-subtask="handleCreateSubtask"
