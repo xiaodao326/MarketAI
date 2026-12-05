@@ -3,8 +3,10 @@ package com.marketai.backend.annotation.controller;
 import com.marketai.backend.annotation.dto.CreateAnnotationCommentRequest;
 import com.marketai.backend.annotation.dto.CreateAnnotationRequest;
 import com.marketai.backend.annotation.dto.UpdateAnnotationRequest;
+import com.marketai.backend.annotation.service.AnnotationAiService;
 import com.marketai.backend.annotation.service.AnnotationCommentService;
 import com.marketai.backend.annotation.service.AnnotationService;
+import com.marketai.backend.annotation.vo.AiSuggestionVO;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
 import com.marketai.backend.common.BusinessException;
@@ -42,6 +44,7 @@ public class AnnotationController {
 
     private final AnnotationService annotationService;
     private final AnnotationCommentService annotationCommentService;
+    private final AnnotationAiService annotationAiService;
 
     @GetMapping("/reports/{reportId}/annotations")
     @RequireRole(Role.VIEWER)
@@ -112,6 +115,15 @@ public class AnnotationController {
         checkAuth(user);
         return Result.success(annotationCommentService.update(user.getId(), id, commentId,
                 request.getContent()));
+    }
+
+    @PostMapping("/annotations/{id}/ai-suggest")
+    @RequireRole(Role.EDITOR)
+    @Operation(summary = "生成 AI 建议", description = "调用 LLM 分析讨论并插入 AI 评论，缓存建议供应用")
+    public Result<AiSuggestionVO> aiSuggest(@AuthenticationPrincipal User user,
+                                            @PathVariable Long id) {
+        checkAuth(user);
+        return Result.success(annotationAiService.suggest(user.getId(), id));
     }
 
     @DeleteMapping("/annotations/{id}/comments/{commentId}")

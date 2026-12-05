@@ -21,6 +21,7 @@ import com.marketai.backend.common.vo.UserBriefVO;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,7 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
     private final AnnotationAccessService annotationAccessService;
     private final TeamMemberMapper teamMemberMapper;
     private final UserMapper userMapper;
+    private final ReportMapper reportMapper;
     private final AnnotationEventPublisher eventPublisher;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final MentionParser mentionParser;
@@ -117,6 +119,41 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
         applicationEventPublisher.publishEvent(AnnotationCommentCreatedEvent.builder()
                 .annotationId(annotationId)
                 .build());
+        return vo;
+    }
+
+    @Override
+    @Transactional
+    public AnnotationCommentVO createAiComment(Long userId, Long annotationId, String content) {
+        Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
+        String normalized = content == null ? "" : content.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        // 评论列长度为 5000；AI 输出超长时截断，避免整条建议写入失败
+        if (normalized.length() > CONTENT_MAX_LENGTH) {
+            normalized = normalized.substring(0, CONTENT_MAX_LENGTH);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        AnnotationComment comment = AnnotationComment.builder()
+                .annotationId(annotationId)
+                .userId(userId)
+                .content(normalized)
+                .mentionedUsers(null)
+                .aiGenerated(true)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        commentMapper.insert(comment);
+
+        User author = userId == null ? null : userMapper.selectById(userId);
+        AnnotationCommentVO vo = toVO(comment, List.of(), Map.of(), author);
+
+        // AI 评论只广播 ai_comment_added；不发布 AnnotationCommentCreatedEvent，避免递归触发自动分析
+        Report report = reportMapper.selectById(annotation.getReportId());
+        publish(annotation, report == null ? null : report.getTeamId(), userId,
+                "ai_comment_added", vo, null);
         return vo;
     }
 

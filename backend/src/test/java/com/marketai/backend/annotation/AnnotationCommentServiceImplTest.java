@@ -19,6 +19,7 @@ import com.marketai.backend.common.vo.UserBriefVO;
 import com.marketai.backend.entity.Report;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.mapper.ReportMapper;
 import com.marketai.backend.mapper.TeamMemberMapper;
 import com.marketai.backend.mapper.UserMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +70,9 @@ class AnnotationCommentServiceImplTest {
     private UserMapper userMapper;
 
     @Mock
+    private ReportMapper reportMapper;
+
+    @Mock
     private AnnotationEventPublisher eventPublisher;
 
     @Mock
@@ -82,7 +86,7 @@ class AnnotationCommentServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new AnnotationCommentServiceImpl(commentMapper, annotationAccessService,
-                teamMemberMapper, userMapper, eventPublisher, applicationEventPublisher,
+                teamMemberMapper, userMapper, reportMapper, eventPublisher, applicationEventPublisher,
                 mentionParser, objectMapper);
     }
 
@@ -163,6 +167,32 @@ class AnnotationCommentServiceImplTest {
         verify(applicationEventPublisher).publishEvent(captor.capture());
         assertThat(captor.getValue()).isInstanceOfSatisfying(AnnotationCommentCreatedEvent.class,
                 event -> assertThat(event.getAnnotationId()).isEqualTo(ANNOTATION_ID));
+    }
+
+    @Test
+    @DisplayName("AI 评论标记 is_ai_generated 且不触发评论创建事件")
+    void createAiCommentPublishesAiEventOnly() {
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(annotation());
+        stubInsertCommentId();
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "作者", null));
+        when(reportMapper.selectById(REPORT_ID)).thenReturn(report());
+
+        AnnotationCommentVO vo = service.createAiComment(USER_ID, ANNOTATION_ID, "  建议内容  ");
+
+        ArgumentCaptor<AnnotationComment> captor = ArgumentCaptor.forClass(AnnotationComment.class);
+        verify(commentMapper).insert(captor.capture());
+        AnnotationComment inserted = captor.getValue();
+        assertThat(inserted.getContent()).isEqualTo("建议内容");
+        assertThat(inserted.getAiGenerated()).isTrue();
+        assertThat(inserted.getMentionedUsers()).isNull();
+        assertThat(vo.isAiGenerated()).isTrue();
+        assertThat(vo.getAuthor().getId()).isEqualTo(USER_ID);
+
+        ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getType()).isEqualTo("ai_comment_added");
+        // AI 评论不能再次触发自动共识分析
+        verify(applicationEventPublisher, never()).publishEvent(any());
     }
 
     @Test
