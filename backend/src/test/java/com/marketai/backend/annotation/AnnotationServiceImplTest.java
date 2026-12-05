@@ -15,6 +15,7 @@ import com.marketai.backend.annotation.mapper.AnnotationMapper;
 import com.marketai.backend.annotation.service.AnnotationAccessService;
 import com.marketai.backend.annotation.service.AnnotationCommentService;
 import com.marketai.backend.annotation.service.impl.AnnotationServiceImpl;
+import com.marketai.backend.annotation.support.AnnotationSuggestionCache;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
@@ -87,6 +88,9 @@ class AnnotationServiceImplTest {
     @Mock
     private BoardTaskService boardTaskService;
 
+    @Mock
+    private AnnotationSuggestionCache suggestionCache;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ReportBlockValidator blockValidator = new ReportBlockValidator(objectMapper);
 
@@ -96,7 +100,7 @@ class AnnotationServiceImplTest {
     void setUp() {
         service = new AnnotationServiceImpl(annotationMapper, commentMapper, userMapper,
                 annotationAccessService, annotationCommentService, blockValidator,
-                eventPublisher, boardTaskService, objectMapper);
+                eventPublisher, boardTaskService, objectMapper, suggestionCache);
     }
 
     @Test
@@ -337,6 +341,7 @@ class AnnotationServiceImplTest {
         assertThat(vo.getResolvedAt()).isNotNull();
         assertThat(vo.getUpdatedAt()).isNotNull();
         verify(annotationMapper).updateById(open);
+        verify(suggestionCache).evict(ANNOTATION_ID);
 
         ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
         verify(eventPublisher).publish(eventCaptor.capture());
@@ -360,6 +365,39 @@ class AnnotationServiceImplTest {
         assertThat(vo.getResolvedBy()).isNull();
         assertThat(vo.getResolvedAt()).isNull();
         verify(annotationMapper).updateById(resolved);
+        verify(suggestionCache).evict(ANNOTATION_ID);
+    }
+
+    @Test
+    @DisplayName("resolve 成功后清理 AI 建议缓存")
+    void resolveEvictsSuggestionCache() throws Exception {
+        Annotation open = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0), null, null);
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(open);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "创建者", null));
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+
+        AnnotationVO vo = service.resolve(USER_ID, ANNOTATION_ID);
+
+        assertThat(vo.getStatus()).isEqualTo("resolved");
+        verify(suggestionCache).evict(ANNOTATION_ID);
+    }
+
+    @Test
+    @DisplayName("resolve 不会把 converted_to_task 降级为 resolved")
+    void resolveKeepsConvertedStatus() throws Exception {
+        Annotation converted = annotation(ANNOTATION_ID, "block-a", at(10, 0, 0),
+                USER_ID, at(11, 0, 0));
+        converted.setStatus("converted_to_task");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(converted);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+        when(commentMapper.selectList(any())).thenReturn(List.of());
+
+        AnnotationVO vo = service.resolve(USER_ID, ANNOTATION_ID);
+
+        assertThat(vo.getStatus()).isEqualTo("converted_to_task");
+        verify(annotationMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
     }
 
     @Test
@@ -404,6 +442,7 @@ class AnnotationServiceImplTest {
 
         verify(commentMapper).delete(any());
         verify(annotationMapper).deleteById(ANNOTATION_ID);
+        verify(suggestionCache).evict(ANNOTATION_ID);
         ArgumentCaptor<AnnotationEvent> eventCaptor = ArgumentCaptor.forClass(AnnotationEvent.class);
         verify(eventPublisher).publish(eventCaptor.capture());
         assertThat(eventCaptor.getValue().getType()).isEqualTo("annotation_deleted");
@@ -529,6 +568,7 @@ class AnnotationServiceImplTest {
         assertThat(annotation.getResolvedByUserId()).isEqualTo(USER_ID);
         assertThat(annotation.getResolvedAt()).isNotNull();
         verify(annotationMapper).updateById(annotation);
+        verify(suggestionCache).evict(ANNOTATION_ID);
 
         assertThat(result.getAnnotation().getStatus()).isEqualTo("converted_to_task");
         assertThat(result.getAnnotation().getResolvedBy().getId()).isEqualTo(USER_ID);

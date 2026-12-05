@@ -436,6 +436,25 @@ class AnnotationAiServiceImplTest {
     }
 
     @Test
+    @DisplayName("已解决或已转任务的批注不能应用建议，返回 400")
+    void applyRejectsNonOpenAnnotation() {
+        Annotation resolved = annotation();
+        resolved.setStatus("resolved");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(resolved);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.EDITOR)).thenReturn(report());
+
+        assertApplyCode(400);
+
+        Annotation converted = annotation();
+        converted.setStatus("converted_to_task");
+        when(annotationAccessService.requireAnnotation(ANNOTATION_ID)).thenReturn(converted);
+        assertApplyCode(400);
+
+        verifyNoInteractions(suggestionCache, reportMapper, reportVersionMapper,
+                annotationMapper, annotationService, eventPublisher);
+    }
+
+    @Test
     @DisplayName("应用建议后批注置为已解决并清除缓存")
     void applyResolvesAnnotationAndEvictsCache() {
         ReportBlock block = richTextBlock("<p>旧内容</p>");

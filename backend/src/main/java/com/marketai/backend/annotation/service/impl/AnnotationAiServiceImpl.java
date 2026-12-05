@@ -131,6 +131,10 @@ public class AnnotationAiServiceImpl implements AnnotationAiService {
         Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
         // 应用建议会修改报告内容，要求 editor 及以上
         Report report = annotationAccessService.requireReport(annotation.getReportId(), Role.EDITOR);
+        // 只有待讨论的批注可以应用建议；已解决/已转任务的批注是终态
+        if (!"open".equals(annotation.getStatus())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "该批注已处理，无法应用建议");
+        }
 
         CachedSuggestion cached = suggestionCache.get(annotationId);
         if (cached == null

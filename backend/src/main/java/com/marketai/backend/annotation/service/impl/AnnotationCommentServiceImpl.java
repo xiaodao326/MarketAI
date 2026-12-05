@@ -2,7 +2,6 @@ package com.marketai.backend.annotation.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.annotation.entity.Annotation;
 import com.marketai.backend.annotation.entity.AnnotationComment;
@@ -162,17 +161,30 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
     public AnnotationCommentVO update(Long userId, Long annotationId, Long commentId, String content) {
         Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
         AnnotationComment comment = requireComment(annotationId, commentId);
+        requireNotAiGenerated(comment);
         Report report = requireModifyPermission(annotation, comment, userId);
         String normalized = normalizeContent(content);
 
+        // 内容变化后重新解析 @ 提及，保持 mentioned_users 与实际内容一致
+        List<TeamMember> members = activeMembers(report.getTeamId());
+        Set<Long> memberUserIds = new HashSet<>();
+        for (TeamMember member : members) {
+            if (member.getUserId() != null) {
+                memberUserIds.add(member.getUserId());
+            }
+        }
+        Map<Long, User> users = loadUsers(memberUserIds);
+        List<Long> mentionIds = mentionParser.parse(normalized, members, users);
+
         comment.setContent(normalized);
+        comment.setMentionedUsers(writeMentionIds(mentionIds));
         comment.setUpdatedAt(LocalDateTime.now());
         commentMapper.updateById(comment);
 
-        List<Long> mentionIds = parseMentionIds(comment.getMentionedUsers());
         // 作者信息取自评论本身，admin 代为编辑时不能把 admin 当成作者返回
-        AnnotationCommentVO vo = toVO(comment, mentionIds, loadUsers(mentionIds),
+        AnnotationCommentVO vo = toVO(comment, mentionIds, users,
                 userMapper.selectById(comment.getUserId()));
+        // 编辑不广播 mention 事件，避免重复通知；只通知评论已更新
         publish(annotation, report.getTeamId(), userId, "comment_updated", vo, null);
         return vo;
     }
@@ -182,6 +194,7 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
     public void delete(Long userId, Long annotationId, Long commentId) {
         Annotation annotation = annotationAccessService.requireAnnotation(annotationId);
         AnnotationComment comment = requireComment(annotationId, commentId);
+        requireNotAiGenerated(comment);
         Report report = requireModifyPermission(annotation, comment, userId);
 
         commentMapper.deleteById(commentId);
@@ -200,6 +213,15 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
             throw new BusinessException(ResultCode.ANNOTATION_COMMENT_NOT_FOUND);
         }
         return comment;
+    }
+
+    /**
+     * AI 生成的建议评论属于系统产物，任何用户都不能编辑或删除。
+     */
+    private void requireNotAiGenerated(AnnotationComment comment) {
+        if (Boolean.TRUE.equals(comment.getAiGenerated())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "AI 建议评论不可修改/删除");
+        }
     }
 
     /**
@@ -256,22 +278,6 @@ public class AnnotationCommentServiceImpl implements AnnotationCommentService {
             return objectMapper.writeValueAsString(ids);
         } catch (JsonProcessingException e) {
             throw new BusinessException(ResultCode.INTERNAL_ERROR);
-        }
-    }
-
-    /**
-     * 解析 mentioned_users JSON；非法内容按空列表处理。
-     */
-    private List<Long> parseMentionIds(String json) {
-        if (json == null || json.isBlank()) {
-            return List.of();
-        }
-        try {
-            List<Long> ids = objectMapper.readValue(json, new TypeReference<List<Long>>() {
-            });
-            return ids == null ? List.of() : ids;
-        } catch (JsonProcessingException e) {
-            return List.of();
         }
     }
 

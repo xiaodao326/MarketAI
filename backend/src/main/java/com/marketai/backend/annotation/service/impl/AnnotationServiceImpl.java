@@ -15,6 +15,7 @@ import com.marketai.backend.annotation.mapper.AnnotationMapper;
 import com.marketai.backend.annotation.service.AnnotationAccessService;
 import com.marketai.backend.annotation.service.AnnotationCommentService;
 import com.marketai.backend.annotation.service.AnnotationService;
+import com.marketai.backend.annotation.support.AnnotationSuggestionCache;
 import com.marketai.backend.annotation.vo.AnnotationCommentVO;
 import com.marketai.backend.annotation.vo.AnnotationSelectionVO;
 import com.marketai.backend.annotation.vo.AnnotationVO;
@@ -100,6 +101,7 @@ public class AnnotationServiceImpl implements AnnotationService {
     private final AnnotationEventPublisher eventPublisher;
     private final BoardTaskService boardTaskService;
     private final ObjectMapper objectMapper;
+    private final AnnotationSuggestionCache suggestionCache;
 
     @Override
     public List<AnnotationVO> list(Long reportId) {
@@ -264,6 +266,12 @@ public class AnnotationServiceImpl implements AnnotationService {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
 
+        // 已转任务的批注是终态：解决操作不能把它降级为 resolved
+        if (STATUS_RESOLVED.equals(normalized)
+                && STATUS_CONVERTED_TO_TASK.equals(annotation.getStatus())) {
+            return toVO(annotation, loadCommentVOs(annotationId));
+        }
+
         // 幂等：状态未变化时不重复更新，也不重复广播
         if (normalized.equals(annotation.getStatus())) {
             return toVO(annotation, loadCommentVOs(annotationId));
@@ -282,6 +290,8 @@ public class AnnotationServiceImpl implements AnnotationService {
         annotationMapper.updateById(annotation);
         // 数据库 updated_at 由 ON UPDATE 维护，响应实体显式补上当前时间
         annotation.setUpdatedAt(now);
+        // 状态变化后旧的 AI 建议不再适用，清理缓存避免继续 apply
+        suggestionCache.evict(annotationId);
 
         AnnotationVO vo = toVO(annotation, loadCommentVOs(annotationId));
         publish(report, annotation, userId, "annotation_updated", vo);
@@ -332,6 +342,8 @@ public class AnnotationServiceImpl implements AnnotationService {
         // 数据库 updated_at 由 ON UPDATE 维护，响应实体显式补上当前时间
         annotation.setUpdatedAt(now);
         annotationMapper.updateById(annotation);
+        // 已转任务，后续不能再应用该批注的 AI 建议
+        suggestionCache.evict(annotationId);
 
         AnnotationVO vo = toVO(annotation, comments);
         publish(report, annotation, userId, "annotation_updated", vo);
@@ -351,6 +363,7 @@ public class AnnotationServiceImpl implements AnnotationService {
         commentMapper.delete(new LambdaQueryWrapper<AnnotationComment>()
                 .eq(AnnotationComment::getAnnotationId, annotationId));
         annotationMapper.deleteById(annotationId);
+        suggestionCache.evict(annotationId);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", annotationId);

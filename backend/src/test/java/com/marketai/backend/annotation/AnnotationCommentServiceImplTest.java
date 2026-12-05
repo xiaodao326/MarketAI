@@ -249,6 +249,71 @@ class AnnotationCommentServiceImplTest {
     }
 
     @Test
+    @DisplayName("编辑评论会重新解析 @ 提及并写回 mentioned_users")
+    void updateReparsesMentions() throws Exception {
+        stubUpdateContext();
+        AnnotationComment comment = comment(COMMENT_ID, USER_ID, "旧内容 @张三");
+        comment.setMentionedUsers("[2]");
+        when(commentMapper.selectById(COMMENT_ID)).thenReturn(comment);
+        when(annotationAccessService.requireReport(REPORT_ID, Role.VIEWER)).thenReturn(report());
+        when(teamMemberMapper.selectList(any()))
+                .thenReturn(List.of(member(USER_ID), member(OTHER_USER_ID)));
+        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                user(USER_ID, "作者", "author@example.com"),
+                user(OTHER_USER_ID, "张三", "zhang@example.com")));
+        when(userMapper.selectById(USER_ID)).thenReturn(user(USER_ID, "作者", "author@example.com"));
+
+        AnnotationCommentVO vo = service.update(USER_ID, ANNOTATION_ID, COMMENT_ID, "@作者 新内容");
+
+        // 旧提及 @张三 已移除，新提及 @作者 写回 JSON
+        List<Long> mentioned = objectMapper.readValue(comment.getMentionedUsers(),
+                new TypeReference<List<Long>>() {
+                });
+        assertThat(mentioned).containsExactly(USER_ID);
+        assertThat(vo.getMentionedUsers()).extracting(UserBriefVO::getId).containsExactly(USER_ID);
+        verify(commentMapper).updateById(comment);
+
+        // 编辑不广播 mention，只发布 comment_updated
+        ArgumentCaptor<AnnotationEvent> captor = ArgumentCaptor.forClass(AnnotationEvent.class);
+        verify(eventPublisher).publish(captor.capture());
+        assertThat(captor.getValue().getType()).isEqualTo("comment_updated");
+    }
+
+    @Test
+    @DisplayName("AI 建议评论不可编辑")
+    void updateRejectsAiGeneratedComment() {
+        stubUpdateContext();
+        AnnotationComment aiComment = comment(COMMENT_ID, USER_ID, "AI 建议");
+        aiComment.setAiGenerated(true);
+        when(commentMapper.selectById(COMMENT_ID)).thenReturn(aiComment);
+
+        assertThatThrownBy(() -> service.update(USER_ID, ANNOTATION_ID, COMMENT_ID, "篡改建议"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).isEqualTo("AI 建议评论不可修改/删除");
+                });
+        verify(commentMapper, never()).updateById(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    @DisplayName("AI 建议评论不可删除")
+    void deleteRejectsAiGeneratedComment() {
+        stubUpdateContext();
+        AnnotationComment aiComment = comment(COMMENT_ID, USER_ID, "AI 建议");
+        aiComment.setAiGenerated(true);
+        when(commentMapper.selectById(COMMENT_ID)).thenReturn(aiComment);
+
+        assertThatThrownBy(() -> service.delete(USER_ID, ANNOTATION_ID, COMMENT_ID))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).isEqualTo("AI 建议评论不可修改/删除");
+                });
+        verify(commentMapper, never()).deleteById(COMMENT_ID);
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
     @DisplayName("作者或 admin 可删除评论")
     void deleteAllowsAuthorOrAdmin() {
         stubUpdateContext();
