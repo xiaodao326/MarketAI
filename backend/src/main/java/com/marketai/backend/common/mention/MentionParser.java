@@ -1,4 +1,4 @@
-package com.marketai.backend.board.support;
+package com.marketai.backend.common.mention;
 
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
@@ -14,14 +14,14 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 评论 @ 提及解析器。
+ * 评论 @ 提及解析器（看板与报告批注共用）。
  * <p>按团队成员构造候选 token：{@code @昵称}、{@code @邮箱}；
  * 邮箱本地部分（@ 前的部分）只有在团队内唯一时才作为候选，避免把 {@code @zhang}
  * 误判为多个 {@code zhang@...} 成员。匹配要求 token 后不能再紧跟字母、数字、
  * 下划线或邮箱字符，防止 {@code @Ann} 命中 {@code @Anna}。</p>
  */
 @Component
-public class BoardMentionParser {
+public class MentionParser {
 
     /** 提及 token 结束边界：后一个字符不能是词字符或邮箱字符 */
     private static final String BOUNDARY = "(?![\\p{L}\\p{N}_@.-])";

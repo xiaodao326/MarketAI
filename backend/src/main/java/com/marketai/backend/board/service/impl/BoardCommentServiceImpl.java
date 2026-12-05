@@ -12,12 +12,12 @@ import com.marketai.backend.board.event.BoardActivityPublisher;
 import com.marketai.backend.board.mapper.BoardCommentMapper;
 import com.marketai.backend.board.mapper.BoardTaskMapper;
 import com.marketai.backend.board.service.BoardCommentService;
-import com.marketai.backend.board.support.BoardMentionParser;
 import com.marketai.backend.board.vo.BoardCommentVO;
 import com.marketai.backend.board.vo.BoardUserVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.common.mention.MentionParser;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
@@ -60,7 +60,7 @@ public class BoardCommentServiceImpl implements BoardCommentService {
     private final UserMapper userMapper;
     private final TeamAccessService teamAccessService;
     private final BoardActivityPublisher activityPublisher;
-    private final BoardMentionParser mentionParser;
+    private final MentionParser mentionParser;
     private final ObjectMapper objectMapper;
 
     @Override

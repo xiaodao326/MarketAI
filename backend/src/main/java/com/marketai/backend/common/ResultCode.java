@@ -70,6 +70,13 @@ public enum ResultCode {
     EXPORT_GENERATION_FAILED(7013, "报告导出失败"),
     EXPORT_FORMAT_INVALID(7014, "不支持的导出格式"),
 
+    // 报告批注 7xxx
+    ANNOTATION_NOT_FOUND(7015, "批注不存在"),
+    ANNOTATION_COMMENT_NOT_FOUND(7016, "批注评论不存在"),
+    ANNOTATION_AI_SUGGESTION_NOT_FOUND(7017, "AI 建议不存在或已过期"),
+    ANNOTATION_AI_SUGGESTION_FAILED(7018, "AI 建议生成失败"),
+    ANNOTATION_BLOCK_NOT_SUPPORTED(7019, "该内容块不支持自动应用修改"),
+
     // 团队协作模块 8xxx
     TEAM_NOT_FOUND(8001, "团队不存在"),
     TEAM_FORBIDDEN(8002, "无权访问该团队"),

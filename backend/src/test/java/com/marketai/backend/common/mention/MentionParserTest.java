@@ -1,6 +1,5 @@
-package com.marketai.backend.board;
+package com.marketai.backend.common.mention;
 
-import com.marketai.backend.board.support.BoardMentionParser;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
 import org.junit.jupiter.api.DisplayName;
@@ -15,9 +14,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * @ 提及解析单元测试：覆盖昵称、邮箱、边界与重复场景。
  */
 @DisplayName("@ 提及解析")
-class BoardMentionParserTest {
+class MentionParserTest {
 
-    private final BoardMentionParser parser = new BoardMentionParser();
+    private final MentionParser parser = new MentionParser();
 
     @Test
     @DisplayName("同时匹配昵称与邮箱")

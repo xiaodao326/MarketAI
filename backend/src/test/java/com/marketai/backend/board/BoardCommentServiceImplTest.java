@@ -10,11 +10,11 @@ import com.marketai.backend.board.event.BoardActivityPublisher;
 import com.marketai.backend.board.mapper.BoardCommentMapper;
 import com.marketai.backend.board.mapper.BoardTaskMapper;
 import com.marketai.backend.board.service.impl.BoardCommentServiceImpl;
-import com.marketai.backend.board.support.BoardMentionParser;
 import com.marketai.backend.board.vo.BoardCommentVO;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
+import com.marketai.backend.common.mention.MentionParser;
 import com.marketai.backend.entity.Project;
 import com.marketai.backend.entity.TeamMember;
 import com.marketai.backend.entity.User;
@@ -72,7 +72,7 @@ class BoardCommentServiceImplTest {
     @Mock
     private BoardActivityPublisher activityPublisher;
 
-    private final BoardMentionParser mentionParser = new BoardMentionParser();
+    private final MentionParser mentionParser = new MentionParser();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private BoardCommentServiceImpl service;

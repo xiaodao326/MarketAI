@@ -8,7 +8,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@MapperScan({"com.marketai.backend.mapper", "com.marketai.backend.board.mapper"})
+@MapperScan({"com.marketai.backend.mapper", "com.marketai.backend.board.mapper",
+        "com.marketai.backend.annotation.mapper"})
 public class MyBatisPlusConfig {
 
     /** MyBatis-Plus 分页插件 */
