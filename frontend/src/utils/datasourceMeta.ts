@@ -145,7 +145,7 @@ export const SOURCE_META: Record<string, SourceMeta> = {
   twitter: {
     description: 'Twitter / X 平台舆情与话题数据',
     icon: AtSymbolIcon,
-    brandColor: 'bg-slate-50 text-slate-600 dark:bg-slate-500/10 dark:text-slate-400',
+    brandColor: 'bg-neutral-50 text-neutral-600 dark:bg-neutral-500/10 dark:text-neutral-400',
     configSchema: [
       {
         key: 'api_key',

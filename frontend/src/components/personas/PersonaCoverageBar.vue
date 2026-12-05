@@ -26,7 +26,7 @@ const items = computed<CoverageItem[]>(() => {
   return [
     { key: 'total', label: '市场覆盖度', pct: total,       hint: '所有画像市场份额之和',     bar: 'bg-brand-500' },
     { key: 'pay',   label: '高付费意愿', pct: highPay,     hint: '付费意愿 = 高的画像份额',  bar: 'bg-emerald-500' },
-    { key: 'tech',  label: '高技术能力', pct: highTech,    hint: '技术能力 = 高的画像份额',  bar: 'bg-brand-500' },
+    { key: 'tech',  label: '高技术能力', pct: highTech,    hint: '技术能力 = 高的画像份额',  bar: 'bg-blue-600' },
     { key: 'cycle', label: '短决策周期', pct: shortCycle,  hint: '决策周期为"周"的画像份额', bar: 'bg-amber-500' },
   ]
 })

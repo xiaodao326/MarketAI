@@ -72,7 +72,7 @@ public class PptExporter implements ReportExporter {
     private static final double MARGIN = 40;
     private static final double CONTENT_WIDTH = SLIDE_WIDTH - MARGIN * 2;
 
-    private static final String DEFAULT_BRAND_COLOR = "#6366F1";
+    private static final String DEFAULT_BRAND_COLOR = "#315F92";
     private static final String NO_DATA = "暂无数据";
     private static final String DEFAULT_TABLE_COLUMNS = "指标,数值,变化";
     /** 开启 showDataSources 时追加的来源脚注，与 PDF 模板保持一致 */

@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
 @Component
 public class ExcelExporter implements ReportExporter {
 
-    private static final String DEFAULT_BRAND_COLOR = "#6366F1";
+    private static final String DEFAULT_BRAND_COLOR = "#315F92";
     private static final String NO_DATA = "暂无数据";
     private static final String DATA_SOURCE_NOTE = "数据来源：MarketAI 聚合数据";
     private static final List<String> DEFAULT_TABLE_COLUMNS = List.of("指标", "数值", "变化");
@@ -574,7 +574,7 @@ public class ExcelExporter implements ReportExporter {
             title.setFont(font(workbook, 16, true, IndexedColors.DARK_BLUE.getIndex()));
 
             section = workbook.createCellStyle();
-            section.setFont(font(workbook, 13, true, IndexedColors.INDIGO.getIndex()));
+            section.setFont(font(workbook, 13, true, IndexedColors.DARK_BLUE.getIndex()));
 
             label = workbook.createCellStyle();
             label.setFont(font(workbook, 11, true, IndexedColors.BLACK.getIndex()));

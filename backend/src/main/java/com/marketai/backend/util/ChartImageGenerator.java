@@ -38,22 +38,22 @@ public class ChartImageGenerator {
     private static final int WIDTH = 800;
     private static final int HEIGHT = 450;
 
-    private static final String DEFAULT_BRAND_COLOR = "#6366F1";
+    private static final String DEFAULT_BRAND_COLOR = "#315F92";
 
     /** 与前端 ReportChart 一致的系列色板 */
     private static final Color[] PALETTE = {
-            new Color(0x63, 0x66, 0xF1),
-            new Color(0x06, 0xB6, 0xD4),
-            new Color(0xF5, 0x9E, 0x0B),
-            new Color(0x10, 0xB9, 0x81),
-            new Color(0x8B, 0x5C, 0xF6),
-            new Color(0xEF, 0x44, 0x44),
-            new Color(0x3B, 0x82, 0xF6),
-            new Color(0xEC, 0x48, 0x99)
+            new Color(0x31, 0x5F, 0x92),
+            new Color(0x25, 0x63, 0xEB),
+            new Color(0xD9, 0x77, 0x06),
+            new Color(0x05, 0x96, 0x69),
+            new Color(0xB9, 0x1C, 0x1C),
+            new Color(0x78, 0x71, 0x6C),
+            new Color(0x5F, 0x86, 0xAD),
+            new Color(0xCA, 0x8A, 0x04)
     };
 
-    private static final Color TEXT_COLOR = new Color(0x3F, 0x3F, 0x46);
-    private static final Color GRID_COLOR = new Color(0xE4, 0xE4, 0xE7);
+    private static final Color TEXT_COLOR = new Color(0x29, 0x25, 0x24);
+    private static final Color GRID_COLOR = new Color(0xE7, 0xE5, 0xE4);
 
     private final ReportFontProvider fontProvider;
 

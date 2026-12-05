@@ -34,7 +34,7 @@ const emit = defineEmits<{ (e: 'back'): void }>()
         </h1>
         <p
           v-if="subtitle || $slots.subtitle"
-          class="text-sm text-neutral-500 dark:text-neutral-400 mt-1.5"
+          class="text-sm text-neutral-600 dark:text-neutral-400 mt-1.5"
         >
           <slot name="subtitle">{{ subtitle }}</slot>
         </p>

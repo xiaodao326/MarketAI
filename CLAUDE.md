@@ -219,7 +219,7 @@ docker compose -f docker/docker-compose.yml up -d   # 前端 80 / 后端 8080 / 
 - Pinia 使用 setup store：`user`（token/userInfo 持久化到 localStorage）、`project`（当前项目 + 列表）、`team`（团队列表/当前团队/成员，持久化 `marketai_team` 与 `marketai_team_id`）、`app`。
 - 路由：`meta.requiresAuth` 控制登录守卫，`meta.layout === 'auth'` 让 `App.vue` 选择 `AuthLayout`，其余使用 `MainLayout`。项目页统一挂在 `/projects/:id/{dashboard,insights,personas,competitors}`；团队设置为 `/team/settings`，公开邀请接受页 `/invitation/accept`。
 - AI 异步 UI 封装在 `composables/useInsightTask.ts`、`usePersonaTask.ts`、`useCompetitorAnalysis.ts`：创建任务 → 每 2 秒轮询 → 完成后拉结果 → 120 秒超时；组件卸载时停止轮询。
-- 样式：采用 lujie 风格 token — 品牌色 `brand-500=#315f92`（藏青），中性色为 stone 暖灰，画布 `#f6f3f2`，页面主标题/品牌字使用 `font-serif`（Noto Serif SC），根字号 15px，圆角 10/14px。主题定义在 `tailwind.config.js` + `assets/styles/main.css`（含 Element Plus 变量与 `darkMode: 'class'`）；通用组件在 `components/ui/`，主题切换用 `composables/useTheme.ts`。新增页面一律使用 `brand-*`/`neutral-*`/`surface` token，不要再硬编码靛紫、紫色渐变或旧 zinc 色；图表使用固定六色板（藏青/蓝/琥珀/翠绿/砖红/暖灰）。
+- 样式：采用 lujie 风格 token — 品牌色 `brand-500=#315f92`（藏青），中性色为 stone 暖灰，画布 `#f6f3f2`，页面主标题/品牌字使用 `font-serif`（Noto Serif SC），根字号 15px，圆角 10/14px。主题定义在 `tailwind.config.js` + `assets/styles/main.css`（含 Element Plus 变量与 `darkMode: 'class'`）；通用组件在 `components/ui/`，主题切换用 `composables/useTheme.ts`。新增页面一律使用 `brand-*`/`neutral-*`/`surface` token，不要再硬编码靛紫、紫色渐变或旧 zinc 色；图表使用六色主色板（藏青/蓝/琥珀/翠绿/砖红/暖灰，可按需扩展）。
 - 构建把 `vue/router/pinia`、`echarts`、`element-plus` 拆成独立 vendor chunk。
 
 ### 报告编辑器（Phase 3 前端）

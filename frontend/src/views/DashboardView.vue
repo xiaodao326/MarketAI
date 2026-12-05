@@ -83,7 +83,7 @@ const FEATURE_SHORTCUTS = [
           <SparklesIcon class="w-4 h-4" />
           <span>{{ greeting }}</span>
         </div>
-        <h1 class="text-[28px] font-bold tracking-tight text-neutral-900 dark:text-neutral-100 leading-tight">
+        <h1 class="font-serif text-[28px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100 leading-tight">
           {{ userStore.userInfo?.nickname || '用户' }},欢迎回到 MarketAI
         </h1>
         <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-2">

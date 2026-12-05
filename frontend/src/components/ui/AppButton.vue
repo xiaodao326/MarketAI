@@ -49,7 +49,7 @@ const variantCls = computed(() => {
     :disabled="disabled || loading"
     :class="[
       'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium select-none',
-      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/25 focus-visible:border-brand-500',
+      'focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-surface)]',
       'transition-all duration-150 ease-out',
       'disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none',
       block && 'w-full',

@@ -16,6 +16,7 @@
     --color-canvas: #f6f3f2;
     --color-surface: #ffffff;
     --color-surface-muted: #f0eded;
+    --color-surface-mid: #eae7e7;
     --color-surface-elevated: #ffffff;
     --color-border: #e7e5e4;
     --color-border-strong: #d6d3d1;
@@ -58,6 +59,7 @@
     --color-canvas: #171412;
     --color-surface: #201c1a;
     --color-surface-muted: #2a2523;
+    --color-surface-mid: #332d2a;
     --color-surface-elevated: #26211f;
     --color-border: #3a3330;
     --color-border-strong: #4a423e;
@@ -116,7 +118,6 @@
   :focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
-    border-radius: 4px;
   }
 
   /* 滚动条美化(WebKit) */

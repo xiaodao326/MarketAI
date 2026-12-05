@@ -29,7 +29,7 @@ function buildOption(): EChartsCoreOption {
   const axisColor = dark ? '#A8A19B' : '#78716C'
   const splitColor = dark ? '#3A3330' : '#F4F1EF'
   const borderColor = dark ? '#3A3330' : '#E7E5E4'
-  const bgColor = dark ? 'rgba(26, 26, 30, 0.95)' : 'rgba(255,255,255,0.96)'
+  const bgColor = dark ? 'rgba(32, 28, 26, 0.95)' : 'rgba(255,255,255,0.96)'
   const textColor = dark ? '#F5F2F0' : '#292524'
 
   return {

@@ -177,7 +177,7 @@ onMounted(loadPreview)
             <UserGroupIcon class="h-7 w-7" />
           </div>
           <p class="mt-4 text-sm text-neutral-500">你被邀请加入团队</p>
-          <h1 class="mt-1 text-[22px] font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
+          <h1 class="mt-1 font-serif text-[24px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100">
             {{ preview.teamName }}
           </h1>
 

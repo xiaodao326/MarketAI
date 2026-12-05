@@ -24,10 +24,10 @@ const PRIORITY_BAR: Record<BoardPriority, string> = {
 const CATEGORY_META: Record<BoardCategory, { label: string; cls: string }> = {
   research: { label: '研究', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
   competitor: { label: '竞品', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' },
-  persona: { label: '画像', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
+  persona: { label: '画像', cls: 'bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300' },
   strategy: { label: '策略', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
-  report: { label: '报告', cls: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300' },
-  tech: { label: '技术', cls: 'bg-accent-50 text-accent-700 dark:bg-accent-500/10 dark:text-accent-300' },
+  report: { label: '报告', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' },
+  tech: { label: '技术', cls: 'bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300' },
   custom: { label: '自定义', cls: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-700/40 dark:text-neutral-300' },
 }
 

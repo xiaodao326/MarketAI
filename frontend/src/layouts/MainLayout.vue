@@ -115,7 +115,7 @@ function toggleSidebar() {
       ]"
     >
       <!-- Logo -->
-      <div class="h-16 flex items-center px-4 border-b border-[color:var(--color-border)]">
+      <div class="h-14 flex items-center px-4 border-b border-[color:var(--color-border)]">
         <div class="flex items-center gap-2.5 min-w-0">
           <div
             class="w-8 h-8 rounded-lg bg-brand-500 flex items-center justify-center flex-shrink-0"
@@ -131,7 +131,7 @@ function toggleSidebar() {
 
       <!-- 主导航 -->
       <nav class="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
-        <div v-if="!appStore.sidebarCollapsed" class="px-2 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-400 font-medium">
+        <div v-if="!appStore.sidebarCollapsed" class="px-2 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-500 font-medium">
           导航
         </div>
         <router-link
@@ -151,7 +151,7 @@ function toggleSidebar() {
 
         <!-- 项目子导航(动态) -->
         <template v-if="projectNav.length">
-          <div v-if="!appStore.sidebarCollapsed" class="px-2 mt-5 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-400 font-medium flex items-center justify-between">
+          <div v-if="!appStore.sidebarCollapsed" class="px-2 mt-5 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-500 font-medium flex items-center justify-between">
             <span>当前项目</span>
           </div>
           <div v-if="!appStore.sidebarCollapsed && projectStore.currentProject" class="px-2.5 mb-2 text-[11px] text-brand-600 dark:text-brand-400 truncate font-medium">

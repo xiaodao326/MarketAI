@@ -37,9 +37,7 @@ interface FeatureCard {
   icon: Component
   available: boolean
   route?: string
-  gradient: string
   iconColor: string
-  ring: string
 }
 
 const features = computed<FeatureCard[]>(() => [
@@ -48,45 +46,35 @@ const features = computed<FeatureCard[]>(() => [
     desc: '搜索热度、社媒讨论、竞品活跃度等核心指标的实时趋势',
     icon: ChartBarIcon, available: true,
     route: `/projects/${id.value}/dashboard`,
-    gradient: 'from-brand-500/15 via-brand-500/5 to-transparent',
     iconColor: 'text-brand-600 dark:text-brand-400',
-    ring: 'hover:ring-brand-300/50 dark:hover:ring-brand-700/50',
   },
   {
     key: 'insight', label: 'AI 需求洞察',
     desc: '一键生成痛点、机会、风险、行动建议的结构化分析报告',
     icon: LightBulbIcon, available: true,
     route: `/projects/${id.value}/insights`,
-    gradient: 'from-amber-500/15 via-amber-500/5 to-transparent',
     iconColor: 'text-amber-600 dark:text-amber-400',
-    ring: 'hover:ring-amber-300/50 dark:hover:ring-amber-700/50',
   },
   {
     key: 'persona', label: '用户画像',
     desc: 'AI 自动生成 3–5 个目标用户画像,含决策参数与代表性引言',
     icon: UserGroupIcon, available: true,
     route: `/projects/${id.value}/personas`,
-    gradient: 'from-brand-500/15 via-brand-500/5 to-transparent',
     iconColor: 'text-brand-600 dark:text-brand-400',
-    ring: 'hover:ring-brand-300/50 dark:hover:ring-brand-700/50',
   },
   {
     key: 'competitor', label: '竞品分析',
     desc: 'AI 生成功能对比矩阵 + 差异化建议,帮你找到市场切入点',
     icon: BuildingOffice2Icon, available: true,
     route: `/projects/${id.value}/competitors`,
-    gradient: 'from-emerald-500/15 via-emerald-500/5 to-transparent',
     iconColor: 'text-emerald-600 dark:text-emerald-400',
-    ring: 'hover:ring-emerald-300/50 dark:hover:ring-emerald-700/50',
   },
   {
     key: 'board', label: '项目看板',
     desc: '以看板管理分析任务,拖拽推进状态并与团队实时协作',
     icon: ViewColumnsIcon, available: true,
     route: `/projects/${id.value}/board`,
-    gradient: 'from-rose-500/15 via-rose-500/5 to-transparent',
     iconColor: 'text-rose-600 dark:text-rose-400',
-    ring: 'hover:ring-rose-300/50 dark:hover:ring-rose-700/50',
   },
 ].filter((feature) => feature.key !== 'dashboard' || FEATURES.trendDashboard))
 

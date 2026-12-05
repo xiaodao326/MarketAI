@@ -36,7 +36,7 @@ import java.util.regex.Pattern;
 @Component
 public class PdfExporter implements ReportExporter {
 
-    private static final String DEFAULT_BRAND_COLOR = "#6366F1";
+    private static final String DEFAULT_BRAND_COLOR = "#315F92";
 
     private static final Set<String> CHART_TYPES =
             Set.of("trend_chart", "bar_chart", "pie_chart", "radar");
