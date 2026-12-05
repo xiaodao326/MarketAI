@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
@@ -92,5 +93,27 @@ class CollectorQueueTest {
         assertThat(withoutFields.getSourceId()).isNull();
         assertThat(withoutFields.getRawData()).isNull();
         assertThat(withoutFields.getConfidence()).isNull();
+    }
+
+    @Test
+    @DisplayName("数据落库后清理受影响项目的仪表盘缓存")
+    void shouldEvictDashboardCacheAfterFlush() throws Exception {
+        Map<String, Object> point = new LinkedHashMap<>();
+        point.put("projectId", 107L);
+        point.put("keyword", "AI客服");
+        point.put("source", "baidu_index");
+        point.put("metricType", "search_volume");
+        point.put("value", new BigDecimal("100.00"));
+        point.put("dataDate", "2026-12-05");
+
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+        when(listOps.leftPop(QUEUE_KEY)).thenReturn(objectMapper.writeValueAsString(point), null);
+        when(redisTemplate.keys("dashboard:107:*"))
+                .thenReturn(Set.of("dashboard:107:metrics:7d", "dashboard:107:trend:7d:all"));
+
+        queue.consume();
+
+        verify(redisTemplate).delete(Set.of(
+                "dashboard:107:metrics:7d", "dashboard:107:trend:7d:all"));
     }
 }

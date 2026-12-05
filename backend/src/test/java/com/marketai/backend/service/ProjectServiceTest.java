@@ -52,6 +52,9 @@ class ProjectServiceTest {
     @Mock
     private TeamAccessService teamAccessService;
 
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     @InjectMocks
     private ProjectServiceImpl projectService;
 
@@ -121,6 +124,7 @@ class ProjectServiceTest {
             assertThat(captor.getValue().getTeamId()).isEqualTo(TEAM_ID);
             assertThat(captor.getValue().getUserId()).isEqualTo(USER_ID);
             assertThat(captor.getValue().getStatus()).isEqualTo(0);
+            verify(eventPublisher).publishEvent(any(com.marketai.backend.event.ProjectCreatedEvent.class));
         }
 
         @Test

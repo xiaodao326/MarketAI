@@ -455,11 +455,14 @@ public class CollectorService {
     }
 
     /**
-     * 查询所有活跃项目（status=1）。
+     * 查询所有可采集项目：草稿(0)与活跃(1)，排除已归档(2)。
+     *
+     * <p>项目创建后默认是草稿，若只采集 status=1，新项目在没有任何发布入口的情况下
+     * 永远不会产生趋势数据；仪表盘对草稿项目同样开放，因此采集必须覆盖草稿。</p>
      */
-    private List<Project> selectActiveProjects() {
+    private List<Project> selectCollectibleProjects() {
         List<Project> projects = projectMapper.selectList(
-                new LambdaQueryWrapper<Project>().eq(Project::getStatus, 1));
+                new LambdaQueryWrapper<Project>().in(Project::getStatus, 0, 1));
         return projects == null ? List.of() : projects;
     }
 
@@ -470,7 +473,7 @@ public class CollectorService {
     private ResolvedProjects resolveEligibleProjects(String code, DataSourceInfo source) {
         List<ResolvedProject> eligible = new ArrayList<>();
         int resolveFailures = 0;
-        for (Project project : selectActiveProjects()) {
+        for (Project project : selectCollectibleProjects()) {
             try {
                 // 采集配置按项目所属团队 owner 解析；项目创建者可能已被移出团队
                 Optional<ResolvedSource> resolved = managementService.resolve(code,

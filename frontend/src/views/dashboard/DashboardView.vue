@@ -51,6 +51,12 @@ const TIME_RANGES = [
   { label: '90 天', value: '90d' as const },
 ]
 
+/** 趋势序列是否至少有一个非零值；用于区分“加载中/空数据”和真正有数据 */
+const hasTrendData = computed(() => {
+  if (!trendData.value) return false
+  return trendData.value.series.some((series) => series.data.some((value) => Number(value) !== 0))
+})
+
 const metricCards = computed(() => {
   if (!metrics.value) return []
   return METRIC_CONFIG.map((cfg) => ({
@@ -121,6 +127,18 @@ onMounted(async () => {
         class="ml-4 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-md transition-colors flex-shrink-0"
         @click="refresh"
       >重试</button>
+    </div>
+
+    <!-- 新项目/数据源未同步时的空态提示 -->
+    <div
+      v-if="!loading && metrics && !hasTrendData"
+      class="mb-6 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+    >
+      <ExclamationCircleIcon class="mt-0.5 h-4 w-4 flex-shrink-0" />
+      <span>
+        暂无趋势数据。项目创建后会自动触发首次采集，数据写入约需 30–60 秒；若长时间为空，
+        请到数据源管理检查同步状态，或稍后点击右上角刷新。
+      </span>
     </div>
 
     <!-- 4 指标卡 -->

@@ -1,5 +1,10 @@
 package com.marketai.backend.ai.datasource;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.marketai.backend.ai.datasource.dto.ProjectFetchResult;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
 import com.marketai.backend.ai.datasource.dto.SyncProgressMessage;
@@ -14,6 +19,8 @@ import com.marketai.backend.entity.Team;
 import com.marketai.backend.mapper.DataSourceMapper;
 import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.TeamMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -85,6 +92,15 @@ class CollectorServiceTest {
     private SyncLogger.SyncContext ctx;
     private DataSourceInfo source;
 
+    @BeforeAll
+    static void initTableInfo() {
+        // LambdaQueryWrapper.getSqlSegment 需要 Project 列缓存
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        GlobalConfigUtils.setGlobalConfig(configuration,
+                new GlobalConfig().setDbConfig(new GlobalConfig.DbConfig()));
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), Project.class);
+    }
+
     @BeforeEach
     void setUp() {
         DataSourceConfig config = new DataSourceConfig();
@@ -97,6 +113,23 @@ class CollectorServiceTest {
 
         source = DataSourceInfo.builder().id(1L).code(CODE).enabled(true).build();
         ctx = new SyncLogger.SyncContext(1L, null, "manual", LocalDateTime.now());
+    }
+
+    @Test
+    @DisplayName("采集范围包含草稿项目，只排除已归档项目")
+    void shouldSelectDraftAndActiveProjectsForCollection() {
+        when(managementService.requireSource(CODE)).thenReturn(source);
+        when(registry.getConnector(CODE)).thenReturn(Optional.of(connector));
+        when(syncLogger.start(any(), any(), any())).thenReturn(ctx);
+        when(projectMapper.selectList(any())).thenReturn(List.of());
+
+        service.collectSourceForAllProjects(CODE, "manual");
+
+        ArgumentCaptor<LambdaQueryWrapper<Project>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(projectMapper).selectList(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertThat(sql).containsIgnoringCase("status").containsIgnoringCase("in");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).contains(0, 1);
     }
 
     @Test

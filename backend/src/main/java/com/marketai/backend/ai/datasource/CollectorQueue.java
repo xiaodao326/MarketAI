@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 趋势数据队列
@@ -83,8 +85,33 @@ public class CollectorQueue {
             try {
                 trendDataMapper.insertIgnoreBatch(entities);
                 log.info("[队列] 批量写入完成: {} 条趋势数据", entities.size());
+                evictDashboardCaches(entities);
             } catch (Exception e) {
                 log.error("[队列] 批量写入失败: {}", e.getMessage(), e);
+            }
+        }
+    }
+
+    /**
+     * 数据落库后清理受影响项目的仪表盘缓存。
+     *
+     * <p>仪表盘缓存 TTL 为 10 分钟；新项目首次采集或定时补数后若不清缓存，用户会继续
+     * 看到采集前缓存的 0 值。缓存清理失败只记日志，不影响数据写入。</p>
+     */
+    private void evictDashboardCaches(List<TrendData> entities) {
+        Set<Long> projectIds = entities.stream()
+                .map(TrendData::getProjectId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        for (Long projectId : projectIds) {
+            try {
+                Set<String> keys = redisTemplate.keys("dashboard:" + projectId + ":*");
+                if (keys != null && !keys.isEmpty()) {
+                    redisTemplate.delete(keys);
+                }
+            } catch (Exception e) {
+                log.warn("[队列] 清理仪表盘缓存失败: projectId={}, error={}",
+                        projectId, e.getMessage());
             }
         }
     }

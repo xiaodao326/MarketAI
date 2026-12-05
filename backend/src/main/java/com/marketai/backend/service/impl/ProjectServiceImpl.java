@@ -11,12 +11,14 @@ import com.marketai.backend.dto.project.CreateProjectRequest;
 import com.marketai.backend.dto.project.UpdateProjectRequest;
 import com.marketai.backend.entity.CompetitorApp;
 import com.marketai.backend.entity.Project;
+import com.marketai.backend.event.ProjectCreatedEvent;
 import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.security.TeamAccessService;
 import com.marketai.backend.security.TeamContextHolder;
 import com.marketai.backend.service.ProjectService;
 import com.marketai.backend.vo.project.ProjectVO;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -30,6 +32,8 @@ import java.util.regex.Pattern;
 public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> implements ProjectService {
 
     private final TeamAccessService teamAccessService;
+
+    private final ApplicationEventPublisher eventPublisher;
 
     /** 项目关键词上限 */
     private static final int MAX_KEYWORDS = 20;
@@ -61,6 +65,8 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
                 .status(0) // 默认草稿
                 .build();
         save(project);
+        // 项目创建后异步触发一次全数据源采集，避免新项目等待下一个数据源调度周期
+        eventPublisher.publishEvent(new ProjectCreatedEvent(project.getId()));
         return toVO(project);
     }
 
