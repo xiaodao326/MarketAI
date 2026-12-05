@@ -313,6 +313,20 @@ class TeamSecurityFilterTest {
     }
 
     @Test
+    @DisplayName("批注详情路径需要团队上下文")
+    void shouldRequireTeamForAnnotationActions() throws Exception {
+        MockHttpServletRequest request = request("/api/v2/annotations/12");
+        request.addHeader("X-Team-Id", "1");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(teamMemberMapper.selectOne(any())).thenReturn(member(1L, "editor"));
+        assertContextInsideChain(request, response, 1L, Role.EDITOR);
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
+
+    @Test
     @DisplayName("活动流路径需要团队上下文")
     void shouldRequireTeamForActivities() throws Exception {
         MockHttpServletRequest request = request("/api/v2/activities");
