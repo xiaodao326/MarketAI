@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class ZhihuConnector implements DataSourceConnector {
 
-    private static final String DEFAULT_LIVE_URL = "https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50";
+    private static final String DEFAULT_LIVE_URL = "https://api.zhihu.com/topstory/hot-list?limit=50";
     private static final String DEFAULT_ARCHIVE_URL =
             "https://raw.githubusercontent.com/justjavac/zhihu-trending-hot-search/master/raw/";
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;

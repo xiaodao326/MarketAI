@@ -24,10 +24,11 @@ import java.util.TreeMap;
 /**
  * Reddit 真实爬虫连接器
  *
- * 采集策略:
- *   - 若配置了 client_id + client_secret: 自动通过 OAuth2 client_credentials 换取令牌, 调用 oauth.reddit.com/search
- *   - 未配置凭证时: 调用公开 JSON 搜索端点 www.reddit.com/search.json
- *   - 按帖子创建时间 (created_utc) 归档到每日桶, 以「帖子数 * 10 + 点赞数 + 评论数」衡量每日社媒讨论热度
+ * 三级真实采集链路 (绝不伪造数据):
+ *   1. 配置了 client_id + client_secret: 通过 OAuth2 client_credentials 调用官方 oauth.reddit.com/search
+ *   2. 未配置凭证时: 优先请求官方公开接口 www.reddit.com/search.json
+ *   3. 若云服务器 IP 被 www.reddit.com 403 拦截: 自动回退到公开 Reddit 归档检索 API (Arctic Shift)
+ *      按发帖时间戳 (created_utc) 归档到每日桶, 以「帖子数 * 10 + 点赞数 + 评论数」衡量讨论热度
  */
 @Slf4j
 @Component
@@ -36,6 +37,8 @@ public class RedditConnector implements DataSourceConnector {
 
     private static final String DEFAULT_PUBLIC_URL = "https://www.reddit.com";
     private static final String DEFAULT_OAUTH_URL = "https://oauth.reddit.com";
+    private static final String DEFAULT_ARCHIVE_API_URL = "https://arctic-shift.photon-reddit.com";
+    private static final String DEFAULT_FALLBACK_SUBREDDIT = "SaaS";
     private static final String REDDIT_USER_AGENT = "MarketAI-TrendCrawler/1.0 (Market Demand Research)";
 
     private final CrawlerHttpClient httpClient;
@@ -50,7 +53,7 @@ public class RedditConnector implements DataSourceConnector {
 
     @Override
     public String getDescription() {
-        return "抓取 Reddit 全站讨论帖与互动热度；默认使用公开 JSON 接口，配置 OAuth2 凭证后可享更高配额";
+        return "抓取 Reddit 讨论帖与互动热度；优先走官方 OAuth2 / 公开 JSON，云服务器 IP 受限时自动回退 Arctic Shift 公开检索";
     }
 
     @Override
@@ -69,9 +72,6 @@ public class RedditConnector implements DataSourceConnector {
         String clientSecret = getString(config, "client_secret", "client-secret", "");
         String subreddit = getString(config, "subreddit", "subreddit", "");
 
-        String mode = "reddit_public";
-        String body;
-
         try {
             if (!clientId.isBlank() && !clientSecret.isBlank()) {
                 String oauthBase = trimTrailingSlash(getString(config, "base_url", "base-url", DEFAULT_OAUTH_URL));
@@ -88,29 +88,71 @@ public class RedditConnector implements DataSourceConnector {
                 if (!resp.isSuccessful()) {
                     throw new IllegalStateException("Reddit OAuth API HTTP " + resp.statusCode());
                 }
-                body = resp.body();
-                mode = "reddit_oauth";
-            } else {
-                String publicBase = trimTrailingSlash(getString(config, "public_url", "base_url", DEFAULT_PUBLIC_URL));
-                // 若默认 yml 配的是 oauth.reddit.com 而未配密钥, 自动回退公开域名
-                if (publicBase.contains("oauth.reddit.com")) {
-                    publicBase = DEFAULT_PUBLIC_URL;
-                }
-                String prefix = subreddit.isBlank() ? "" : "/r/" + CrawlerHttpClient.urlEncode(subreddit);
-                String url = publicBase + prefix + "/search.json?q=" + CrawlerHttpClient.urlEncode(keyword)
-                        + "&sort=new&t=month&limit=100&raw_json=1"
-                        + (subreddit.isBlank() ? "" : "&restrict_sr=1");
-                CrawlerHttpClient.HttpResult resp = httpClient.get(url, Map.of("User-Agent", REDDIT_USER_AGENT));
-                if (!resp.isSuccessful()) {
-                    throw new IllegalStateException("Reddit 公开接口 HTTP " + resp.statusCode());
-                }
-                body = resp.body();
+                return parseRedditListing(keyword, startDate, endDate, resp.body(), "reddit_oauth");
             }
 
-            return parseListingToPoints(keyword, startDate, endDate, body, mode);
+            // 尝试官方公开 JSON 接口
+            String publicBase = trimTrailingSlash(getString(config, "public_url", "base_url", DEFAULT_PUBLIC_URL));
+            if (publicBase.contains("oauth.reddit.com")) {
+                publicBase = DEFAULT_PUBLIC_URL;
+            }
+            String prefix = subreddit.isBlank() ? "" : "/r/" + CrawlerHttpClient.urlEncode(subreddit);
+            String url = publicBase + prefix + "/search.json?q=" + CrawlerHttpClient.urlEncode(keyword)
+                    + "&sort=new&t=month&limit=100&raw_json=1"
+                    + (subreddit.isBlank() ? "" : "&restrict_sr=1");
+            CrawlerHttpClient.HttpResult resp = httpClient.get(url, Map.of("User-Agent", REDDIT_USER_AGENT));
+            if (resp.isSuccessful()) {
+                return parseRedditListing(keyword, startDate, endDate, resp.body(), "reddit_public");
+            }
+
+            // 云服务器 IP 被 www.reddit.com 返回 403/429 时, 回退公开归档检索 API (Arctic Shift)
+            if (resp.statusCode() == 403 || resp.statusCode() == 429) {
+                log.info("[Reddit] 公开接口返回 HTTP {}, 切换至 Arctic Shift 公开检索 API", resp.statusCode());
+                return fetchViaArcticShift(keyword, startDate, endDate, config, subreddit);
+            }
+
+            throw new IllegalStateException("Reddit 公开接口 HTTP " + resp.statusCode());
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalStateException("Reddit 抓取失败: " + e.getMessage(), e);
         }
+    }
+
+    /** 回退通道: Arctic Shift 公开 Reddit 帖子检索 API (需指定 subreddit, 默认 SaaS) */
+    private List<TrendDataPoint> fetchViaArcticShift(String keyword, LocalDate startDate, LocalDate endDate,
+                                                     Map<String, Object> config, String subreddit) throws Exception {
+        String archiveBase = trimTrailingSlash(getString(config, "archive_api_url", "archive-api-url", DEFAULT_ARCHIVE_API_URL));
+        String targetSub = subreddit.isBlank() ? DEFAULT_FALLBACK_SUBREDDIT : subreddit;
+        StringBuilder url = new StringBuilder(archiveBase)
+                .append("/api/posts/search?subreddit=").append(CrawlerHttpClient.urlEncode(targetSub))
+                .append("&limit=100&sort=desc");
+        // Arctic Shift 要求 title 至少 3 个字符, 短词时抓取该版块最新帖子再本地过滤
+        boolean serverSideTitleFilter = keyword.trim().length() >= 3;
+        if (serverSideTitleFilter) {
+            url.append("&title=").append(CrawlerHttpClient.urlEncode(keyword.trim()));
+        }
+
+        CrawlerHttpClient.HttpResult resp = httpClient.get(url.toString(), Map.of("User-Agent", REDDIT_USER_AGENT));
+        if (!resp.isSuccessful()) {
+            throw new IllegalStateException("Arctic Shift API HTTP " + resp.statusCode()
+                    + "（建议配置 Reddit client_id + client_secret 走官方 OAuth2）");
+        }
+
+        JsonNode dataArr = objectMapper.readTree(resp.body()).path("data");
+        List<JsonNode> matchedPosts = new ArrayList<>();
+        String kwLower = keyword.toLowerCase();
+        if (dataArr.isArray()) {
+            for (JsonNode post : dataArr) {
+                if (!serverSideTitleFilter) {
+                    String title = post.path("title").asText("").toLowerCase();
+                    String selftext = post.path("selftext").asText("").toLowerCase();
+                    if (!title.contains(kwLower) && !selftext.contains(kwLower)) continue;
+                }
+                matchedPosts.add(post);
+            }
+        }
+        return aggregatePostsToPoints(keyword, startDate, endDate, matchedPosts, "reddit_arctic_shift", targetSub);
     }
 
     private String requestOAuthToken(String authBase, String clientId, String clientSecret) throws Exception {
@@ -130,10 +172,20 @@ public class RedditConnector implements DataSourceConnector {
         return token;
     }
 
-    private List<TrendDataPoint> parseListingToPoints(String keyword, LocalDate startDate, LocalDate endDate,
-                                                      String jsonBody, String mode) throws Exception {
+    private List<TrendDataPoint> parseRedditListing(String keyword, LocalDate startDate, LocalDate endDate,
+                                                    String jsonBody, String mode) throws Exception {
         JsonNode children = objectMapper.readTree(jsonBody).path("data").path("children");
+        List<JsonNode> posts = new ArrayList<>();
+        if (children.isArray()) {
+            for (JsonNode child : children) {
+                posts.add(child.path("data"));
+            }
+        }
+        return aggregatePostsToPoints(keyword, startDate, endDate, posts, mode, "");
+    }
 
+    private List<TrendDataPoint> aggregatePostsToPoints(String keyword, LocalDate startDate, LocalDate endDate,
+                                                        List<JsonNode> posts, String mode, String fallbackSub) {
         Map<LocalDate, Long> dailyHeat = new TreeMap<>();
         Map<LocalDate, Integer> dailyPostCount = new TreeMap<>();
         LocalDate cur = startDate;
@@ -144,30 +196,31 @@ public class RedditConnector implements DataSourceConnector {
         }
 
         List<Map<String, Object>> topPosts = new ArrayList<>();
-        if (children.isArray()) {
-            for (JsonNode child : children) {
-                JsonNode data = child.path("data");
-                long createdUtc = data.path("created_utc").asLong(0);
-                if (createdUtc <= 0) continue;
+        for (JsonNode data : posts) {
+            long createdUtc = data.path("created_utc").asLong(0);
+            if (createdUtc <= 0) continue;
 
-                LocalDate postDate = Instant.ofEpochSecond(createdUtc).atZone(ZoneOffset.UTC).toLocalDate();
-                long score = Math.max(0, data.path("score").asLong(0));
-                long comments = Math.max(0, data.path("num_comments").asLong(0));
+            LocalDate postDate = Instant.ofEpochSecond(createdUtc).atZone(ZoneOffset.UTC).toLocalDate();
+            long score = Math.max(0, data.path("score").asLong(0));
+            long comments = Math.max(0, data.path("num_comments").asLong(0));
 
-                if (!postDate.isBefore(startDate) && !postDate.isAfter(endDate)) {
-                    dailyHeat.merge(postDate, 10L + score + comments, Long::sum);
-                    dailyPostCount.merge(postDate, 1, Integer::sum);
+            if (!postDate.isBefore(startDate) && !postDate.isAfter(endDate)) {
+                dailyHeat.merge(postDate, 10L + score + comments, Long::sum);
+                dailyPostCount.merge(postDate, 1, Integer::sum);
+            }
+
+            if (topPosts.size() < 5) {
+                String sub = data.path("subreddit_name_prefixed").asText("");
+                if (sub.isBlank() && data.has("subreddit")) {
+                    sub = "r/" + data.path("subreddit").asText("");
                 }
-
-                if (topPosts.size() < 5) {
-                    Map<String, Object> post = new LinkedHashMap<>();
-                    post.put("title", data.path("title").asText(""));
-                    post.put("subreddit", data.path("subreddit_name_prefixed").asText(""));
-                    post.put("score", score);
-                    post.put("comments", comments);
-                    post.put("date", postDate.toString());
-                    topPosts.add(post);
-                }
+                Map<String, Object> post = new LinkedHashMap<>();
+                post.put("title", data.path("title").asText(""));
+                post.put("subreddit", sub);
+                post.put("score", score);
+                post.put("comments", comments);
+                post.put("date", postDate.toString());
+                topPosts.add(post);
             }
         }
 
@@ -177,8 +230,10 @@ public class RedditConnector implements DataSourceConnector {
             LocalDate date = entry.getKey();
             Map<String, Object> raw = new LinkedHashMap<>();
             raw.put("mode", mode);
+            if (!fallbackSub.isBlank()) raw.put("subreddit", fallbackSub);
             raw.put("postCount", dailyPostCount.getOrDefault(date, 0));
             if (date.equals(endDate)) {
+                raw.put("totalMatchedPosts", posts.size());
                 raw.put("topPosts", topPosts);
             }
             points.add(TrendDataPoint.builder()
@@ -192,8 +247,8 @@ public class RedditConnector implements DataSourceConnector {
                     .build());
         }
 
-        log.info("[Reddit] 抓取完成: keyword={}, mode={}, totalMatched={}, points={}",
-                keyword, mode, topPosts.size(), points.size());
+        log.info("[Reddit] 抓取完成: keyword={}, mode={}, matchedPosts={}, points={}",
+                keyword, mode, posts.size(), points.size());
         return points;
     }
 
@@ -216,7 +271,15 @@ public class RedditConnector implements DataSourceConnector {
             CrawlerHttpClient.HttpResult resp = httpClient.get(
                     publicBase + "/search.json?q=technology&limit=1",
                     Map.of("User-Agent", REDDIT_USER_AGENT));
-            return resp.isSuccessful() && objectMapper.readTree(resp.body()).has("data");
+            if (resp.isSuccessful() && objectMapper.readTree(resp.body()).has("data")) {
+                return true;
+            }
+            // 云服务器 403 时校验 Arctic Shift 公开归档通道
+            String archiveBase = trimTrailingSlash(getString(config, "archive_api_url", "archive-api-url", DEFAULT_ARCHIVE_API_URL));
+            CrawlerHttpClient.HttpResult archiveResp = httpClient.get(
+                    archiveBase + "/api/posts/search?subreddit=" + DEFAULT_FALLBACK_SUBREDDIT + "&limit=1",
+                    Map.of("User-Agent", REDDIT_USER_AGENT));
+            return archiveResp.isSuccessful() && objectMapper.readTree(archiveResp.body()).path("data").isArray();
         } catch (Exception e) {
             log.warn("[Reddit] 健康检查失败: {}", e.getMessage());
             return false;

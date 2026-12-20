@@ -108,7 +108,7 @@ marketai:
         client_id: ${REDDIT_CLIENT_ID:}
         client_secret: ${REDDIT_CLIENT_SECRET:}
       zhihu:
-        live_url: https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50
+        live_url: https://api.zhihu.com/topstory/hot-list?limit=50
         archive_url: https://raw.githubusercontent.com/justjavac/zhihu-trending-hot-search/master/raw/
         cookie_token: ${ZHIHU_COOKIE:}
       g2:

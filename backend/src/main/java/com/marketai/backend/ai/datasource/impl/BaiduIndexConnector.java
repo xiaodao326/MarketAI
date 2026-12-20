@@ -34,7 +34,7 @@ public class BaiduIndexConnector implements DataSourceConnector {
 
     private static final String DEFAULT_INDEX_BASE = "https://index.baidu.com/api";
     private static final String DEFAULT_PTBK_URL = "https://index.baidu.com/Interface/ptbk";
-    private static final String DEFAULT_HOT_BOARD_URL = "https://top.baidu.com/api/board?platform=wise&tab=realtime";
+    private static final String DEFAULT_HOT_BOARD_URL = "https://top.baidu.com/api/board?platform=pc&tab=realtime";
     private static final String DEFAULT_SUGGEST_URL = "https://suggestion.baidu.com/su";
 
     private final CrawlerHttpClient httpClient;

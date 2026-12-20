@@ -126,13 +126,19 @@ public class AppStoreConnector implements DataSourceConnector {
                     ? BigDecimal.valueOf(ratingWeightedSum / totalRatings).setScale(2, RoundingMode.HALF_UP).doubleValue()
                     : 0.0;
 
+            int totalRssReviews = dailyReviews.values().stream().mapToInt(Integer::intValue).sum();
+            boolean useCumulativeFallback = totalRssReviews == 0 && totalRatings > 0;
+
             List<TrendDataPoint> points = new ArrayList<>();
             for (Map.Entry<LocalDate, Integer> entry : dailyReviews.entrySet()) {
                 LocalDate date = entry.getKey();
                 int dayReviewCount = entry.getValue();
+                // Apple 部分应用已下线旧版 RSS 评论流 (返回空列表); 此时在当日记录 iTunes 官方真实累计评分数
+                long metricVal = (useCumulativeFallback && date.equals(endDate)) ? totalRatings : dayReviewCount;
 
                 Map<String, Object> raw = new LinkedHashMap<>();
                 raw.put("mode", "itunes_live");
+                raw.put("metricBasis", useCumulativeFallback ? "itunes_cumulative_ratings" : "rss_daily_reviews");
                 raw.put("country", country);
                 raw.put("matchedAppsCount", results.isArray() ? results.size() : 0);
                 raw.put("totalCumulativeRatings", totalRatings);
@@ -142,12 +148,16 @@ public class AppStoreConnector implements DataSourceConnector {
                     raw.put("sampleReviews", sampleReviews);
                 }
 
-                // 若某天 RSS 窗口无新评论但存在累计评分, 保留 0 便于真实反映每日新增趋势
+                if (useCumulativeFallback && !date.equals(endDate)) {
+                    // 无按日 RSS 评论时, 仅保留当日真实快照, 不伪造历史日期数据
+                    continue;
+                }
+
                 points.add(TrendDataPoint.builder()
                         .keyword(keyword)
                         .source(getSourceName())
                         .metricType(getMetricType())
-                        .value(BigDecimal.valueOf(dayReviewCount))
+                        .value(BigDecimal.valueOf(metricVal))
                         .confidence(BigDecimal.valueOf(getDefaultConfidence()))
                         .dataDate(date)
                         .rawData(raw)
