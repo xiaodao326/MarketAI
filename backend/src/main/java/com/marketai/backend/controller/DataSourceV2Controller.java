@@ -3,6 +3,9 @@ package com.marketai.backend.controller;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.dto.datasource.CrawlPreviewRequest;
+import com.marketai.backend.dto.datasource.CrawlPreviewVO;
+import com.marketai.backend.dto.datasource.CsvImportVO;
 import com.marketai.backend.dto.datasource.DataSourceVO;
 import com.marketai.backend.dto.datasource.SourceStatsVO;
 import com.marketai.backend.dto.datasource.TriggerSyncRequest;
@@ -14,22 +17,27 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * 多数据源管理 v2 接口
- * 所有接口需登录; 涉及平台级配置 (scope=platform) 的修改后续接入管理员鉴权
+ * 提供数据源列表、参数配置、连通性测试、实时爬虫试抓、手动同步、CSV 导入、同步日志与统计
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/v2/datasources")
 @RequiredArgsConstructor
-@Tag(name = "数据源管理 v2", description = "多数据源配置、健康监控、同步触发与日志查询")
+@Tag(name = "数据源管理 v2", description = "多数据源配置、爬虫试抓、健康监控、同步触发、CSV 导入与日志查询")
 public class DataSourceV2Controller {
 
     private final DataSourceManagementService service;
@@ -59,11 +67,11 @@ public class DataSourceV2Controller {
     }
 
     @PostMapping("/{code}/test")
-    @Operation(summary = "测试数据源连通性")
+    @Operation(summary = "测试数据源连通性 (使用合并后的用户+平台配置)")
     public Result<Map<String, Object>> test(@PathVariable String code,
                                             @AuthenticationPrincipal User user) {
         requireUser(user);
-        boolean ok = service.testConnectivity(code);
+        boolean ok = service.testConnectivity(user.getId(), code);
         Map<String, Object> body = new HashMap<>();
         body.put("code", code);
         body.put("healthy", ok);
@@ -91,8 +99,38 @@ public class DataSourceV2Controller {
         body.put("code", code);
         body.put("projectId", req.getProjectId());
         body.put("queuedKeywords", n);
-        body.put("message", "同步任务已下发, 进度可通过 ws://.../ws/datasources/sync 订阅");
+        body.put("message", "同步任务已下发, 进度可通过 /ws/datasources/sync 订阅");
         return Result.success(body);
+    }
+
+    @PostMapping("/{code}/preview")
+    @Operation(summary = "单源单关键词实时试抓 (不入库, 用于验证爬虫结果)")
+    public Result<CrawlPreviewVO> preview(@PathVariable String code,
+                                          @RequestBody CrawlPreviewRequest req,
+                                          @AuthenticationPrincipal User user) {
+        requireUser(user);
+        int days = req.getDays() == null ? 7 : req.getDays();
+        return Result.success(service.previewCrawl(user.getId(), code, req.getKeyword(), days));
+    }
+
+    @PostMapping(value = "/custom_upload/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "上传 CSV 导入自定义趋势数据")
+    public Result<CsvImportVO> importCsv(@RequestParam Long projectId,
+                                         @RequestPart("file") MultipartFile file,
+                                         @AuthenticationPrincipal User user) {
+        requireUser(user);
+        return Result.success(service.importCsv(user.getId(), projectId, file));
+    }
+
+    @GetMapping("/custom_upload/template")
+    @Operation(summary = "下载自定义趋势数据 CSV 模板")
+    public ResponseEntity<byte[]> downloadTemplate(@AuthenticationPrincipal User user) {
+        requireUser(user);
+        byte[] content = ("\uFEFF" + service.csvTemplate()).getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=marketai-trend-template.csv")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(content);
     }
 
     @GetMapping("/sync-logs")

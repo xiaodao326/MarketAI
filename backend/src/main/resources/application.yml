@@ -91,28 +91,34 @@ marketai:
     # 敏感字段名以 _key/_token/_secret 结尾, 会被 AES 加密落盘
     sources:
       google_trends:
-        base-url: https://trends.google.com/trends/api
+        serpapi_url: https://serpapi.com/search.json
+        geo: US
         api_key: ${GOOGLE_TRENDS_API_KEY:}
       baidu_index:
-        base-url: https://index.baidu.com/api
+        base_url: https://index.baidu.com/api
         bduss_token: ${BAIDU_BDUSS:}
       weibo:
-        base-url: https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/master/raw/
+        live_url: https://weibo.com/ajax/side/hotSearch
+        base_url: https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/master/raw/
       twitter:
-        base-url: https://api.twitter.com/2
+        base_url: https://api.twitter.com/2
         bearer_token: ${TWITTER_BEARER_TOKEN:}
       reddit:
-        base-url: https://oauth.reddit.com
+        base_url: https://oauth.reddit.com
+        client_id: ${REDDIT_CLIENT_ID:}
         client_secret: ${REDDIT_CLIENT_SECRET:}
       zhihu:
-        base-url: https://www.zhihu.com/api/v4
+        live_url: https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50
+        archive_url: https://raw.githubusercontent.com/justjavac/zhihu-trending-hot-search/master/raw/
+        cookie_token: ${ZHIHU_COOKIE:}
       g2:
-        base-url: https://data.g2.com/api/v1
+        base_url: https://data.g2.com/api/v1
         api_key: ${G2_API_KEY:}
       app_store:
-        base-url: https://itunes.apple.com
+        base_url: https://itunes.apple.com
+        country: cn
       custom_upload:
-        max-file-size-mb: 50
+        max_file_size_mb: 50
   ai:
     provider: deepseek          # 当前激活的 LLM: deepseek / qwen / glm
     deepseek:

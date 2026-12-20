@@ -1,17 +1,19 @@
 package com.marketai.backend.ai.datasource.health;
 
 import com.marketai.backend.ai.datasource.DataSourceConnector;
+import com.marketai.backend.ai.datasource.crypto.ConfigSecurityHelper;
 import com.marketai.backend.ai.datasource.registry.DataSourceConfig;
 import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
 import com.marketai.backend.entity.DataSource;
 import com.marketai.backend.mapper.DataSourceMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -20,7 +22,7 @@ import java.util.Objects;
  * 调度: 每 marketai.datasource.health.interval-ms (默认 5 分钟) 跑一轮
  * 逻辑:
  *   1. 仅检查 enabled=true 的数据源
- *   2. 调用 Connector.healthCheck():
+ *   2. 调用 Connector.healthCheck(decryptedConfig):
  *      - true  -> status=healthy, consecutive_failures=0
  *      - false -> consecutive_failures+1, 达到阈值后 status=error 并将 sync_interval_hours 降到降频值
  *   3. 状态变化时 INFO 日志, 进入 error 时 WARN 日志
@@ -29,15 +31,33 @@ import java.util.Objects;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class HealthChecker {
 
     private final DataSourceRegistry registry;
     private final DataSourceMapper dataSourceMapper;
     private final DataSourceConfig config;
+    private final ConfigSecurityHelper security;
 
     @Value("${marketai.datasource.health.enabled:true}")
     private boolean enabled;
+
+    @Autowired
+    public HealthChecker(DataSourceRegistry registry,
+                         DataSourceMapper dataSourceMapper,
+                         DataSourceConfig config,
+                         ConfigSecurityHelper security) {
+        this.registry = registry;
+        this.dataSourceMapper = dataSourceMapper;
+        this.config = config;
+        this.security = security;
+    }
+
+    /** 兼容既有 3 参单元测试构造 */
+    public HealthChecker(DataSourceRegistry registry,
+                         DataSourceMapper dataSourceMapper,
+                         DataSourceConfig config) {
+        this(registry, dataSourceMapper, config, null);
+    }
 
     @Scheduled(fixedDelayString = "${marketai.datasource.health.interval-ms:300000}",
                initialDelayString = "${marketai.datasource.health.interval-ms:300000}")
@@ -67,7 +87,10 @@ public class HealthChecker {
         }
         boolean healthy = false;
         try {
-            healthy = connector.healthCheck();
+            Map<String, Object> runtimeConfig = (security != null && ds.getConfig() != null)
+                    ? security.decryptSensitive(ds.getConfig())
+                    : Map.of();
+            healthy = connector.healthCheck(runtimeConfig);
         } catch (Exception e) {
             log.warn("[健康检查] {} 抛异常: {}", ds.getCode(), e.getMessage());
         }

@@ -1,12 +1,19 @@
 package com.marketai.backend.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.marketai.backend.ai.datasource.CollectorQueue;
 import com.marketai.backend.ai.datasource.CollectorService;
+import com.marketai.backend.ai.datasource.DataSourceConnector;
 import com.marketai.backend.ai.datasource.SyncLogger;
+import com.marketai.backend.ai.datasource.crawler.CsvTrendParser;
 import com.marketai.backend.ai.datasource.crypto.ConfigSecurityHelper;
 import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.ws.SyncProgressEvent;
+import com.marketai.backend.ai.datasource.ws.SyncProgressHandler;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.dto.datasource.CrawlPreviewVO;
+import com.marketai.backend.dto.datasource.CsvImportVO;
 import com.marketai.backend.dto.datasource.DataSourceVO;
 import com.marketai.backend.dto.datasource.SourceStatsVO;
 import com.marketai.backend.dto.datasource.UpdateDataSourceRequest;
@@ -22,7 +29,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,8 +45,8 @@ import java.util.concurrent.CompletableFuture;
  * - 用户级覆盖: data_source_user_config (普通用户维护自己的 API Key)
  *
  * 安全策略:
- *   - update/enable: scope=user 默认; scope=platform 仅校验通过 (Phase 1 未严格控权, 留 TODO)
  *   - 返回时敏感字段一律脱敏, 不暴露明文给 API 调用方
+ *   - 更新配置时若敏感字段包含脱敏占位符 "****" 或空串, 自动保留原加密值避免误覆盖
  */
 @Slf4j
 @Service
@@ -49,7 +59,10 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
     private final ProjectMapper projectMapper;
     private final ConfigSecurityHelper security;
     private final CollectorService collectorService;
+    private final CollectorQueue collectorQueue;
+    private final CsvTrendParser csvTrendParser;
     private final SyncLogger syncLogger;
+    private final SyncProgressHandler progressHandler;
 
     @Override
     public List<DataSourceVO> listAll() {
@@ -80,14 +93,19 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
     }
 
     private void applyPlatform(DataSource ds, UpdateDataSourceRequest req) {
-        if (req.getEnabled() != null) ds.setEnabled(req.getEnabled());
+        if (req.getEnabled() != null) {
+            ds.setEnabled(req.getEnabled());
+            ds.setStatus(req.getEnabled() ? "healthy" : "disabled");
+        }
         if (req.getSyncIntervalHours() != null) ds.setSyncIntervalHours(req.getSyncIntervalHours());
         if (req.getConfig() != null) {
-            // 合并: 已存在字段被覆盖, 未传入字段保留
+            // 合并: 已存在字段被覆盖, 脱敏占位值跳过以防损坏原加密密钥
             Map<String, Object> merged = ds.getConfig() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(ds.getConfig());
             for (Map.Entry<String, Object> e : req.getConfig().entrySet()) {
-                if (security.isSensitive(e.getKey()) && e.getValue() instanceof String s) {
-                    merged.put(e.getKey(), security.encryptValue(s));
+                if (security.isSensitive(e.getKey())) {
+                    if (e.getValue() instanceof String s && !s.isBlank() && !s.contains("****")) {
+                        merged.put(e.getKey(), security.encryptValue(s));
+                    }
                 } else {
                     merged.put(e.getKey(), e.getValue());
                 }
@@ -110,9 +128,23 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
                     .build();
         }
         if (req.getEnabled() != null) conf.setEnabled(req.getEnabled());
+        if (req.getSyncIntervalHours() != null) {
+            // 同步间隔仍记录在平台元数据上 (当前表结构中 user_config 无独立间隔列)
+            ds.setSyncIntervalHours(req.getSyncIntervalHours());
+            dataSourceMapper.updateById(ds);
+            registry.updateCache(ds);
+        }
         if (req.getConfig() != null) {
             Map<String, Object> cur = conf.getCustomConfig() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(conf.getCustomConfig());
-            cur.putAll(security.encryptSensitive(req.getConfig()));
+            for (Map.Entry<String, Object> e : req.getConfig().entrySet()) {
+                if (security.isSensitive(e.getKey())) {
+                    if (e.getValue() instanceof String s && !s.isBlank() && !s.contains("****")) {
+                        cur.put(e.getKey(), security.encryptValue(s));
+                    }
+                } else {
+                    cur.put(e.getKey(), e.getValue());
+                }
+            }
             conf.setCustomConfig(cur);
         }
         if (insert) userConfigMapper.insert(conf);
@@ -120,9 +152,19 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
     }
 
     @Override
-    public boolean testConnectivity(String code) {
-        mustGet(code);
-        return collectorService.testConnectivity(code);
+    public boolean testConnectivity(Long userId, String code) {
+        DataSource ds = mustGet(code);
+        boolean ok = collectorService.testConnectivity(code, userId);
+        ds.setLastHealthCheckAt(LocalDateTime.now());
+        if (ok) {
+            ds.setStatus(Boolean.TRUE.equals(ds.getEnabled()) ? "healthy" : "disabled");
+            ds.setConsecutiveFailures(0);
+        } else if (Boolean.TRUE.equals(ds.getEnabled())) {
+            ds.setStatus("warning");
+        }
+        dataSourceMapper.updateById(ds);
+        registry.updateCache(ds);
+        return ok;
     }
 
     @Override
@@ -135,13 +177,8 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
 
     @Override
     public int triggerSync(Long userId, String code, Long projectId, List<String> keywords) {
-        DataSource ds = mustGet(code);
-        if (projectId == null) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "projectId 必填");
-        }
-        Project project = projectMapper.selectById(projectId);
-        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
-        if (!project.getUserId().equals(userId)) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        mustGet(code);
+        Project project = mustOwnProject(userId, projectId);
 
         List<String> kws = (keywords == null || keywords.isEmpty()) ? project.getKeywords() : keywords;
         if (kws == null || kws.isEmpty()) {
@@ -149,22 +186,80 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
         }
         // 异步执行, 立即返回
         CompletableFuture.runAsync(() ->
-                collectorService.collectFromSource(code, projectId, kws, "manual"));
+                collectorService.collectFromSource(code, userId, projectId, kws, "manual"));
         log.info("[API] 手动触发单源采集: code={}, projectId={}, kw 数={}", code, projectId, kws.size());
         return kws.size();
     }
 
     @Override
+    public CrawlPreviewVO previewCrawl(Long userId, String code, String keyword, int days) {
+        mustGet(code);
+        if (keyword == null || keyword.isBlank()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "关键词不能为空");
+        }
+        return collectorService.previewCrawl(code, userId, keyword.trim(), days);
+    }
+
+    @Override
+    public CsvImportVO importCsv(Long userId, Long projectId, MultipartFile file) {
+        DataSource ds = mustGet("custom_upload");
+        mustOwnProject(userId, projectId);
+        if (file == null || file.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请上传非空 CSV 文件");
+        }
+
+        SyncLogger.SyncLogContext ctx = syncLogger.begin(ds.getId(), projectId, "manual");
+        try {
+            CsvTrendParser.ParseResult parsed = csvTrendParser.parse(file.getInputStream(), projectId, ds.getId());
+            int imported = collectorQueue.persistImmediately(parsed.points());
+
+            if (imported > 0) {
+                if (parsed.skippedCount() > 0) {
+                    syncLogger.finishPartial(ctx, imported, "跳过 " + parsed.skippedCount() + " 行异常数据");
+                } else {
+                    syncLogger.finishSuccess(ctx, imported);
+                }
+            } else {
+                String err = parsed.warnings().isEmpty() ? "未解析到有效数据行" : String.join("; ", parsed.warnings());
+                syncLogger.finishFailed(ctx, err);
+            }
+
+            ds.setLastSyncAt(LocalDateTime.now());
+            dataSourceMapper.updateById(ds);
+            registry.updateCache(ds);
+
+            progressHandler.broadcast(SyncProgressEvent.builder()
+                    .phase("done").sourceCode("custom_upload").projectId(projectId)
+                    .progress(100).recordsCount(imported)
+                    .message("CSV 导入完成: 写入 " + imported + " 条, 跳过 " + parsed.skippedCount() + " 条")
+                    .build());
+
+            return CsvImportVO.builder()
+                    .projectId(projectId)
+                    .importedCount(imported)
+                    .skippedCount(parsed.skippedCount())
+                    .warnings(parsed.warnings())
+                    .build();
+        } catch (IOException e) {
+            syncLogger.finishFailed(ctx, e.getMessage());
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "CSV 文件解析失败: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public String csvTemplate() {
+        return csvTrendParser.sampleTemplate();
+    }
+
+    @Override
     public List<DataSyncLog> recentLogs(String code, int page, int size) {
-        Long sourceId = code == null ? null : mustGet(code).getId();
+        Long sourceId = code == null || code.isBlank() ? null : mustGet(code).getId();
         return syncLogger.getRecentLogs(sourceId, page, size).getRecords();
     }
 
     @Override
     public SourceStatsVO stats() {
-        // 今日 stats
         List<Map<String, Object>> rows = syncLogger.getSourceStats(1);
-        // 按 sourceId 汇总
         Map<Long, Map<String, Object>> bySource = new LinkedHashMap<>();
         long totalSync = 0, success = 0, failed = 0, recordsTotal = 0;
         for (Map<String, Object> r : rows) {
@@ -211,6 +306,16 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
                 .orElseThrow(() -> new BusinessException(ResultCode.NOT_FOUND.getCode(), "数据源不存在: " + code));
     }
 
+    private Project mustOwnProject(Long userId, Long projectId) {
+        if (projectId == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "projectId 必填");
+        }
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) throw new BusinessException(ResultCode.PROJECT_NOT_FOUND);
+        if (!project.getUserId().equals(userId)) throw new BusinessException(ResultCode.PROJECT_FORBIDDEN);
+        return project;
+    }
+
     private Map<Long, DataSourceUserConfig> loadUserOverrides(Long userId) {
         List<DataSourceUserConfig> list = userConfigMapper.selectList(
                 new LambdaQueryWrapper<DataSourceUserConfig>().eq(DataSourceUserConfig::getUserId, userId));
@@ -220,11 +325,17 @@ public class DataSourceManagementServiceImpl implements DataSourceManagementServ
     }
 
     private DataSourceVO toVO(DataSource ds) {
+        DataSourceConnector connector = registry.getConnector(ds.getCode()).orElse(null);
         return DataSourceVO.builder()
                 .id(ds.getId())
                 .code(ds.getCode())
                 .name(ds.getName())
                 .category(ds.getCategory())
+                .description(connector != null ? connector.getDescription() : "")
+                .metricType(connector != null ? connector.getMetricType() : "search_volume")
+                .crawlMode(connector != null ? connector.getCrawlMode() : "live")
+                .configFields(connector != null ? connector.getConfigFields() : List.of())
+                .defaultConfidence(connector != null ? connector.getDefaultConfidence() : 1.0)
                 .enabled(ds.getEnabled())
                 .syncIntervalHours(ds.getSyncIntervalHours())
                 .config(security.maskSensitive(ds.getConfig()))

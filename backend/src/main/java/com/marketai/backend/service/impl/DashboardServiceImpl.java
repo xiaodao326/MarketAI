@@ -74,15 +74,16 @@ public class DashboardServiceImpl implements DashboardService {
         LocalDate prevEnd   = curStart.minusDays(1);
         LocalDate prevStart = prevEnd.minusDays(days - 1L);
 
-        BigDecimal curSearch  = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    curStart, today);
-        BigDecimal prevSearch = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    prevStart, prevEnd);
-        BigDecimal curSocial  = dashboardMapper.sumValue(projectId, "weibo",       "social_mentions", curStart, today);
-        BigDecimal prevSocial = dashboardMapper.sumValue(projectId, "weibo",       "social_mentions", prevStart, prevEnd);
+        // 汇总全部数据源的搜索热度(search_volume)与社媒讨论(social_mentions)
+        BigDecimal curSearch  = dashboardMapper.sumValue(projectId, null, "search_volume",   curStart, today);
+        BigDecimal prevSearch = dashboardMapper.sumValue(projectId, null, "search_volume",   prevStart, prevEnd);
+        BigDecimal curSocial  = dashboardMapper.sumValue(projectId, null, "social_mentions", curStart, today);
+        BigDecimal prevSocial = dashboardMapper.sumValue(projectId, null, "social_mentions", prevStart, prevEnd);
 
         long curKw  = dashboardMapper.countDistinctKeywords(projectId, curStart, today);
         long prevKw = dashboardMapper.countDistinctKeywords(projectId, prevStart, prevEnd);
 
-        // sentimentScore — Phase 1 代理指标: 基于搜索热度涨幅推算
+        // sentimentScore — 代理指标: 基于搜索热度涨幅推算
         double searchPct      = pctChange(curSearch, prevSearch);
         long   curSentiment   = clamp(50 + Math.round(searchPct / 2), 0, 100);
         long   prevSentiment  = 50L;
@@ -109,10 +110,10 @@ public class DashboardServiceImpl implements DashboardService {
 
         List<DailyMetricDTO> rawData = dashboardMapper.selectDailyTotals(projectId, startDate, today);
 
-        // 构建查找表: "date|source|metricType" -> 合计值
+        // 构建按 "date|metricType" 聚合的查找表, 跨多爬虫数据源自动累加
         Map<String, Long> lookup = new HashMap<>();
         for (DailyMetricDTO dto : rawData) {
-            String k = dto.getDataDate() + "|" + dto.getSource() + "|" + dto.getMetricType();
+            String k = dto.getDataDate() + "|" + dto.getMetricType();
             lookup.merge(k, dto.getDailyTotal().longValue(), Long::sum);
         }
 
@@ -122,7 +123,7 @@ public class DashboardServiceImpl implements DashboardService {
             series.add(TrendSeriesVO.builder()
                 .name("搜索热度")
                 .data(dates.stream()
-                    .map(d -> lookup.getOrDefault(d + "|baidu_index|search_volume", 0L))
+                    .map(d -> lookup.getOrDefault(d + "|search_volume", 0L))
                     .collect(Collectors.toList()))
                 .yaxisIndex(0).build());
         }
@@ -131,7 +132,7 @@ public class DashboardServiceImpl implements DashboardService {
             series.add(TrendSeriesVO.builder()
                 .name("社媒讨论")
                 .data(dates.stream()
-                    .map(d -> lookup.getOrDefault(d + "|weibo|social_mentions", 0L))
+                    .map(d -> lookup.getOrDefault(d + "|social_mentions", 0L))
                     .collect(Collectors.toList()))
                 .yaxisIndex(0).build());
         }
@@ -139,7 +140,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (requested.contains("sentiment")) {
             // 情感值 = 归一化搜索量映射到 [40, 100]，使用独立 Y 轴
             List<Long> searchVals = dates.stream()
-                .map(d -> lookup.getOrDefault(d + "|baidu_index|search_volume", 0L))
+                .map(d -> lookup.getOrDefault(d + "|search_volume", 0L))
                 .collect(Collectors.toList());
             series.add(TrendSeriesVO.builder()
                 .name("情感值")

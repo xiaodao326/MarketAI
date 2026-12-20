@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,6 +21,16 @@ public class DataSourceVO {
     private String code;
     private String name;
     private String category;
+    /** 数据源能力描述 */
+    private String description;
+    /** 产出的主要指标类型 */
+    private String metricType;
+    /** 采集模式: live / hybrid / api_key / upload */
+    private String crawlMode;
+    /** 支持配置的参数键名列表 */
+    private List<String> configFields;
+    /** 默认可信度 0-1 */
+    private Double defaultConfidence;
     private Boolean enabled;
     private Integer syncIntervalHours;
     private Map<String, Object> config;
