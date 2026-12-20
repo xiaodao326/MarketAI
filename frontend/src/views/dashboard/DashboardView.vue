@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useDashboard } from '@/composables/useDashboard'
+import { datasourceApi } from '@/api/datasource'
 import MetricCard from '@/components/dashboard/MetricCard.vue'
 import TrendChart from '@/components/dashboard/TrendChart.vue'
 import KeywordRankList from '@/components/dashboard/KeywordRankList.vue'
 import AnomalyList from '@/components/dashboard/AnomalyList.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { toast } from '@/utils/feedback'
 import {
   MagnifyingGlassIcon,
   ChatBubbleLeftRightIcon,
@@ -17,6 +20,7 @@ import {
   FaceSmileIcon,
   ArrowPathIcon,
   ExclamationCircleIcon,
+  CloudArrowDownIcon,
 } from '@heroicons/vue/24/outline'
 import type { Metrics } from '@/types/dashboard'
 import type { Component } from 'vue'
@@ -27,6 +31,7 @@ const projectStore = useProjectStore()
 
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
+const collecting = ref(false)
 
 const { metrics, trendData, topKeywords, anomalies, timeRange, loading, error, refresh } = useDashboard(projectId)
 
@@ -39,10 +44,10 @@ interface MetricConfig {
 }
 
 const METRIC_CONFIG: MetricConfig[] = [
-  { key: 'searchHeatIndex',     label: '搜索热度', icon: MagnifyingGlassIcon,     format: v => v.toLocaleString(), tone: 'brand' },
-  { key: 'socialMentions',      label: '社媒讨论', icon: ChatBubbleLeftRightIcon, format: v => v.toLocaleString(), tone: 'accent' },
-  { key: 'competitorActiveCount', label: '竞品活跃', icon: BuildingOffice2Icon,   format: v => String(v),          tone: 'success' },
-  { key: 'sentimentScore',      label: '情感值',   icon: FaceSmileIcon,           format: v => `${v}%`,            tone: 'warning' },
+  { key: 'searchHeatIndex',       label: '搜索热度', icon: MagnifyingGlassIcon,     format: (v) => v.toLocaleString(), tone: 'brand' },
+  { key: 'socialMentions',        label: '社媒讨论', icon: ChatBubbleLeftRightIcon, format: (v) => v.toLocaleString(), tone: 'accent' },
+  { key: 'competitorActiveCount', label: '活跃词数', icon: BuildingOffice2Icon,     format: (v) => String(v),          tone: 'success' },
+  { key: 'sentimentScore',        label: '情感指数', icon: FaceSmileIcon,           format: (v) => `${v}%`,            tone: 'warning' },
 ]
 
 const TIME_RANGES = [
@@ -64,6 +69,21 @@ const metricCards = computed(() => {
   }))
 })
 
+async function handleTriggerCollect() {
+  collecting.value = true
+  try {
+    await datasourceApi.collectForProject(projectId.value)
+    toast.success('已启动多源爬虫采集，约 5 秒后自动刷新图表')
+    setTimeout(() => {
+      refresh()
+      collecting.value = false
+    }, 5500)
+  } catch (e: unknown) {
+    collecting.value = false
+    toast.error(e instanceof Error ? e.message : '触发采集失败')
+  }
+}
+
 onMounted(async () => {
   if (!project.value || project.value.id !== projectId.value) {
     try {
@@ -79,8 +99,8 @@ onMounted(async () => {
   <div class="max-w-[1400px] mx-auto">
     <PageHeader title="趋势仪表盘" backable @back="router.push(`/projects/${projectId}`)">
       <template #subtitle>
-        <span v-if="project">{{ project.name }} · 实时市场指标与趋势</span>
-        <span v-else>实时市场指标与趋势</span>
+        <span v-if="project">{{ project.name }} · 多数据源聚合实时市场趋势</span>
+        <span v-else>多数据源聚合实时市场趋势</span>
       </template>
       <template #actions>
         <div class="inline-flex items-center p-0.5 rounded-md bg-[color:var(--color-surface-muted)] border border-[color:var(--color-border)]">
@@ -98,7 +118,11 @@ onMounted(async () => {
           >{{ r.label }}</button>
         </div>
         <AppBadge v-if="project?.industry" tone="neutral" outline>{{ project.industry }}</AppBadge>
+        <AppButton variant="secondary" size="sm" :loading="collecting" @click="handleTriggerCollect">
+          <CloudArrowDownIcon class="w-4 h-4" />立即采集
+        </AppButton>
         <button
+          type="button"
           class="w-9 h-9 inline-flex items-center justify-center rounded-md border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors disabled:opacity-40"
           :disabled="loading"
           title="刷新"
@@ -118,6 +142,7 @@ onMounted(async () => {
         <ExclamationCircleIcon class="w-4 h-4 flex-shrink-0" />{{ error }}
       </p>
       <button
+        type="button"
         class="ml-4 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-md transition-colors flex-shrink-0"
         @click="refresh"
       >重试</button>
@@ -152,8 +177,18 @@ onMounted(async () => {
       <TrendChart v-else-if="trendData" :trend-data="trendData" :time-range="timeRange" />
       <div
         v-else-if="!loading"
-        class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] h-80 flex items-center justify-center text-sm text-neutral-400"
-      >暂无趋势数据</div>
+        class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] h-80 flex flex-col items-center justify-center gap-3 text-sm text-neutral-400"
+      >
+        <p>暂无趋势数据，可立即触发多源爬虫抓取或导入 CSV 数据</p>
+        <div class="flex items-center gap-2">
+          <AppButton variant="primary" size="sm" :loading="collecting" @click="handleTriggerCollect">
+            <CloudArrowDownIcon class="w-4 h-4" />触发多源数据采集
+          </AppButton>
+          <AppButton variant="secondary" size="sm" @click="router.push('/datasources')">
+            前往数据采集中心
+          </AppButton>
+        </div>
+      </div>
     </div>
 
     <!-- 双栏 -->

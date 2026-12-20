@@ -1,6 +1,4 @@
-/* Inter 字体 — 直接从 Google Fonts CDN 引入,
-   生产环境可下载本地并改为 @font-face,这里保持简洁 */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -8,95 +6,95 @@
 
 /* ============================================================
    设计 token — CSS 变量层
-   浅色模式 & 暗色模式(.dark)
+   浅色模式 & 暗色模式(.dark) — Sapphire Cobalt × Deep Slate
    ============================================================ */
 @layer base {
   :root {
     /* 表面色阶 */
-    --color-canvas: #FAFAFA;
+    --color-canvas: #F8FAFC;
     --color-surface: #FFFFFF;
-    --color-surface-muted: #F4F4F5;
+    --color-surface-muted: #F1F5F9;
     --color-surface-elevated: #FFFFFF;
-    --color-border: #E4E4E7;
-    --color-border-strong: #D4D4D8;
+    --color-border: #E2E8F0;
+    --color-border-strong: #CBD5E1;
 
     /* 文本色阶 */
-    --color-text-primary: #18181B;
-    --color-text-secondary: #52525B;
-    --color-text-tertiary: #71717A;
-    --color-text-disabled: #A1A1AA;
+    --color-text-primary: #0F172A;
+    --color-text-secondary: #475569;
+    --color-text-tertiary: #64748B;
+    --color-text-disabled: #94A3B8;
 
-    /* 品牌色(同 brand-500) */
-    --color-brand: #6366F1;
-    --color-brand-hover: #4F46E5;
-    --color-brand-soft: #EEF0FF;
+    /* 品牌色 */
+    --color-brand: #2563EB;
+    --color-brand-hover: #1D4ED8;
+    --color-brand-soft: #EFF6FF;
 
     /* ====== Element Plus 主题色覆盖 ====== */
-    --el-color-primary: #6366F1;
-    --el-color-primary-light-3: #8085FA;
-    --el-color-primary-light-5: #A5ABFF;
-    --el-color-primary-light-7: #C7CCFF;
-    --el-color-primary-light-8: #E0E4FF;
-    --el-color-primary-light-9: #EEF0FF;
-    --el-color-primary-dark-2: #4F46E5;
+    --el-color-primary: #2563EB;
+    --el-color-primary-light-3: #60A5FA;
+    --el-color-primary-light-5: #93C5FD;
+    --el-color-primary-light-7: #BFDBFE;
+    --el-color-primary-light-8: #DBEAFE;
+    --el-color-primary-light-9: #EFF6FF;
+    --el-color-primary-dark-2: #1D4ED8;
 
     --el-color-success: #10B981;
     --el-color-warning: #F59E0B;
     --el-color-danger: #EF4444;
     --el-color-error: #EF4444;
-    --el-color-info: #6B7280;
+    --el-color-info: #64748B;
 
     --el-border-radius-base: 8px;
     --el-border-radius-small: 6px;
     --el-border-radius-round: 9999px;
 
-    --el-font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --el-font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
 
   .dark {
-    /* 暗色:Linear 风的深近黑色调 */
-    --color-canvas: #0A0A0B;
-    --color-surface: #111114;
-    --color-surface-muted: #18181B;
-    --color-surface-elevated: #1A1A1E;
-    --color-border: #27272A;
-    --color-border-strong: #3F3F46;
+    /* 暗色: 沉稳深石板蓝灰，高对比度易读 */
+    --color-canvas: #090E1A;
+    --color-surface: #0F172A;
+    --color-surface-muted: #162033;
+    --color-surface-elevated: #141E32;
+    --color-border: #1E293B;
+    --color-border-strong: #334155;
 
-    --color-text-primary: #FAFAFA;
-    --color-text-secondary: #D4D4D8;
-    --color-text-tertiary: #A1A1AA;
-    --color-text-disabled: #52525B;
+    --color-text-primary: #F8FAFC;
+    --color-text-secondary: #CBD5E1;
+    --color-text-tertiary: #94A3B8;
+    --color-text-disabled: #64748B;
 
-    --color-brand: #818CF8;
-    --color-brand-hover: #A5B4FC;
-    --color-brand-soft: rgba(99, 102, 241, 0.12);
+    --color-brand: #3B82F6;
+    --color-brand-hover: #60A5FA;
+    --color-brand-soft: rgba(59, 130, 246, 0.14);
 
     /* ====== Element Plus 暗色覆盖 ====== */
-    --el-bg-color: #111114;
-    --el-bg-color-page: #0A0A0B;
-    --el-bg-color-overlay: #1A1A1E;
-    --el-text-color-primary: #FAFAFA;
-    --el-text-color-regular: #D4D4D8;
-    --el-text-color-secondary: #A1A1AA;
-    --el-text-color-placeholder: #71717A;
-    --el-text-color-disabled: #52525B;
-    --el-border-color: #27272A;
-    --el-border-color-light: #27272A;
-    --el-border-color-lighter: #1F1F23;
-    --el-border-color-extra-light: #18181B;
-    --el-fill-color: #27272A;
-    --el-fill-color-light: #1F1F23;
-    --el-fill-color-lighter: #18181B;
-    --el-fill-color-blank: #111114;
-    --el-mask-color: rgba(0, 0, 0, 0.6);
+    --el-bg-color: #0F172A;
+    --el-bg-color-page: #090E1A;
+    --el-bg-color-overlay: #141E32;
+    --el-text-color-primary: #F8FAFC;
+    --el-text-color-regular: #CBD5E1;
+    --el-text-color-secondary: #94A3B8;
+    --el-text-color-placeholder: #64748B;
+    --el-text-color-disabled: #475569;
+    --el-border-color: #1E293B;
+    --el-border-color-light: #1E293B;
+    --el-border-color-lighter: #162033;
+    --el-border-color-extra-light: #162033;
+    --el-fill-color: #1E293B;
+    --el-fill-color-light: #162033;
+    --el-fill-color-lighter: #131C2E;
+    --el-fill-color-blank: #0F172A;
+    --el-mask-color: rgba(2, 6, 23, 0.68);
   }
 
   html {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans', sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    font-feature-settings: 'cv11', 'ss01';
   }
 
   body {
@@ -105,23 +103,20 @@
     transition: background-color 200ms ease-out, color 200ms ease-out;
   }
 
-  /* 选区高亮 */
   ::selection {
-    background-color: rgba(99, 102, 241, 0.25);
+    background-color: rgba(37, 99, 235, 0.22);
     color: inherit;
   }
 
-  /* Focus ring 统一 */
   :focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
     border-radius: 4px;
   }
 
-  /* 滚动条美化(WebKit) */
   ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
@@ -142,31 +137,28 @@
    组件层 — 设计系统级 utility
    ============================================================ */
 @layer components {
-  /* 通用卡片 */
   .ds-card {
-    @apply bg-white dark:bg-[color:var(--color-surface)] rounded-lg border border-neutral-200 dark:border-[color:var(--color-border)] shadow-card;
+    @apply bg-white dark:bg-[color:var(--color-surface)] rounded-xl border border-neutral-200 dark:border-[color:var(--color-border)] shadow-card;
   }
   .ds-card-hover {
-    @apply transition-all duration-200 ease-out hover:shadow-card-hover hover:-translate-y-px hover:border-brand-200 dark:hover:border-brand-700;
+    @apply transition-all duration-200 ease-out hover:shadow-card-hover hover:-translate-y-px hover:border-brand-300 dark:hover:border-brand-700;
   }
 
-  /* 输入框基础 */
   .ds-input {
-    @apply w-full px-3.5 py-2.5 rounded-md border border-neutral-200 dark:border-[color:var(--color-border)]
+    @apply w-full px-3.5 py-2.5 rounded-md border border-[color:var(--color-border)]
            bg-white dark:bg-[color:var(--color-surface-muted)]
            text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400
            transition-all duration-150
            focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15;
   }
 
-  /* 按钮基础 */
   .ds-btn {
     @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-sm font-medium
            transition-all duration-150 ease-out select-none
            disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .ds-btn-primary {
-    @apply ds-btn bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700
+    @apply ds-btn bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800
            shadow-sm hover:shadow-glow;
   }
   .ds-btn-secondary {
@@ -184,17 +176,15 @@
     @apply ds-btn bg-red-500 text-white hover:bg-red-600 active:bg-red-700;
   }
 
-  /* 状态徽章 */
   .ds-badge {
     @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium;
   }
-  .ds-badge-brand    { @apply ds-badge bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300; }
-  .ds-badge-success  { @apply ds-badge bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300; }
-  .ds-badge-warning  { @apply ds-badge bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300; }
-  .ds-badge-danger   { @apply ds-badge bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300; }
+  .ds-badge-brand    { @apply ds-badge bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300; }
+  .ds-badge-success  { @apply ds-badge bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300; }
+  .ds-badge-warning  { @apply ds-badge bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300; }
+  .ds-badge-danger   { @apply ds-badge bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300; }
   .ds-badge-neutral  { @apply ds-badge bg-neutral-100 text-neutral-700 dark:bg-neutral-700/40 dark:text-neutral-300; }
 
-  /* 骨架屏 */
   .ds-skeleton {
     @apply rounded-md bg-gradient-to-r from-neutral-100 via-neutral-200 to-neutral-100
            dark:from-neutral-800 dark:via-neutral-700 dark:to-neutral-800
@@ -247,7 +237,7 @@
 .el-input__wrapper.is-focus,
 .el-textarea__inner:focus,
 .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1px var(--el-color-primary) inset, 0 0 0 3px rgba(99, 102, 241, 0.15) !important;
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset, 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
 }
 .el-card {
   border-radius: 12px !important;
@@ -261,7 +251,7 @@
    ============================================================ */
 .page-enter-active,
 .page-leave-active {
-  transition: opacity 200ms ease-out, transform 200ms ease-out;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
 }
 .page-enter-from {
   opacity: 0;
@@ -272,10 +262,9 @@
   transform: translateY(-4px);
 }
 
-/* 全局淡入 */
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 180ms ease-out;
+  transition: opacity 160ms ease-out;
 }
 .fade-enter-from,
 .fade-leave-to {

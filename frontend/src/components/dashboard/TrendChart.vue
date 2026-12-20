@@ -12,10 +12,10 @@ const props = defineProps<{
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 
-// 新设计系统色 — 与 brand/accent/warning 对齐
+// 与新设计系统 Sapphire Cobalt / Sky / Amber 信号色对齐
 const COLORS: Record<string, string> = {
-  '搜索热度': '#6366F1', // brand-500
-  '社媒讨论': '#06B6D4', // cyan-500
+  '搜索热度': '#2563EB', // brand-600
+  '社媒讨论': '#0EA5E9', // sky-500
   '情感值':   '#F59E0B', // amber-500
 }
 
@@ -26,11 +26,11 @@ function isDark() {
 function buildOption(): EChartsCoreOption {
   const showZoom = props.timeRange !== '7d'
   const dark = isDark()
-  const axisColor = dark ? '#A1A1AA' : '#71717A'
-  const splitColor = dark ? '#27272A' : '#F4F4F5'
-  const borderColor = dark ? '#27272A' : '#E4E4E7'
-  const bgColor = dark ? 'rgba(26, 26, 30, 0.95)' : 'rgba(255,255,255,0.96)'
-  const textColor = dark ? '#FAFAFA' : '#27272A'
+  const axisColor = dark ? '#94A3B8' : '#64748B'
+  const splitColor = dark ? '#1E293B' : '#F1F5F9'
+  const borderColor = dark ? '#1E293B' : '#E2E8F0'
+  const bgColor = dark ? 'rgba(20, 30, 50, 0.96)' : 'rgba(255,255,255,0.96)'
+  const textColor = dark ? '#F8FAFC' : '#0F172A'
 
   return {
     backgroundColor: 'transparent',

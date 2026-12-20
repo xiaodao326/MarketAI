@@ -32,6 +32,16 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '项目列表', requiresAuth: true, breadcrumb: ['项目'] },
   },
   {
+    path: '/datasources',
+    name: 'datasources',
+    component: () => import('@/views/datasources/DataSourceView.vue'),
+    meta: { title: '数据采集中心', requiresAuth: true, breadcrumb: ['数据采集'] },
+  },
+  {
+    path: '/datasource',
+    redirect: '/datasources',
+  },
+  {
     path: '/projects/:id',
     name: 'project-detail',
     component: () => import('@/views/ProjectDetailView.vue'),
