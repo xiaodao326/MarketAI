@@ -3,6 +3,7 @@ import { v2get, v2post, v2put, v2upload } from '@/api/request'
 import { SOURCE_META } from '@/utils/datasourceMeta'
 import type { PageResult } from '@/types'
 import type {
+  CrawlPreviewResult,
   CustomParseResult,
   CustomUploadResult,
   DataSource,
@@ -76,7 +77,20 @@ export function useDataSources() {
 
   // 测试连通性，返回健康状态与耗时
   async function testConnection(code: string): Promise<TestResult> {
-    return v2post<TestResult>(`/datasources/${code}/test`)
+    return v2post<TestResult>(`/datasources/${encodeURIComponent(code)}/test`)
+  }
+
+  // 单源单关键词实时试抓（不入库，用于核验爬虫抓取结果与原始证据）
+  async function previewCrawl(
+    code: string,
+    keyword: string,
+    days = 7,
+  ): Promise<CrawlPreviewResult> {
+    return v2post<CrawlPreviewResult>(
+      `/datasources/${encodeURIComponent(code)}/preview`,
+      { keyword, days },
+      { timeout: 30000 },
+    )
   }
 
   // 启用/禁用数据源
@@ -127,6 +141,7 @@ export function useDataSources() {
     loadAll,
     updateConfig,
     testConnection,
+    previewCrawl,
     toggleSource,
     triggerSync,
     fetchLogs,

@@ -132,9 +132,10 @@ class BaiduIndexConnectorTest {
     @Test
     @DisplayName("健康检查在凭据有效时通过")
     void shouldPassHealthCheckWithCredentials() throws Exception {
+        String today = LocalDate.now().toString();
         when(httpUtils.getJson(contains("/api/SearchApi/index"), anyMap())).thenReturn(json("""
-                {"status":0,"data":{"uniqid":"uniq-1","userIndexes":[{"all":{"data":"2026-12-05,1"}}]}}
-                """));
+                {"status":0,"data":{"uniqid":"uniq-1","userIndexes":[{"all":{"data":"%s,1"}}]}}
+                """.formatted(today)));
         when(httpUtils.getJson(contains("/Interface/ptbk"), anyMap()))
                 .thenReturn(json("{\"status\":0,\"data\":\"" + IDENTITY_PTBK + "\"}"));
 

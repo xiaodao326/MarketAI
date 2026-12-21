@@ -16,17 +16,22 @@ import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 import DataSourceCard from '@/components/datasources/DataSourceCard.vue'
 import SyncLogStream from '@/components/datasources/SyncLogStream.vue'
 import DataSourceConfigModal from '@/components/datasources/DataSourceConfigModal.vue'
+import CrawlPreviewModal from '@/components/datasources/CrawlPreviewModal.vue'
 import CustomUploadWizard from '@/components/datasources/CustomUploadWizard.vue'
 import { useDataSources } from '@/composables/useDataSources'
+import { useProjectStore } from '@/stores/project'
 import { CATEGORY_META } from '@/utils/datasourceMeta'
 import { confirm, toast } from '@/utils/feedback'
 import type { DataSource, DataSourceCategory, SourceStatsItem } from '@/types/datasource'
 
 const { sources, stats, logs, loading, loadAll, toggleSource, triggerSync } = useDataSources()
+const projectStore = useProjectStore()
 
 const errorMessage = ref('')
 const configOpen = ref(false)
 const configSource = ref<DataSource | null>(null)
+const previewOpen = ref(false)
+const previewSource = ref<DataSource | null>(null)
 const wizardOpen = ref(false)
 /** 正在执行启停/同步的数据源 code，避免重复点击 */
 const activeCode = ref<string | null>(null)
@@ -120,6 +125,11 @@ async function loadData(): Promise<void> {
 function openConfig(source: DataSource): void {
   configSource.value = source
   configOpen.value = true
+}
+
+function openPreview(source: DataSource): void {
+  previewSource.value = source
+  previewOpen.value = true
 }
 
 async function handleToggle(source: DataSource): Promise<void> {
@@ -287,6 +297,7 @@ onMounted(() => {
                 :source="source"
                 :stats="sourceStats(source.code)"
                 @configure="openConfig(source)"
+                @preview="openPreview(source)"
                 @toggle="handleToggle(source)"
                 @sync="handleSync(source)"
                 @upload="wizardOpen = true"
@@ -331,6 +342,7 @@ onMounted(() => {
             mode="available"
             :source="source"
             @configure="openConfig(source)"
+            @preview="openPreview(source)"
             @toggle="handleToggle(source)"
             @upload="wizardOpen = true"
           />
@@ -345,12 +357,18 @@ onMounted(() => {
       <SyncLogStream :initial-logs="logs" />
     </template>
 
-    <!-- 配置弹窗与自定义上传向导 -->
+    <!-- 配置弹窗、实时试抓弹窗与自定义上传向导 -->
     <DataSourceConfigModal
       :source="configSource"
       :open="configOpen"
       @close="configOpen = false"
       @saved="loadData"
+    />
+    <CrawlPreviewModal
+      :source="previewSource"
+      :open="previewOpen"
+      :suggested-keywords="projectStore.currentProject?.keywords"
+      @close="previewOpen = false"
     />
     <CustomUploadWizard
       :open="wizardOpen"

@@ -8,10 +8,12 @@ import com.marketai.backend.common.AdminChecker;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.Result;
 import com.marketai.backend.common.ResultCode;
+import com.marketai.backend.dto.datasource.CrawlPreviewRequest;
 import com.marketai.backend.dto.datasource.ToggleDataSourceRequest;
 import com.marketai.backend.dto.datasource.UpdateDataSourceConfigRequest;
 import com.marketai.backend.dto.datasource.UpdateUserDataSourceRequest;
 import com.marketai.backend.entity.User;
+import com.marketai.backend.vo.datasource.CrawlPreviewVO;
 import com.marketai.backend.vo.datasource.DataSourceStatsVO;
 import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
 import com.marketai.backend.vo.datasource.DataSourceVO;
@@ -99,6 +101,18 @@ public class DataSourceV2Controller {
         checkAuth(user);
         checkAdmin(user);
         return Result.success(managementService.test(code));
+    }
+
+    @PostMapping("/{code}/preview")
+    @Operation(summary = "实时试抓预览 (仅管理员)", description = "单源单关键词实时试抓并返回趋势点与原始证据，不写入数据库")
+    public Result<CrawlPreviewVO> preview(@AuthenticationPrincipal User user,
+                                          @PathVariable String code,
+                                          @RequestBody CrawlPreviewRequest request) {
+        checkAuth(user);
+        checkAdmin(user);
+        String keyword = request == null ? null : request.getKeyword();
+        int days = (request == null || request.getDays() == null) ? 7 : request.getDays();
+        return Result.success(managementService.previewCrawl(user.getId(), code, keyword, days));
     }
 
     @PostMapping("/{code}/enable")

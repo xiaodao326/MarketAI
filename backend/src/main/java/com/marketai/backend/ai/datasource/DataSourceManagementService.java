@@ -7,7 +7,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketai.backend.ai.datasource.crypto.ConfigCryptoService;
 import com.marketai.backend.ai.datasource.dto.ResolvedSource;
+import com.marketai.backend.ai.datasource.dto.TrendDataPoint;
 import com.marketai.backend.ai.datasource.registry.DataSourceRegistry;
+import com.marketai.backend.ai.datasource.util.ConnectorUrlValidator;
 import com.marketai.backend.common.BusinessException;
 import com.marketai.backend.common.ResultCode;
 import com.marketai.backend.common.Role;
@@ -25,6 +27,7 @@ import com.marketai.backend.mapper.ProjectMapper;
 import com.marketai.backend.mapper.TeamMapper;
 import com.marketai.backend.mapper.TrendDataMapper;
 import com.marketai.backend.security.TeamAccessService;
+import com.marketai.backend.vo.datasource.CrawlPreviewVO;
 import com.marketai.backend.vo.datasource.DataSourceStatsVO;
 import com.marketai.backend.vo.datasource.DataSourceTestResultVO;
 import com.marketai.backend.vo.datasource.DataSourceVO;
@@ -131,6 +134,8 @@ public class DataSourceManagementService {
         Map<String, Object> maskedConfig;
         Map<String, Object> requestConfig = req == null ? null : req.getConfig();
         if (requestConfig != null) {
+            // 校验所有 URL 配置项符合该数据源的 HTTPS 域名白名单，防止 SSRF
+            ConnectorUrlValidator.validateConfigUrls(code, requestConfig);
             // 在已解密配置上合并请求值：未提交的键保持原值，回显的 "****" 不覆盖真实密钥
             Map<String, Object> merged = new LinkedHashMap<>(decrypt(parseConfig(source.getConfig())));
             merged.putAll(dropMaskedEchoes(requestConfig));
@@ -279,6 +284,61 @@ public class DataSourceManagementService {
                 .latencyMs(latencyMs)
                 .message(message)
                 .build();
+    }
+
+    /**
+     * 单源单关键词实时试抓（不入库，用于管理端调试爬虫与核验原始采集证据）。
+     *
+     * <p>使用当前用户的有效配置（全局配置叠加当前用户的敏感凭据覆盖），
+     * 并在抓取出错时捕获异常封装为失败响应，便于前端直观排查。</p>
+     */
+    public CrawlPreviewVO previewCrawl(Long userId, String code, String keyword, int days) {
+        if (keyword == null || keyword.isBlank()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "关键词不能为空");
+        }
+        Optional<ResolvedSource> resolved = resolve(code, userId);
+        if (resolved.isEmpty()) {
+            throw new BusinessException(ResultCode.DATASOURCE_NOT_FOUND);
+        }
+        DataSourceConnector connector = resolved.get().getConnector();
+        if (connector == null) {
+            throw new BusinessException(ResultCode.DATASOURCE_CONNECTOR_MISSING);
+        }
+
+        DataSourceInfo source = resolved.get().getSource();
+        String trimmedKeyword = keyword.trim();
+        int clampedDays = Math.max(1, Math.min(30, days));
+        LocalDate endDate = LocalDate.now();
+        LocalDate startDate = endDate.minusDays(clampedDays - 1L);
+
+        long startNanos = System.nanoTime();
+        try {
+            List<TrendDataPoint> points = connector.fetch(trimmedKeyword, startDate, endDate, resolved.get().getConfig());
+            List<TrendDataPoint> safePoints = points == null ? List.of() : points;
+            long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
+            return CrawlPreviewVO.builder()
+                    .sourceCode(code)
+                    .sourceName(source.getName())
+                    .keyword(trimmedKeyword)
+                    .success(true)
+                    .durationMs(durationMs)
+                    .count(safePoints.size())
+                    .points(safePoints)
+                    .build();
+        } catch (Exception e) {
+            long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
+            log.warn("数据源 {} 实时试抓失败: keyword={}, err={}", code, trimmedKeyword, e.getMessage());
+            return CrawlPreviewVO.builder()
+                    .sourceCode(code)
+                    .sourceName(source.getName())
+                    .keyword(trimmedKeyword)
+                    .success(false)
+                    .durationMs(durationMs)
+                    .count(0)
+                    .points(List.of())
+                    .errorMessage(e.getMessage())
+                    .build();
+        }
     }
 
     /**

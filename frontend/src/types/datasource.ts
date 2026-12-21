@@ -96,3 +96,24 @@ export interface CustomUploadResult {
   invalidRows: number
   errors: { row: number; message: string }[]
 }
+
+export interface CrawlPreviewPoint {
+  keyword: string
+  source: string
+  metricType: string
+  value: number | string
+  dataDate: string
+  confidence?: number | string | null
+  rawData?: string | Record<string, unknown> | null
+}
+
+export interface CrawlPreviewResult {
+  sourceCode: string
+  sourceName: string
+  keyword: string
+  success: boolean
+  durationMs: number
+  count: number
+  points: CrawlPreviewPoint[]
+  errorMessage?: string | null
+}

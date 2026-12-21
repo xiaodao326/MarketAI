@@ -19,6 +19,7 @@ const emit = defineEmits<{
   toggle: []
   sync: []
   upload: []
+  preview: []
 }>()
 
 /** 未知 code 的兜底元数据，避免页面因新增数据源而报错 */
@@ -126,6 +127,14 @@ const badgeTone = computed<'success' | 'brand' | 'accent' | 'neutral'>(() => {
       <!-- 操作 -->
       <div class="flex flex-wrap gap-2 flex-shrink-0 pt-1 sm:pt-0">
         <AppButton
+          v-if="!isCustomUpload && source.connectorAvailable"
+          size="sm"
+          variant="secondary"
+          @click="emit('preview')"
+        >
+          试抓
+        </AppButton>
+        <AppButton
           v-if="isCustomUpload"
           size="sm"
           variant="primary"
@@ -185,6 +194,14 @@ const badgeTone = computed<'success' | 'brand' | 'accent' | 'neutral'>(() => {
         上传数据
       </AppButton>
       <template v-else>
+        <AppButton
+          v-if="source.connectorAvailable"
+          size="sm"
+          variant="secondary"
+          @click="emit('preview')"
+        >
+          试抓
+        </AppButton>
         <AppButton size="sm" variant="secondary" @click="emit('configure')">配置</AppButton>
         <AppButton
           size="sm"
