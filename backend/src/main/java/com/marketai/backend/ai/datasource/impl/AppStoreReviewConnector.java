@@ -328,6 +328,28 @@ public class AppStoreReviewConnector implements DataSourceConnector {
         }
 
         if (reviewCount == 0) {
+            // 部分中国区应用 Apple 已停止更新旧版 XML RSS 评论流，尝试通过官方 iTunes Lookup API 获取真实累计评分数与均分
+            try {
+                String lookupUrl = resolveBaseUrl(config) + "/lookup?id=" + appId
+                        + "&country=" + HttpUtils.urlEncode(resolveCountry(config));
+                JsonNode lookupRoot = httpUtils.getJson(lookupUrl, Map.of(
+                        "User-Agent", userAgent,
+                        "Accept", "application/json, text/plain, */*"));
+                JsonNode results = lookupRoot == null ? null : lookupRoot.path("results");
+                if (results != null && results.isArray() && !results.isEmpty()) {
+                    JsonNode app = results.get(0);
+                    int cumulativeRatings = (int) Math.min(Integer.MAX_VALUE, app.path("userRatingCount").asLong(0));
+                    double avg = app.path("averageUserRating").asDouble(0.0);
+                    if (cumulativeRatings > 0) {
+                        BigDecimal avgBd = BigDecimal.valueOf(avg).setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+                        BigDecimal sentiment = BigDecimal.valueOf(Math.min(100.0, Math.max(0.0, avg * 20.0)))
+                                .setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+                        return buildPoints(keyword, appId, cumulativeRatings, avgBd, sentiment, List.of());
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("[App Store] iTunes Lookup 回退失败，回落 0 值点: appId={}, err={}", appId, e.getMessage());
+            }
             // 无评论仍需输出三个 0 值点，保证日趋势连续；此时不做情感分析
             return buildPoints(keyword, appId, 0, BigDecimal.ZERO.setScale(VALUE_SCALE),
                     BigDecimal.ZERO, List.of());

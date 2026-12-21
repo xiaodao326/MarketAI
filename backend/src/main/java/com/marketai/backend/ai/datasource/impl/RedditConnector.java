@@ -134,8 +134,8 @@ public class RedditConnector implements DataSourceConnector {
                 JsonNode root = httpUtils.getJson(url, Map.of("User-Agent", REDDIT_USER_AGENT));
                 return parseRedditListing(kw, startDate, endDate, root, "reddit_public");
             } catch (DataSourceHttpException e) {
-                if (e.getStatusCode() == 403 || e.getStatusCode() == 429) {
-                    log.info("[Reddit] 公开接口返回 HTTP {}, 切换至 Arctic Shift 公开检索 API", e.getStatusCode());
+                if (e.getStatusCode() == 403 || e.getStatusCode() == 429 || e.getStatusCode() == -1) {
+                    log.info("[Reddit] 公开接口不可用 (HTTP {}), 切换至 Arctic Shift 公开检索 API", e.getStatusCode());
                     return fetchViaArcticShift(kw, startDate, endDate, config, subreddit, rateLimit);
                 }
                 throw new IllegalStateException("Reddit 公开接口 HTTP " + e.getStatusCode(), e);
@@ -154,17 +154,30 @@ public class RedditConnector implements DataSourceConnector {
         String archiveBase = trimTrailingSlash(validateUrl(
                 getString(config, "archive_api_url", "archive-api-url", DEFAULT_ARCHIVE_API_URL)));
         String targetSub = subreddit.isBlank() ? DEFAULT_FALLBACK_SUBREDDIT : subreddit;
-        StringBuilder url = new StringBuilder(archiveBase)
-                .append("/api/posts/search?subreddit=").append(HttpUtils.urlEncode(targetSub))
-                .append("&limit=100&sort=desc");
+        String baseQueryUrl = archiveBase
+                + "/api/posts/search?subreddit=" + HttpUtils.urlEncode(targetSub)
+                + "&limit=100&sort=desc";
         boolean serverSideTitleFilter = keyword.length() >= 3;
-        if (serverSideTitleFilter) {
-            url.append("&title=").append(HttpUtils.urlEncode(keyword));
-        }
+        String requestUrl = serverSideTitleFilter
+                ? baseQueryUrl + "&title=" + HttpUtils.urlEncode(keyword)
+                : baseQueryUrl;
 
         try {
             rateLimiter.acquire(SOURCE_NAME, rateLimit);
-            JsonNode root = httpUtils.getJson(url.toString(), Map.of("User-Agent", REDDIT_USER_AGENT));
+            JsonNode root;
+            try {
+                root = httpUtils.getJson(requestUrl, Map.of("User-Agent", REDDIT_USER_AGENT));
+            } catch (DataSourceHttpException e) {
+                if (serverSideTitleFilter && (e.getStatusCode() == 422 || e.getStatusCode() == 400)) {
+                    // Arctic Shift 部分情况下对 title 检索返回 422，回退拉取版块最新帖子并本地过滤
+                    log.info("[Reddit] Arctic Shift title 过滤返回 HTTP {}, 回退为版块最新帖子本地过滤", e.getStatusCode());
+                    serverSideTitleFilter = false;
+                    rateLimiter.acquire(SOURCE_NAME, rateLimit);
+                    root = httpUtils.getJson(baseQueryUrl, Map.of("User-Agent", REDDIT_USER_AGENT));
+                } else {
+                    throw e;
+                }
+            }
             JsonNode dataArr = root.path("data");
             List<JsonNode> matchedPosts = new ArrayList<>();
             String kwLower = keyword.toLowerCase(Locale.ROOT);

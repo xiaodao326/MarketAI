@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 知乎热榜连接器（真实接口）。
@@ -38,6 +40,8 @@ public class ZhihuTrendConnector implements DataSourceConnector {
 
     private static final String DEFAULT_BASE_URL = "https://www.zhihu.com";
     private static final String HOT_LIST_PATH = "/api/v3/feed/topstory/hot-lists/total";
+    private static final String PUBLIC_API_HOT_LIST_URL = "https://api.zhihu.com/topstory/hot-list";
+    private static final Pattern CHINESE_HEAT_PATTERN = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(万|亿)?");
     private static final String DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -129,8 +133,18 @@ public class ZhihuTrendConnector implements DataSourceConnector {
             }
             // 健康检查也是一次真实逻辑请求, 同样占用限流令牌
             rateLimiter.acquire(getSourceName(), resolveRateLimit(config));
-            JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
-            return root.path("data").isArray();
+            try {
+                JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
+                return root.path("data").isArray();
+            } catch (DataSourceHttpException e) {
+                if (e.getStatusCode() == 401 && isDefaultZhihuOrigin(config)) {
+                    JsonNode fallback = httpUtils.getJson(
+                            PUBLIC_API_HOT_LIST_URL + "?limit=" + resolveLimit(config),
+                            buildHeaders(userAgent, resolveCookie(config)));
+                    return fallback.path("data").isArray();
+                }
+                throw e;
+            }
         } catch (RuntimeException e) {
             // 403/网络/结构异常统一视为不健康, 不向上抛
             log.warn("[知乎热榜] 健康检查失败: {}", e.getMessage());
@@ -160,12 +174,19 @@ public class ZhihuTrendConnector implements DataSourceConnector {
         try {
             root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
         } catch (DataSourceHttpException e) {
-            // 知乎接口可能要求 Cookie/签名, 403 视为本次采集降级, 不触发采集器整体重试
-            if (e.getStatusCode() == 403) {
+            if (e.getStatusCode() == 401 && isDefaultZhihuOrigin(config)) {
+                // www.zhihu.com/api/v3 未带登录态返回 401 时，自动切换免登录公开热榜接口 api.zhihu.com
+                log.info("[知乎热榜] 主接口返回 401，自动回退 api.zhihu.com 免登录热榜接口");
+                root = httpUtils.getJson(
+                        PUBLIC_API_HOT_LIST_URL + "?limit=" + resolveLimit(config),
+                        buildHeaders(userAgent, resolveCookie(config)));
+            } else if (e.getStatusCode() == 403) {
+                // 知乎接口可能要求 Cookie/签名, 403 视为本次采集降级, 不触发采集器整体重试
                 log.warn("[知乎热榜] 接口返回 403, 本次采集降级为空: {}", e.getMessage());
                 return new ProjectFetchResult(List.of(), 1, DEGRADED_REASON);
+            } else {
+                throw e;
             }
-            throw e;
         }
 
         JsonNode data = root.path("data");
@@ -210,8 +231,7 @@ public class ZhihuTrendConnector implements DataSourceConnector {
     }
 
     /**
-     * 关注数之和：优先 follower_count，字段缺失时回退 answer_count；
-     * 两者都缺失按 0 计，避免与关注数语义混淆。
+     * 关注数/热度之和：优先 follower_count，缺失时回退 answer_count，最后回退解析 detail_text 中文热度（如 "3390 万热度"）。
      */
     private static long sumMentions(List<MatchedItem> matched) {
         long total = 0;
@@ -220,11 +240,32 @@ public class ZhihuTrendConnector implements DataSourceConnector {
             JsonNode followerCount = metrics.path("follower_count");
             if (followerCount.isNumber()) {
                 total += followerCount.asLong();
-            } else {
+            } else if (metrics.path("answer_count").isNumber()) {
                 total += Math.max(metrics.path("answer_count").asLong(0), 0);
+            } else {
+                total += parseChineseHeat(matchedItem.item().path("detail_text").asText(""));
             }
         }
         return total;
+    }
+
+    private static long parseChineseHeat(String text) {
+        if (text == null || text.isBlank()) {
+            return 0L;
+        }
+        Matcher m = CHINESE_HEAT_PATTERN.matcher(text.replace(",", ""));
+        if (!m.find()) {
+            return 0L;
+        }
+        double num = Double.parseDouble(m.group(1));
+        String unit = m.group(2);
+        if ("万".equals(unit)) return Math.round(num * 10_000);
+        if ("亿".equals(unit)) return Math.round(num * 100_000_000);
+        return Math.round(num);
+    }
+
+    private static boolean isDefaultZhihuOrigin(Map<String, Object> config) {
+        return DEFAULT_BASE_URL.equalsIgnoreCase(resolveBaseUrl(config));
     }
 
     /** 最佳排名取所有命中条目中的最小值（数组下标 + 1），无命中记 0 */
