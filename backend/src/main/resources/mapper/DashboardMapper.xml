@@ -51,7 +51,7 @@
     </select>
 
     <!--
-        关键词排行: 当前周期与上一周期分列，一次扫描完成
+        关键词排行: 聚合搜索/社媒/评测全部真实数据源，一次扫描完成
         走索引: idx_trend_project_source_metric_date (project_id 前缀)
     -->
     <select id="selectKeywordRanking"
@@ -64,7 +64,7 @@
                      THEN value ELSE 0 END) AS prevVolume
         FROM trend_data
         WHERE project_id = #{projectId}
-          AND source = 'baidu_index'
+          AND metric_type IN ('search_volume', 'social_mentions', 'review_count')
           AND data_date BETWEEN #{prevStart} AND #{currentEnd}
         GROUP BY keyword
         ORDER BY currentVolume DESC

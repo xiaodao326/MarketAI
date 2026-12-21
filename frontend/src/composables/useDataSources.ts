@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { v2get, v2post, v2put, v2upload } from '@/api/request'
+import { post, v2get, v2post, v2put, v2upload } from '@/api/request'
 import { SOURCE_META } from '@/utils/datasourceMeta'
 import type { PageResult } from '@/types'
 import type {
@@ -102,7 +102,12 @@ export function useDataSources() {
 
   // 手动触发同步（不带 projectId，即管理员全量同步）
   async function triggerSync(code: string): Promise<string> {
-    return v2post<string>(`/datasources/${code}/sync`)
+    return v2post<string>(`/datasources/${encodeURIComponent(code)}/sync`)
+  }
+
+  // 一键触发指定项目的全源爬虫采集（v1 接口，校验当前团队 editor+ 权限）
+  async function collectProjectAll(projectId: number): Promise<string> {
+    return post<string>(`/datasource/collect/${projectId}`)
   }
 
   // 拉取同步日志并刷新本地列表
@@ -144,6 +149,7 @@ export function useDataSources() {
     previewCrawl,
     toggleSource,
     triggerSync,
+    collectProjectAll,
     fetchLogs,
     parseUpload,
     uploadCustom,

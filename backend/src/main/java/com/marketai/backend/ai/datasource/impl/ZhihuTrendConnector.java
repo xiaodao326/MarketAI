@@ -17,7 +17,9 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -127,7 +129,7 @@ public class ZhihuTrendConnector implements DataSourceConnector {
             }
             // 健康检查也是一次真实逻辑请求, 同样占用限流令牌
             rateLimiter.acquire(getSourceName(), resolveRateLimit(config));
-            JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent));
+            JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
             return root.path("data").isArray();
         } catch (RuntimeException e) {
             // 403/网络/结构异常统一视为不健康, 不向上抛
@@ -156,7 +158,7 @@ public class ZhihuTrendConnector implements DataSourceConnector {
 
         JsonNode root;
         try {
-            root = httpUtils.getJson(url, buildHeaders(userAgent));
+            root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
         } catch (DataSourceHttpException e) {
             // 知乎接口可能要求 Cookie/签名, 403 视为本次采集降级, 不触发采集器整体重试
             if (e.getStatusCode() == 403) {
@@ -185,11 +187,12 @@ public class ZhihuTrendConnector implements DataSourceConnector {
     }
 
     /**
-     * 在热榜中匹配关键词：关键词出现在 title 或 excerpt 即命中，
+     * 在热榜中匹配关键词（忽略大小写）：关键词出现在 title 或 excerpt 即命中，
      * 同时记录数组下标 + 1 作为排名。
      */
     private static List<MatchedItem> match(JsonNode data, String keyword) {
         List<MatchedItem> matched = new ArrayList<>();
+        String needle = keyword.toLowerCase(Locale.ROOT);
         for (int i = 0; i < data.size(); i++) {
             JsonNode item = data.get(i);
             if (item == null || item.isNull()) {
@@ -198,7 +201,8 @@ public class ZhihuTrendConnector implements DataSourceConnector {
             JsonNode target = item.path("target");
             String title = target.path("title").asText("");
             String excerpt = target.path("excerpt").asText("");
-            if (title.contains(keyword) || excerpt.contains(keyword)) {
+            if (title.toLowerCase(Locale.ROOT).contains(needle)
+                    || excerpt.toLowerCase(Locale.ROOT).contains(needle)) {
                 matched.add(new MatchedItem(item, i + 1));
             }
         }
@@ -318,11 +322,21 @@ public class ZhihuTrendConnector implements DataSourceConnector {
                 || "no".equalsIgnoreCase(text) || "off".equalsIgnoreCase(text));
     }
 
-    private static Map<String, String> buildHeaders(String userAgent) {
-        return Map.of(
-                "User-Agent", userAgent,
-                "Referer", "https://www.zhihu.com/hot",
-                "Accept", "application/json");
+    private static String resolveCookie(Map<String, Object> config) {
+        if (config == null) return "";
+        Object value = config.getOrDefault("cookie_token", config.get("cookie"));
+        return value == null ? "" : value.toString().trim();
+    }
+
+    private static Map<String, String> buildHeaders(String userAgent, String cookie) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", userAgent);
+        headers.put("Referer", "https://www.zhihu.com/hot");
+        headers.put("Accept", "application/json");
+        if (cookie != null && !cookie.isBlank()) {
+            headers.put("Cookie", cookie);
+        }
+        return headers;
     }
 
     /** 命中的热榜条目及其排名（数组下标 + 1） */

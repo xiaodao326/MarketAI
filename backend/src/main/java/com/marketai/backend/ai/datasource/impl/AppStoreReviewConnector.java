@@ -1,5 +1,6 @@
 package com.marketai.backend.ai.datasource.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -83,17 +84,106 @@ public class AppStoreReviewConnector implements DataSourceConnector {
     }
 
     /**
-     * App Store 是项目级连接器，单关键词调用没有意义；保留空实现供接口与手动调用。
+     * 按关键词通过 Apple iTunes Search API 检索相关应用并聚合评分数与评分（无需 API Key）。
+     * 用于单关键词实时试抓调试，项目级竞品 App 评论采集请使用 {@link #fetchForProjectResult}。
      */
     @Override
     public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate) {
-        return List.of();
+        return fetch(keyword, startDate, endDate, Map.of());
     }
 
     @Override
     public List<TrendDataPoint> fetch(String keyword, LocalDate startDate, LocalDate endDate,
                                       Map<String, Object> config) {
-        return List.of();
+        if (keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        String baseUrl = resolveBaseUrl(config);
+        String country = resolveCountry(config);
+        String userAgent = resolveUserAgent(config);
+        String searchUrl = baseUrl + "/search?term=" + HttpUtils.urlEncode(kw)
+                + "&entity=software&country=" + HttpUtils.urlEncode(country) + "&limit=10";
+
+        if (!robotsTxtChecker.isAllowed(searchUrl, userAgent, resolveRespectRobots(config))) {
+            throw new IllegalStateException("robots.txt 禁止抓取 App Store 搜索接口");
+        }
+        rateLimiter.acquire(SOURCE_NAME, resolveRateLimit(config));
+        JsonNode root = httpUtils.getJson(searchUrl, Map.of(
+                "User-Agent", userAgent,
+                "Accept", "application/json, text/plain, */*"));
+        JsonNode results = root.path("results");
+
+        long totalRatings = 0;
+        double ratingWeightedSum = 0;
+        ArrayNode topApps = JsonNodeFactory.instance.arrayNode();
+        String firstAppId = null;
+
+        if (results.isArray()) {
+            for (JsonNode app : results) {
+                long trackId = app.path("trackId").asLong(0);
+                String name = app.path("trackName").asText("");
+                long ratingCount = app.path("userRatingCount").asLong(0);
+                double avgRating = app.path("averageUserRating").asDouble(0.0);
+                if (trackId <= 0 || name.isBlank()) continue;
+
+                if (firstAppId == null) {
+                    firstAppId = String.valueOf(trackId);
+                }
+                totalRatings += ratingCount;
+                ratingWeightedSum += avgRating * Math.max(1, ratingCount);
+                if (topApps.size() < 5) {
+                    ObjectNode appNode = JsonNodeFactory.instance.objectNode();
+                    appNode.put("trackId", trackId);
+                    appNode.put("name", name);
+                    appNode.put("seller", app.path("sellerName").asText(""));
+                    appNode.put("rating", BigDecimal.valueOf(avgRating).setScale(VALUE_SCALE, RoundingMode.HALF_UP));
+                    appNode.put("ratingCount", ratingCount);
+                    topApps.add(appNode);
+                }
+            }
+        }
+
+        BigDecimal avgOverall = totalRatings > 0
+                ? BigDecimal.valueOf(ratingWeightedSum / totalRatings).setScale(VALUE_SCALE, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+
+        ObjectNode raw = JsonNodeFactory.instance.objectNode();
+        raw.put("mode", "itunes_search");
+        raw.put("country", country);
+        raw.put("matchedAppsCount", results.isArray() ? results.size() : 0);
+        raw.put("totalCumulativeRatings", totalRatings);
+        raw.put("avgRating", avgOverall);
+        raw.set("topApps", topApps);
+
+        // 若检索到代表性 App，尝试补充抓 1 页最新 RSS 评论作为证据样本（失败不阻断）
+        if (firstAppId != null) {
+            try {
+                String rssUrl = buildUrl(config, firstAppId, 1);
+                if (robotsTxtChecker.isAllowed(rssUrl, userAgent, resolveRespectRobots(config))) {
+                    rateLimiter.acquire(SOURCE_NAME, resolveRateLimit(config));
+                    String xml = httpUtils.getXml(rssUrl, buildHeaders(userAgent));
+                    List<ParsedReview> reviews = parseReviews(xml);
+                    ArrayNode samples = raw.putArray("sampleReviews");
+                    reviews.stream().limit(MAX_SAMPLE_REVIEWS).forEach(r -> samples.add(r.content()));
+                }
+            } catch (Exception e) {
+                log.debug("[App Store] 关键词试抓补充 RSS 评论失败，忽略: appId={}, err={}", firstAppId, e.getMessage());
+            }
+        }
+
+        String rawJson = raw.toString();
+        LocalDate targetDate = endDate == null ? LocalDate.now() : endDate;
+        return List.of(
+                TrendDataPoint.builder()
+                        .keyword(kw).source(SOURCE_NAME).metricType(METRIC_REVIEW_COUNT)
+                        .value(BigDecimal.valueOf(totalRatings)).dataDate(targetDate)
+                        .rawData(rawJson).confidence(new BigDecimal("0.90")).build(),
+                TrendDataPoint.builder()
+                        .keyword(kw).source(SOURCE_NAME).metricType(METRIC_RATING_AVG)
+                        .value(avgOverall).dataDate(targetDate)
+                        .rawData(rawJson).confidence(new BigDecimal("0.90")).build()
+        );
     }
 
     /**
@@ -365,6 +455,11 @@ public class AppStoreReviewConnector implements DataSourceConnector {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
         return baseUrl;
+    }
+
+    private static String resolveCountry(Map<String, Object> config) {
+        Object value = config == null ? null : config.get("country");
+        return value == null || value.toString().isBlank() ? "cn" : value.toString().trim();
     }
 
     private static String resolveUserAgent(Map<String, Object> config) {

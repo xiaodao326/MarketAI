@@ -7,6 +7,9 @@ import {
   CircleStackIcon,
   CloudArrowUpIcon,
   ExclamationTriangleIcon,
+  MagnifyingGlassIcon,
+  PlayIcon,
+  XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -19,12 +22,22 @@ import DataSourceConfigModal from '@/components/datasources/DataSourceConfigModa
 import CrawlPreviewModal from '@/components/datasources/CrawlPreviewModal.vue'
 import CustomUploadWizard from '@/components/datasources/CustomUploadWizard.vue'
 import { useDataSources } from '@/composables/useDataSources'
+import { useSyncProgress } from '@/composables/useSyncProgress'
 import { useProjectStore } from '@/stores/project'
 import { CATEGORY_META } from '@/utils/datasourceMeta'
 import { confirm, toast } from '@/utils/feedback'
 import type { DataSource, DataSourceCategory, SourceStatsItem } from '@/types/datasource'
 
-const { sources, stats, logs, loading, loadAll, toggleSource, triggerSync } = useDataSources()
+const {
+  sources,
+  stats,
+  logs,
+  loading,
+  loadAll,
+  toggleSource,
+  triggerSync,
+  collectProjectAll,
+} = useDataSources()
 const projectStore = useProjectStore()
 
 const errorMessage = ref('')
@@ -35,6 +48,41 @@ const previewSource = ref<DataSource | null>(null)
 const wizardOpen = ref(false)
 /** 正在执行启停/同步的数据源 code，避免重复点击 */
 const activeCode = ref<string | null>(null)
+const selectedCategory = ref<'all' | DataSourceCategory>('all')
+const searchQuery = ref('')
+const selectedProjectId = ref<number | undefined>(undefined)
+const collectingAll = ref(false)
+
+const {
+  connected: wsConnected,
+  active: syncActive,
+  latestEvent,
+  progressPercent,
+  dismissBanner,
+} = useSyncProgress(() => {
+  collectingAll.value = false
+  void loadData()
+})
+
+const CATEGORY_TABS: Array<{ key: 'all' | DataSourceCategory; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'search', label: '搜索与趋势' },
+  { key: 'social', label: '社交媒体' },
+  { key: 'review', label: '评测平台' },
+  { key: 'custom', label: '自定义' },
+]
+
+function matchesFilter(source: DataSource): boolean {
+  if (selectedCategory.value !== 'all' && source.category !== selectedCategory.value) {
+    return false
+  }
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return true
+  return (
+    source.name.toLowerCase().includes(q)
+    || source.code.toLowerCase().includes(q)
+  )
+}
 
 interface StatCard {
   label: string
@@ -44,9 +92,15 @@ interface StatCard {
   iconClass: string
 }
 
-const enabledSources = computed(() => sources.value.filter((source) => source.enabled))
+const enabledSources = computed(() =>
+  sources.value.filter((source) => source.enabled && matchesFilter(source)),
+)
 
-const availableSources = computed(() => sources.value.filter((source) => !source.enabled))
+const availableSources = computed(() =>
+  sources.value.filter((source) => !source.enabled && matchesFilter(source)),
+)
+
+const totalEnabledCount = computed(() => sources.value.filter((source) => source.enabled).length)
 
 // 已连接数据源按数据源分类的展示顺序（搜索 → 社交 → 评测 → 自定义）分组
 const categoryGroups = computed(() => {
@@ -75,7 +129,7 @@ const statCards = computed<StatCard[]>(() => {
   return [
     {
       label: '已接入数据源',
-      value: data?.enabledSourceCount ?? enabledSources.value.length,
+      value: data?.enabledSourceCount ?? totalEnabledCount.value,
       hint: `共 ${sources.value.length} 个可用数据源`,
       icon: CircleStackIcon,
       iconClass: 'text-brand-600 dark:text-brand-400',
@@ -184,20 +238,120 @@ async function handleSync(source: DataSource): Promise<void> {
   }
 }
 
-onMounted(() => {
+async function handleCollectAll(): Promise<void> {
+  if (!selectedProjectId.value || collectingAll.value) return
+  collectingAll.value = true
+  try {
+    await collectProjectAll(selectedProjectId.value)
+    toast.success('已触发全源爬虫采集，进度将在上方实时推送')
+    setTimeout(() => {
+      collectingAll.value = false
+      void loadData()
+    }, 5000)
+  } catch (error) {
+    collectingAll.value = false
+    toast.error(`触发采集失败：${getErrorMessage(error)}`)
+  }
+}
+
+onMounted(async () => {
+  if (!projectStore.projectList.length) {
+    await projectStore.fetchList({ size: 20 }).catch(() => {})
+  }
+  if (!selectedProjectId.value) {
+    selectedProjectId.value = projectStore.currentProject?.id || projectStore.projectList[0]?.id
+  }
   void loadData()
 })
 </script>
 
 <template>
   <div class="max-w-[1400px] mx-auto">
-    <PageHeader title="数据源管理" subtitle="管理搜索、社交、评测与自定义数据源">
+    <PageHeader title="数据源管理" subtitle="管理多平台市场趋势爬虫、加密凭据、实时试抓与同步日志">
       <template #actions>
-        <AppButton variant="gradient" @click="wizardOpen = true">
+        <select
+          v-if="projectStore.projectList.length"
+          v-model="selectedProjectId"
+          class="h-9 px-3 rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] text-xs text-neutral-700 dark:text-neutral-200 focus:outline-none focus:border-brand-500 max-w-[190px]"
+          title="选择全源采集的目标项目"
+        >
+          <option v-for="p in projectStore.projectList" :key="p.id" :value="p.id">
+            目标项目: {{ p.name }}
+          </option>
+        </select>
+        <AppButton
+          v-if="selectedProjectId"
+          variant="primary"
+          size="sm"
+          :loading="collectingAll"
+          @click="handleCollectAll"
+        >
+          <PlayIcon class="w-4 h-4" />一键全源采集
+        </AppButton>
+        <AppButton variant="secondary" size="sm" @click="wizardOpen = true">
           <CloudArrowUpIcon class="w-4 h-4" />上传自定义数据
         </AppButton>
+        <button
+          type="button"
+          class="w-9 h-9 inline-flex items-center justify-center rounded-md border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
+          title="刷新数据源状态"
+          @click="loadData"
+        >
+          <ArrowPathIcon :class="['w-4 h-4', loading && 'animate-spin']" />
+        </button>
       </template>
     </PageHeader>
+
+    <!-- 实时 WebSocket 同步进度横幅 -->
+    <div
+      v-if="syncActive || latestEvent"
+      :class="[
+        'mb-6 rounded-xl border px-4 py-3.5 flex items-center justify-between gap-4 transition-all',
+        latestEvent?.type === 'sync_failed'
+          ? 'border-red-200 dark:border-red-700/40 bg-red-50/70 dark:bg-red-500/10 text-red-700 dark:text-red-300'
+          : 'border-brand-200 dark:border-brand-700/40 bg-brand-50/60 dark:bg-brand-500/10 text-brand-900 dark:text-brand-200',
+      ]"
+    >
+      <div class="flex items-center gap-3 min-w-0 flex-1">
+        <span
+          :class="[
+            'w-2.5 h-2.5 rounded-full flex-shrink-0',
+            syncActive
+              ? 'bg-brand-500 animate-pulse'
+              : latestEvent?.type === 'sync_failed'
+                ? 'bg-red-500'
+                : 'bg-emerald-500',
+          ]"
+        />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between gap-2 text-xs font-medium">
+            <span class="truncate">
+              {{ latestEvent?.sourceCode ? `[${latestEvent.sourceCode}] ` : '' }}
+              {{ latestEvent?.message || (syncActive ? '多源爬虫采集中…' : '采集同步完成') }}
+            </span>
+            <span class="tabular-nums flex-shrink-0">{{ progressPercent }}%</span>
+          </div>
+          <div class="mt-2 h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+            <div
+              :class="[
+                'h-full rounded-full transition-all duration-300',
+                latestEvent?.type === 'sync_failed' ? 'bg-red-500' : 'bg-brand-600 dark:bg-brand-400',
+              ]"
+              :style="{ width: `${progressPercent}%` }"
+            />
+          </div>
+        </div>
+      </div>
+      <button
+        v-if="!syncActive"
+        type="button"
+        class="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
+        aria-label="关闭进度条"
+        @click="dismissBanner"
+      >
+        <XMarkIcon class="w-4 h-4" />
+      </button>
+    </div>
 
     <!-- 刷新失败但仍有旧数据时，保留页面并提示重试 -->
     <div
@@ -260,6 +414,42 @@ onMounted(() => {
             <p class="text-[11px] text-neutral-400 mt-2">{{ card.hint }}</p>
           </AppCard>
         </template>
+      </div>
+
+      <!-- 分类筛选与搜索栏 -->
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div class="inline-flex items-center gap-1 p-1 rounded-lg bg-[color:var(--color-surface-muted)] border border-[color:var(--color-border)] overflow-x-auto">
+          <button
+            v-for="tab in CATEGORY_TABS"
+            :key="tab.key"
+            type="button"
+            :class="[
+              'px-3 py-1.5 rounded-md text-xs font-medium transition-all whitespace-nowrap',
+              selectedCategory === tab.key
+                ? 'bg-[color:var(--color-surface)] text-neutral-900 dark:text-neutral-100 shadow-sm'
+                : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200',
+            ]"
+            @click="selectedCategory = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <div class="flex items-center gap-3 w-full sm:w-auto">
+          <span class="hidden md:inline-flex items-center gap-1.5 text-[11px] text-neutral-400">
+            <span :class="['w-2 h-2 rounded-full', wsConnected ? 'bg-emerald-500' : 'bg-neutral-400']" />
+            {{ wsConnected ? '进度通道在线' : '进度通道离线' }}
+          </span>
+          <div class="relative flex-1 sm:w-60">
+            <MagnifyingGlassIcon class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
+            <input
+              v-model="searchQuery"
+              type="text"
+              placeholder="搜索数据源名称或编码…"
+              class="w-full pl-9 pr-3 py-1.5 rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface)] text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
+            >
+          </div>
+        </div>
       </div>
 
       <!-- 已连接数据源（按分类分组） -->

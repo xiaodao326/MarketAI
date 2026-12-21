@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -179,15 +180,16 @@ public class WeiboHotConnector implements DataSourceConnector {
     }
 
     /**
-     * 在热榜中匹配关键词：取 num 最大的条目；num 相同时取排名更好（数值更小）的条目。
+     * 在热榜中匹配关键词（忽略大小写）：取 num 最大的条目；num 相同时取排名更好（数值更小）的条目。
      */
     private static JsonNode match(JsonNode realtime, String keyword) {
         JsonNode best = null;
         long bestNum = 0;
         long bestRank = 0;
+        String needle = keyword.toLowerCase(Locale.ROOT);
         for (JsonNode item : realtime) {
             String word = item.path("word").asText("");
-            if (!word.contains(keyword)) {
+            if (!word.toLowerCase(Locale.ROOT).contains(needle)) {
                 continue;
             }
             long num = item.path("num").asLong(0);

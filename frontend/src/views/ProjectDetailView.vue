@@ -3,10 +3,11 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import {
-  PencilIcon, TrashIcon,
+  PencilIcon, TrashIcon, CloudArrowDownIcon,
   ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon, ViewColumnsIcon,
   ArrowRightIcon, TagIcon, CalendarDaysIcon,
 } from '@heroicons/vue/24/outline'
+import { useDataSources } from '@/composables/useDataSources'
 import ProjectEditModal from './projects/ProjectEditModal.vue'
 import type { Project } from '@/types/project'
 import type { Component } from 'vue'
@@ -26,7 +27,9 @@ const { canEditContent, canManageTeam } = usePermission()
 
 const project = ref<Project | null>(null)
 const loading = ref(true)
+const collecting = ref(false)
 const showEditModal = ref(false)
+const { collectProjectAll } = useDataSources()
 
 const id = computed(() => Number(route.params.id))
 
@@ -124,6 +127,19 @@ function openFeature(f: FeatureCard) {
   if (f.available && f.route) router.push(f.route)
 }
 
+async function handleCollectNow() {
+  if (!project.value || collecting.value) return
+  collecting.value = true
+  try {
+    await collectProjectAll(project.value.id)
+    toast.success('已启动多源爬虫采集，数据将在后台写入趋势仪表盘')
+  } catch (e) {
+    toast.error((e as Error).message || '触发采集失败')
+  } finally {
+    collecting.value = false
+  }
+}
+
 onMounted(() => loadProject())
 </script>
 
@@ -182,6 +198,15 @@ onMounted(() => loadProject())
             v-if="canEditContent || canManageTeam"
             class="flex items-center gap-2 flex-shrink-0"
           >
+            <AppButton
+              v-if="canEditContent"
+              variant="primary"
+              size="sm"
+              :loading="collecting"
+              @click="handleCollectNow"
+            >
+              <CloudArrowDownIcon class="w-3.5 h-3.5" />立即采集
+            </AppButton>
             <AppButton v-if="canEditContent" variant="secondary" size="sm" @click="showEditModal = true">
               <PencilIcon class="w-3.5 h-3.5" />编辑
             </AppButton>

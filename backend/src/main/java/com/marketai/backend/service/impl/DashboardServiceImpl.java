@@ -74,9 +74,10 @@ public class DashboardServiceImpl implements DashboardService {
         LocalDate prevEnd   = curStart.minusDays(1);
         LocalDate prevStart = prevEnd.minusDays(days - 1L);
 
-        BigDecimal curSearch  = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    curStart, today);
-        BigDecimal prevSearch = dashboardMapper.sumValue(projectId, "baidu_index", "search_volume",    prevStart, prevEnd);
-        // 社媒讨论聚合所有真实热榜来源（微博旧连接器 + NewsNow 的微博/知乎/百度热榜）
+        // 搜索热度聚合全部 search_volume 来源（百度指数 + Google Trends + 自定义上传）
+        BigDecimal curSearch  = dashboardMapper.sumMetric(projectId, "search_volume",   curStart, today);
+        BigDecimal prevSearch = dashboardMapper.sumMetric(projectId, "search_volume",   prevStart, prevEnd);
+        // 社媒讨论聚合全部 social_mentions 来源（微博/知乎/Reddit/Twitter/NewsNow）
         BigDecimal curSocial  = dashboardMapper.sumMetric(projectId, "social_mentions", curStart, today);
         BigDecimal prevSocial = dashboardMapper.sumMetric(projectId, "social_mentions", prevStart, prevEnd);
 
@@ -127,7 +128,7 @@ public class DashboardServiceImpl implements DashboardService {
             series.add(TrendSeriesVO.builder()
                 .name("搜索热度")
                 .data(dates.stream()
-                    .map(d -> lookup.getOrDefault(d + "|baidu_index|search_volume", 0L))
+                    .map(d -> metricLookup.getOrDefault(d + "|search_volume", 0L))
                     .collect(Collectors.toList()))
                 .yaxisIndex(0).build());
         }
@@ -144,7 +145,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (requested.contains("sentiment")) {
             // 情感值 = 归一化搜索量映射到 [40, 100]，使用独立 Y 轴
             List<Long> searchVals = dates.stream()
-                .map(d -> lookup.getOrDefault(d + "|baidu_index|search_volume", 0L))
+                .map(d -> metricLookup.getOrDefault(d + "|search_volume", 0L))
                 .collect(Collectors.toList());
             series.add(TrendSeriesVO.builder()
                 .name("情感值（代理）")

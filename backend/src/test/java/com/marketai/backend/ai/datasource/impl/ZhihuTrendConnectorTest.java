@@ -270,6 +270,23 @@ class ZhihuTrendConnectorTest {
         assertThat(connector.healthCheck(Map.of())).isFalse();
     }
 
+    @Test
+    @DisplayName("忽略大小写匹配关键词并在配置 cookie_token 时透传 Cookie 头")
+    void shouldMatchCaseInsensitivelyAndAttachCookie() throws Exception {
+        when(httpUtils.getJson(eq(HOT_LIST_URL), anyMap())).thenReturn(json(SAMPLE_JSON));
+
+        List<TrendDataPoint> points = connector.fetch("ai", TODAY, TODAY,
+                Map.of("cookie_token", "z_c0=test-cookie"));
+
+        assertThat(findMetric(points, "social_mentions").getValue()).isEqualByComparingTo("6240");
+        verify(httpUtils).getJson(eq(HOT_LIST_URL), eq(Map.of(
+                "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Referer", "https://www.zhihu.com/hot",
+                "Accept", "application/json",
+                "Cookie", "z_c0=test-cookie"
+        )));
+    }
+
     private JsonNode json(String body) throws Exception {
         return objectMapper.readTree(body);
     }

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
 import { useDashboard } from '@/composables/useDashboard'
+import { useDataSources } from '@/composables/useDataSources'
+import { usePermission } from '@/composables/usePermission'
 import MetricCard from '@/components/dashboard/MetricCard.vue'
 import TrendChart from '@/components/dashboard/TrendChart.vue'
 import KeywordRankList from '@/components/dashboard/KeywordRankList.vue'
@@ -10,13 +12,16 @@ import AnomalyList from '@/components/dashboard/AnomalyList.vue'
 import BaiduCredentialCard from '@/components/dashboard/BaiduCredentialCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
+import { toast } from '@/utils/feedback'
 import {
   MagnifyingGlassIcon,
   ChatBubbleLeftRightIcon,
   BuildingOffice2Icon,
   FaceSmileIcon,
   ArrowPathIcon,
+  CloudArrowDownIcon,
   ExclamationCircleIcon,
 } from '@heroicons/vue/24/outline'
 import type { Metrics } from '@/types/dashboard'
@@ -25,11 +30,30 @@ import type { Component } from 'vue'
 const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
+const { canEditContent } = usePermission()
+const { collectProjectAll } = useDataSources()
 
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
+const collecting = ref(false)
 
 const { metrics, trendData, topKeywords, anomalies, timeRange, loading, error, refresh } = useDashboard(projectId)
+
+async function handleTriggerCollect() {
+  if (collecting.value) return
+  collecting.value = true
+  try {
+    await collectProjectAll(projectId.value)
+    toast.success('已启动多源爬虫采集，约 5 秒后自动刷新图表')
+    setTimeout(() => {
+      void refresh()
+      collecting.value = false
+    }, 5500)
+  } catch (e) {
+    collecting.value = false
+    toast.error((e as Error).message || '触发采集失败')
+  }
+}
 
 interface MetricConfig {
   key: keyof Metrics
@@ -105,6 +129,15 @@ onMounted(async () => {
           >{{ r.label }}</button>
         </div>
         <AppBadge v-if="project?.industry" tone="neutral" outline>{{ project.industry }}</AppBadge>
+        <AppButton
+          v-if="canEditContent"
+          variant="secondary"
+          size="sm"
+          :loading="collecting"
+          @click="handleTriggerCollect"
+        >
+          <CloudArrowDownIcon class="w-4 h-4" />立即采集
+        </AppButton>
         <button
           class="w-9 h-9 inline-flex items-center justify-center rounded-md border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors disabled:opacity-40"
           :disabled="loading"
@@ -116,11 +149,10 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <!-- 数据来源说明：避免把热榜命中误读为全量搜索指数 -->
+    <!-- 数据来源说明：准确反映当前多源真实爬虫聚合口径 -->
     <p class="mb-4 text-[11px] leading-relaxed text-neutral-400">
-      数据说明：社媒讨论来自微博/知乎/百度热榜（NewsNow 实时聚合）；搜索热度来自百度指数，
-      需要团队所有者提交 Cookie 与 Cipher-Text；活跃关键词为真实去重关键词数；情感值为搜索热度
-      的代理指标，不是独立情感模型结果。
+      数据说明：搜索热度聚合百度指数、Google Trends 与自定义上传；社媒讨论聚合微博、知乎、Reddit、Twitter/X 与 NewsNow 实时热榜；
+      活跃关键词为真实去重关键词数；情感值为搜索热度的代理指标。
     </p>
 
     <BaiduCredentialCard
@@ -146,13 +178,23 @@ onMounted(async () => {
     <!-- 新项目/数据源未同步时的空态提示 -->
     <div
       v-if="!loading && metrics && !hasTrendData"
-      class="mb-6 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+      class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
     >
-      <ExclamationCircleIcon class="mt-0.5 h-4 w-4 flex-shrink-0" />
-      <span>
-        暂无趋势数据。项目创建后会自动触发首次采集，数据写入约需 30–60 秒；若长时间为空，
-        请到数据源管理检查同步状态，或稍后点击右上角刷新。
-      </span>
+      <div class="flex items-start gap-2 flex-1 min-w-[220px]">
+        <ExclamationCircleIcon class="mt-0.5 h-4 w-4 flex-shrink-0" />
+        <span>
+          暂无趋势数据。你可以立即触发一次多源爬虫采集（后台写入约需 5–30 秒），或在数据源管理中启用更多公开采集源。
+        </span>
+      </div>
+      <AppButton
+        v-if="canEditContent"
+        variant="primary"
+        size="sm"
+        :loading="collecting"
+        @click="handleTriggerCollect"
+      >
+        <CloudArrowDownIcon class="w-4 h-4" />立即采集数据
+      </AppButton>
     </div>
 
     <!-- 4 指标卡 -->

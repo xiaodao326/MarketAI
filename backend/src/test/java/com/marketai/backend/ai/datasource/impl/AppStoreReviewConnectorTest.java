@@ -222,10 +222,10 @@ class AppStoreReviewConnectorTest {
     }
 
     @Test
-    @DisplayName("单个关键词 fetch 始终返回空（项目级连接器）")
-    void shouldReturnEmptyForSingleKeywordFetch() {
-        assertThat(connector.fetch("微信", TODAY, TODAY, Map.of())).isEmpty();
-        assertThat(connector.fetch("微信", TODAY, TODAY)).isEmpty();
+    @DisplayName("空白关键词 fetch 直接返回空，不发外部请求")
+    void shouldReturnEmptyForBlankKeywordFetch() {
+        assertThat(connector.fetch("   ", TODAY, TODAY, Map.of())).isEmpty();
+        assertThat(connector.fetch(null, TODAY, TODAY)).isEmpty();
         verifyNoInteractions(httpUtils, rateLimiter, robotsTxtChecker, sentimentAnalyzer);
     }
 
@@ -245,6 +245,34 @@ class AppStoreReviewConnectorTest {
 
         when(robotsTxtChecker.isAllowed(anyString(), anyString(), anyBoolean())).thenReturn(false);
         assertThat(connector.healthCheck(config)).isFalse();
+    }
+
+    @Test
+    @DisplayName("关键词试抓：通过 iTunes Search API 返回累计评分数、均分与样本评论")
+    void shouldFetchByKeywordViaItunesSearch() throws Exception {
+        JsonNode searchJson = objectMapper.readTree("""
+                {
+                  "resultCount": 1,
+                  "results": [
+                    {
+                      "trackId": 414478124,
+                      "trackName": "微信",
+                      "sellerName": "Tencent",
+                      "averageUserRating": 4.7,
+                      "userRatingCount": 2500
+                    }
+                  ]
+                }
+                """);
+        when(httpUtils.getJson(contains("/search?term="), anyMap())).thenReturn(searchJson);
+        when(httpUtils.getXml(eq(pageUrl(WECHAT_APP_ID, 1)), anyMap())).thenReturn(SAMPLE_XML);
+
+        List<TrendDataPoint> points = connector.fetch("微信", TODAY.minusDays(6), TODAY, Map.of("country", "cn"));
+
+        assertThat(points).hasSize(2);
+        assertThat(findMetric(points, "review_count").getValue()).isEqualByComparingTo("2500");
+        assertThat(findMetric(points, "rating_avg").getValue()).isEqualByComparingTo("4.70");
+        assertThat(findMetric(points, "review_count").getRawData()).contains("itunes_search").contains("微信");
     }
 
     private static Project projectWith(CompetitorApp... apps) {

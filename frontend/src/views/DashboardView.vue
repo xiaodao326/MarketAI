@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useProjectStore } from '@/stores/project'
+import { v2get } from '@/api/request'
+import type { DataSourceStats } from '@/types/datasource'
 import {
   PlusIcon, ArrowRightIcon, FolderIcon, FolderOpenIcon, ArchiveBoxIcon, PencilSquareIcon,
-  ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon, SparklesIcon,
+  ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon, SparklesIcon, CircleStackIcon,
 } from '@heroicons/vue/24/outline'
 import type { Project } from '@/types/project'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -17,14 +19,19 @@ import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 const router = useRouter()
 const userStore = useUserStore()
 const projectStore = useProjectStore()
+const sourceStats = ref<DataSourceStats | null>(null)
 
 onMounted(() => {
   if (projectStore.projectList.length === 0) {
     projectStore.fetchList({ size: 6 }).catch(() => {})
   }
+  if (userStore.isAdmin) {
+    v2get<DataSourceStats>('/stats').then((res) => { sourceStats.value = res }).catch(() => {})
+  }
 })
 
 const recentProjects = computed(() => projectStore.projectList.slice(0, 6))
+const primaryProject = computed(() => projectStore.currentProject || projectStore.projectList[0] || null)
 
 const stats = computed(() => {
   const list = projectStore.projectList
@@ -59,6 +66,19 @@ function goToDetail(project: Project) {
   router.push(`/projects/${project.id}`)
 }
 
+function goToCapability(suffix: string) {
+  if (suffix === '/settings/datasources') {
+    router.push('/settings/datasources')
+    return
+  }
+  if (primaryProject.value) {
+    projectStore.switchProject(primaryProject.value)
+    router.push(`/projects/${primaryProject.value.id}${suffix}`)
+  } else {
+    router.push('/projects')
+  }
+}
+
 const STAT_CARDS = computed(() => [
   { key: 'total',    label: '全部项目', value: stats.value.total,    icon: FolderIcon,      iconBg: 'from-brand-500/15 to-brand-500/5',     iconColor: 'text-brand-600' },
   { key: 'active',   label: '活跃中',   value: stats.value.active,   icon: FolderOpenIcon,  iconBg: 'from-emerald-500/15 to-emerald-500/5', iconColor: 'text-emerald-600' },
@@ -66,12 +86,15 @@ const STAT_CARDS = computed(() => [
   { key: 'archived', label: '已归档',   value: stats.value.archived, icon: ArchiveBoxIcon,  iconBg: 'from-amber-500/15 to-amber-500/5',     iconColor: 'text-amber-600' },
 ])
 
-const FEATURE_SHORTCUTS = [
-  { label: '趋势仪表盘',  icon: ChartBarIcon,         iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '搜索热度 / 社媒讨论' },
-  { label: 'AI 需求洞察', icon: LightBulbIcon,        iconColor: 'text-amber-500',   iconBg: 'bg-amber-50 dark:bg-amber-500/10',     desc: '痛点 / 机会 / 风险' },
-  { label: '用户画像',    icon: UserGroupIcon,        iconColor: 'text-brand-500',  iconBg: 'bg-brand-50 dark:bg-brand-500/10',   desc: '3–5 个目标画像' },
-  { label: '竞品分析',    icon: BuildingOffice2Icon,  iconColor: 'text-emerald-500', iconBg: 'bg-emerald-50 dark:bg-emerald-500/10', desc: '对比矩阵 / 差异化' },
-]
+const FEATURE_SHORTCUTS = computed(() => [
+  ...(userStore.isAdmin
+    ? [{ label: '数据源中心', suffix: '/settings/datasources', icon: CircleStackIcon, iconColor: 'text-brand-600 dark:text-brand-400', iconBg: 'bg-brand-50 dark:bg-brand-500/10', desc: '多源爬虫 / 试抓 / CSV' }]
+    : []),
+  { label: '趋势仪表盘',  suffix: '/dashboard',   icon: ChartBarIcon,         iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '搜索热度 / 社媒讨论' },
+  { label: 'AI 需求洞察', suffix: '/insights',    icon: LightBulbIcon,        iconColor: 'text-amber-500',     iconBg: 'bg-amber-50 dark:bg-amber-500/10',         desc: '痛点 / 机会 / 风险' },
+  { label: '用户画像',    suffix: '/personas',    icon: UserGroupIcon,        iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '3–5 个目标画像' },
+  { label: '竞品分析',    suffix: '/competitors', icon: BuildingOffice2Icon,  iconColor: 'text-emerald-500',   iconBg: 'bg-emerald-50 dark:bg-emerald-500/10',     desc: '对比矩阵 / 差异化' },
+])
 </script>
 
 <template>
@@ -90,14 +113,56 @@ const FEATURE_SHORTCUTS = [
           管理你的市场分析项目,获取 AI 驱动的需求洞察与竞品情报。
         </p>
       </div>
-      <AppButton
-        v-if="projectStore.hasProjects"
-        variant="gradient"
-        size="lg"
-        @click="router.push('/projects')"
+      <div class="flex items-center gap-2.5">
+        <AppButton
+          v-if="userStore.isAdmin"
+          variant="secondary"
+          @click="router.push('/settings/datasources')"
+        >
+          <CircleStackIcon class="w-4 h-4" />数据源管理
+        </AppButton>
+        <AppButton
+          v-if="projectStore.hasProjects"
+          variant="gradient"
+          size="lg"
+          @click="router.push('/projects')"
+        >
+          <PlusIcon class="w-4 h-4" />新建项目
+        </AppButton>
+      </div>
+    </div>
+
+    <!-- 多源爬虫状态概览条（管理员可见） -->
+    <div
+      v-if="userStore.isAdmin && sourceStats"
+      class="mb-7 rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-4"
+    >
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-600 dark:text-brand-400 flex-shrink-0">
+          <CircleStackIcon class="w-5 h-5" />
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">多源爬虫运行概览</span>
+            <AppBadge :tone="sourceStats.errorSourceCount > 0 ? 'warning' : 'success'" dot>
+              {{ sourceStats.enabledSourceCount }} 源已启用
+            </AppBadge>
+          </div>
+          <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
+            今日同步 {{ sourceStats.today.syncs }} 次 · 写入 {{ sourceStats.today.records.toLocaleString() }} 条趋势数据
+            <span v-if="sourceStats.errorSourceCount > 0" class="text-red-500 ml-1">
+              · {{ sourceStats.errorSourceCount }} 源异常
+            </span>
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
+        @click="router.push('/settings/datasources')"
       >
-        <PlusIcon class="w-4 h-4" />新建项目
-      </AppButton>
+        管理与实时试抓<ArrowRightIcon class="w-3.5 h-3.5" />
+      </button>
     </div>
 
     <!-- 加载态 -->
@@ -189,11 +254,20 @@ const FEATURE_SHORTCUTS = [
       <!-- 能力快捷入口 -->
       <div>
         <div class="mb-4">
-          <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">可用能力</h2>
-          <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">每个项目都可以使用以下分析能力</p>
+          <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">快捷工作流入口</h2>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+            点击直达对应分析模块{{ primaryProject ? `（当前关联「${primaryProject.name}」）` : '' }}
+          </p>
         </div>
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <AppCard v-for="f in FEATURE_SHORTCUTS" :key="f.label" hoverable padding="sm">
+        <div :class="['grid grid-cols-2 gap-3', FEATURE_SHORTCUTS.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4']">
+          <AppCard
+            v-for="f in FEATURE_SHORTCUTS"
+            :key="f.label"
+            hoverable
+            padding="sm"
+            class="cursor-pointer"
+            @click="goToCapability(f.suffix)"
+          >
             <div class="flex items-center gap-3">
               <div :class="['w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0', f.iconBg]">
                 <component :is="f.icon" :class="['w-5 h-5', f.iconColor]" />
