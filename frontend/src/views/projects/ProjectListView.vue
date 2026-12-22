@@ -28,6 +28,7 @@ const searchKeyword = ref('')
 const statusFilter = ref<number | undefined>(undefined)
 const showCreateModal = ref(false)
 const deletingId = ref<number | null>(null)
+const activatingId = ref<number | null>(null)
 const currentPage = ref(1)
 const pageSize = 12
 
@@ -72,6 +73,20 @@ function onStatusChange(status: number | undefined) {
 function goToDetail(project: Project, suffix = '') {
   projectStore.switchProject(project)
   router.push(`/projects/${project.id}${suffix}`)
+}
+
+async function handleActivate(project: Project) {
+  if (activatingId.value) return
+  activatingId.value = project.id
+  try {
+    await projectStore.update(project.id, { status: 1 })
+    toast.success(`项目「${project.name}」已设为活跃`)
+    await loadProjects()
+  } catch (e) {
+    toast.error((e as Error).message || '设为活跃失败')
+  } finally {
+    activatingId.value = null
+  }
 }
 
 async function handleDelete(project: Project) {
@@ -241,23 +256,32 @@ onMounted(() => {
           </div>
           <div class="flex items-center gap-1">
             <button
+              v-if="canEditContent && project.status !== 1"
+              type="button"
+              class="px-2 py-0.5 rounded-md text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors disabled:opacity-50"
+              :disabled="activatingId === project.id"
+              @click.stop="handleActivate(project)"
+            >
+              {{ project.status === 2 ? '恢复活跃' : '设为活跃' }}
+            </button>
+            <button
               v-if="FEATURES.trendDashboard"
               type="button"
-              class="px-2 py-0.5 rounded text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
+              class="px-2 py-0.5 rounded-md text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/15 transition-colors"
               @click.stop="goToDetail(project, '/dashboard')"
             >
               趋势
             </button>
             <button
               type="button"
-              class="px-2 py-0.5 rounded text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+              class="px-2 py-0.5 rounded-md text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-white/[0.06] transition-colors"
               @click.stop="goToDetail(project, '/insights')"
             >
               洞察
             </button>
             <button
-              v-if="canManageTeam"
-              class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10"
+              v-if="canManageTeam && project.status !== 2"
+              class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/15"
               :disabled="deletingId === project.id"
               title="归档项目"
               @click.stop="handleDelete(project)"

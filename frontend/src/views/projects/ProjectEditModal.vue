@@ -4,16 +4,23 @@ import { useProjectStore } from '@/stores/project'
 import { XMarkIcon, PlusIcon, PencilSquareIcon } from '@heroicons/vue/24/outline'
 import type { Project, UpdateProjectRequest } from '@/types/project'
 import AppButton from '@/components/ui/AppButton.vue'
+import { usePermission } from '@/composables/usePermission'
 import { toast } from '@/utils/feedback'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ close: []; updated: [project: Project] }>()
 const projectStore = useProjectStore()
+const { canManageTeam } = usePermission()
 const submitting = ref(false)
 const errorMsg = ref('')
 
-const industries = ['企业服务', '电商零售', '金融', '医疗', '教育', '制造', '其他']
+const industries = ['企业服务', 'SaaS', '电商零售', '金融', '医疗', '教育', '制造', '其他']
 const markets = ['中国', '美国', '欧洲', '东南亚', '全球']
+const statusOptions = [
+  { value: 1, label: '活跃', desc: '进行中' },
+  { value: 0, label: '草稿', desc: '筹备中' },
+  { value: 2, label: '归档', desc: '已完结' },
+]
 
 const form = reactive<UpdateProjectRequest>({
   name: props.project.name,
@@ -22,6 +29,7 @@ const form = reactive<UpdateProjectRequest>({
   targetMarket: props.project.targetMarket,
   keywords: [...props.project.keywords],
   competitors: [...props.project.competitors],
+  status: props.project.status,
 })
 
 const keywordInput = ref('')
@@ -117,6 +125,27 @@ async function submit() {
                 />
               </div>
               <div>
+                <label class="block text-[13px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">项目状态</label>
+                <div class="grid grid-cols-3 gap-2">
+                  <button
+                    v-for="opt in statusOptions"
+                    :key="opt.value"
+                    type="button"
+                    :disabled="opt.value === 2 && !canManageTeam"
+                    :class="[
+                      'px-3 py-2 rounded-lg border text-left transition-all disabled:opacity-40 disabled:cursor-not-allowed',
+                      form.status === opt.value
+                        ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15 ring-1 ring-brand-500/30'
+                        : 'border-[color:var(--color-border)] bg-[color:var(--color-surface)] hover:border-[color:var(--color-border-strong)]',
+                    ]"
+                    @click="form.status = opt.value"
+                  >
+                    <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">{{ opt.label }}</div>
+                    <div class="text-[11px] text-neutral-500 dark:text-neutral-400">{{ opt.desc }}</div>
+                  </button>
+                </div>
+              </div>
+              <div>
                 <label class="block text-[13px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">项目描述</label>
                 <textarea
                   v-model="form.description"
@@ -175,7 +204,7 @@ async function submit() {
                   <span
                     v-for="(kw, idx) in form.keywords"
                     :key="idx"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 bg-brand-50 dark:bg-brand-500/12 text-brand-700 dark:text-brand-300 text-xs rounded-full"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 text-xs rounded-full"
                   >
                     {{ kw }}
                     <button class="text-brand-400 hover:text-brand-700 dark:hover:text-brand-200" @click="removeKeyword(idx)">

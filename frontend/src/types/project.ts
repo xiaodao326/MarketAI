@@ -21,6 +21,7 @@ export interface CreateProjectRequest {
   targetMarket: string
   keywords: string[]
   competitors?: string[]
+  status?: number
 }
 
 export interface UpdateProjectRequest {
@@ -30,6 +31,7 @@ export interface UpdateProjectRequest {
   targetMarket?: string
   keywords?: string[]
   competitors?: string[]
+  status?: number
 }
 
 export interface AddKeywordsRequest {

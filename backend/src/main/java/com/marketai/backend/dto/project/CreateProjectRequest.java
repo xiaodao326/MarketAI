@@ -2,6 +2,8 @@ package com.marketai.backend.dto.project;
 
 import com.marketai.backend.entity.CompetitorApp;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -39,4 +41,9 @@ public class CreateProjectRequest {
     @Schema(description = "竞品 app 映射, appId 只允许 6-12 位数字",
             example = "[{\"name\":\"微信\",\"appId\":\"414478124\"}]")
     private List<CompetitorApp> competitorApps;
+
+    @Min(value = 0, message = "项目状态值不合法")
+    @Max(value = 1, message = "创建项目仅支持草稿(0)或活跃(1)")
+    @Schema(description = "初始状态: 0=草稿(默认), 1=活跃", example = "1")
+    private Integer status;
 }

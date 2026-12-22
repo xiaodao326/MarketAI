@@ -15,6 +15,7 @@ import {
   ArrowRightIcon,
   TagIcon,
   CalendarDaysIcon,
+  CheckCircleIcon,
 } from '@heroicons/vue/24/outline'
 import { useDataSources } from '@/composables/useDataSources'
 import ProjectEditModal from './projects/ProjectEditModal.vue'
@@ -35,6 +36,7 @@ const { canEditContent, canManageTeam } = usePermission()
 const project = ref<Project | null>(null)
 const loading = ref(true)
 const collecting = ref(false)
+const updatingStatus = ref(false)
 const showEditModal = ref(false)
 const { collectProjectAll } = useDataSources()
 
@@ -144,6 +146,19 @@ async function handleCollectNow() {
   }
 }
 
+async function handleSwitchStatus(nextStatus: number) {
+  if (!project.value || updatingStatus.value) return
+  updatingStatus.value = true
+  try {
+    project.value = await projectStore.update(project.value.id, { status: nextStatus })
+    toast.success(nextStatus === 1 ? '项目已设为活跃' : '项目已转为草稿')
+  } catch (e) {
+    toast.error((e as Error).message || '更新项目状态失败')
+  } finally {
+    updatingStatus.value = false
+  }
+}
+
 onMounted(() => loadProject())
 </script>
 
@@ -167,11 +182,12 @@ onMounted(() => loadProject())
       <!-- 项目概览头部信息卡 -->
       <AppCard padding="lg" class="relative overflow-hidden">
         <div class="absolute inset-x-0 top-0 h-[3px] bg-brand-gradient" />
+        <div class="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-brand-500/10 dark:bg-brand-500/15 blur-3xl pointer-events-none" />
 
-        <div class="flex items-start justify-between gap-4 flex-wrap">
+        <div class="relative flex items-start justify-between gap-4 flex-wrap">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2.5 flex-wrap mb-2">
-              <h1 class="font-serif text-[24px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-normal leading-tight">
+              <h1 class="text-[24px] font-bold text-neutral-900 dark:text-white tracking-tight leading-tight">
                 {{ project.name }}
               </h1>
               <AppBadge :tone="statusBadge(project.status).tone" dot>
@@ -200,21 +216,30 @@ onMounted(() => loadProject())
 
           <div
             v-if="canEditContent || canManageTeam"
-            class="flex items-center gap-2 flex-shrink-0"
+            class="flex items-center gap-2 flex-shrink-0 flex-wrap"
           >
             <AppButton
+              v-if="canEditContent && project.status !== 1"
+              variant="gradient"
+              size="sm"
+              :loading="updatingStatus"
+              @click="handleSwitchStatus(1)"
+            >
+              <CheckCircleIcon class="w-4 h-4" />{{ project.status === 2 ? '恢复为活跃' : '设为活跃项目' }}
+            </AppButton>
+            <AppButton
               v-if="canEditContent"
-              variant="primary"
+              :variant="project.status === 1 ? 'gradient' : 'secondary'"
               size="sm"
               :loading="collecting"
               @click="handleCollectNow"
             >
-              <CloudArrowDownIcon class="w-3.5 h-3.5" />立即采集
+              <CloudArrowDownIcon class="w-4 h-4" />立即采集
             </AppButton>
             <AppButton v-if="canEditContent" variant="secondary" size="sm" @click="showEditModal = true">
               <PencilIcon class="w-3.5 h-3.5" />编辑
             </AppButton>
-            <AppButton v-if="canManageTeam" variant="ghost" size="sm" @click="handleArchive">
+            <AppButton v-if="canManageTeam && project.status !== 2" variant="ghost" size="sm" @click="handleArchive">
               <TrashIcon class="w-3.5 h-3.5" />归档
             </AppButton>
           </div>

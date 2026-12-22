@@ -12,12 +12,12 @@ const props = defineProps<{
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 
-// 新设计系统色 — 与 brand/accent/warning 对齐（均为 6 位 hex，支持拼接透明度）
+// 新设计系统色 — 与 brand(Indigo)/accent(Cyan)/warning(Amber) 对齐（均为 6 位 hex，支持拼接透明度）
 const COLORS: Record<string, string> = {
-  '搜索热度': '#315F92', // brand-500
-  '社媒讨论': '#2563EB', // accent-500
-  '情感值':   '#D97706', // amber-600
-  '情感值（代理）': '#D97706',
+  '搜索热度': '#6366F1', // brand-500 indigo
+  '社媒讨论': '#06B6D4', // accent-500 cyan
+  '情感值':   '#F59E0B', // amber-500
+  '情感值（代理）': '#F59E0B',
 }
 
 function seriesColor(name: string): string {
@@ -35,11 +35,11 @@ function isDark() {
 function buildOption(): EChartsCoreOption {
   const showZoom = props.timeRange !== '7d'
   const dark = isDark()
-  const axisColor = dark ? '#A8A19B' : '#78716C'
-  const splitColor = dark ? '#3A3330' : '#F4F1EF'
-  const borderColor = dark ? '#3A3330' : '#E7E5E4'
-  const bgColor = dark ? 'rgba(32, 28, 26, 0.95)' : 'rgba(255,255,255,0.96)'
-  const textColor = dark ? '#F5F2F0' : '#292524'
+  const axisColor = dark ? '#94A3B8' : '#64748B'
+  const splitColor = dark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(15, 23, 42, 0.06)'
+  const borderColor = dark ? 'rgba(148, 163, 184, 0.16)' : '#E2E8F0'
+  const bgColor = dark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.96)'
+  const textColor = dark ? '#F8FAFC' : '#0F172A'
 
   return {
     backgroundColor: 'transparent',

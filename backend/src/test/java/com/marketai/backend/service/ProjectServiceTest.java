@@ -286,6 +286,58 @@ class ProjectServiceTest {
 
             verify(projectMapper, never()).updateById(any());
         }
+
+        @Test
+        @DisplayName("草稿切换为活跃(0 -> 1) — editor 允许")
+        void shouldActivateDraftProject() {
+            TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.EDITOR));
+            Project project = buildProject(PROJECT_ID, USER_ID, "草稿项目", 0);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
+            when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+            when(projectMapper.selectById(PROJECT_ID)).thenReturn(project);
+
+            UpdateProjectRequest req = new UpdateProjectRequest();
+            req.setStatus(1);
+
+            ProjectVO vo = projectService.update(USER_ID, PROJECT_ID, req);
+            assertThat(vo.getStatus()).isEqualTo(1);
+            verify(projectMapper).updateById(project);
+        }
+
+        @Test
+        @DisplayName("editor 不能通过 update 归档项目(status=2) — 抛出 TEAM_ROLE_FORBIDDEN(8004)")
+        void shouldRejectEditorArchiveViaUpdate() {
+            TeamContextHolder.set(new TeamContextHolder.TeamContext(USER_ID, TEAM_ID, Role.EDITOR));
+            Project project = buildProject(PROJECT_ID, USER_ID, "活跃项目", 1);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
+
+            UpdateProjectRequest req = new UpdateProjectRequest();
+            req.setStatus(2);
+
+            assertThatThrownBy(() -> projectService.update(USER_ID, PROJECT_ID, req))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(8004);
+
+            verify(projectMapper, never()).updateById(any());
+        }
+
+        @Test
+        @DisplayName("非法状态码 — 抛出 PARAM_ERROR(400)")
+        void shouldRejectInvalidStatus() {
+            Project project = buildProject(PROJECT_ID, USER_ID, "草稿项目", 0);
+            when(teamAccessService.requireProject(PROJECT_ID, Role.EDITOR)).thenReturn(project);
+
+            UpdateProjectRequest req = new UpdateProjectRequest();
+            req.setStatus(9);
+
+            assertThatThrownBy(() -> projectService.update(USER_ID, PROJECT_ID, req))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code")
+                    .isEqualTo(400);
+
+            verify(projectMapper, never()).updateById(any());
+        }
     }
 
     @Nested

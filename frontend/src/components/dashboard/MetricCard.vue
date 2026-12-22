@@ -9,7 +9,6 @@ const props = defineProps<{
   value: string | number
   delta: number
   trend: 'up' | 'down' | 'stable'
-  /** 主题色调,默认 brand */
   tone?: 'brand' | 'success' | 'warning' | 'accent'
 }>()
 
@@ -17,18 +16,34 @@ const tone = computed(() => props.tone || 'brand')
 
 const toneCls = computed(() => {
   const map = {
-    brand:   { bg: 'from-brand-500/12 to-brand-500/3',      icon: 'text-brand-600 dark:text-brand-400' },
-    success: { bg: 'from-emerald-500/12 to-emerald-500/3',  icon: 'text-emerald-600 dark:text-emerald-400' },
-    warning: { bg: 'from-amber-500/12 to-amber-500/3',      icon: 'text-amber-600 dark:text-amber-400' },
-    accent:  { bg: 'from-accent-500/12 to-accent-500/3',        icon: 'text-accent-600 dark:text-accent-400' },
+    brand: {
+      glow: 'from-brand-500/15 via-brand-500/5 to-transparent',
+      iconBox: 'bg-brand-50 text-brand-600 ring-brand-500/15 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-400/25',
+    },
+    success: {
+      glow: 'from-emerald-500/15 via-emerald-500/5 to-transparent',
+      iconBox: 'bg-emerald-50 text-emerald-600 ring-emerald-500/15 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/25',
+    },
+    warning: {
+      glow: 'from-amber-500/15 via-amber-500/5 to-transparent',
+      iconBox: 'bg-amber-50 text-amber-600 ring-amber-500/15 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25',
+    },
+    accent: {
+      glow: 'from-accent-500/15 via-accent-500/5 to-transparent',
+      iconBox: 'bg-accent-50 text-accent-600 ring-accent-500/15 dark:bg-accent-500/15 dark:text-accent-300 dark:ring-accent-400/25',
+    },
   }
   return map[tone.value]
 })
 
 const trendCls = computed(() => {
-  if (props.trend === 'up')   return 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10'
-  if (props.trend === 'down') return 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/10'
-  return 'text-neutral-500 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800'
+  if (props.trend === 'up') {
+    return 'text-emerald-700 bg-emerald-50 ring-1 ring-inset ring-emerald-600/20 dark:text-emerald-300 dark:bg-emerald-500/15 dark:ring-emerald-400/25'
+  }
+  if (props.trend === 'down') {
+    return 'text-red-700 bg-red-50 ring-1 ring-inset ring-red-600/20 dark:text-red-300 dark:bg-red-500/15 dark:ring-red-400/25'
+  }
+  return 'text-neutral-500 bg-neutral-100 ring-1 ring-inset ring-neutral-500/15 dark:text-neutral-400 dark:bg-white/5 dark:ring-white/10'
 })
 
 const TrendIcon = computed(() => {
@@ -39,20 +54,22 @@ const TrendIcon = computed(() => {
 </script>
 
 <template>
-  <div class="relative rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card p-5 overflow-hidden transition-all duration-200 hover:shadow-card-hover">
-    <!-- 渐变装饰 -->
-    <div :class="['absolute -top-12 -right-12 w-32 h-32 rounded-full bg-gradient-to-br opacity-80', toneCls.bg]"></div>
+  <div class="relative rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] p-5 overflow-hidden transition-all duration-200 hover:shadow-card-hover hover:border-brand-300/70 dark:hover:border-brand-400/35">
+    <!-- 柔和径向氛围光 -->
+    <div :class="['absolute -top-10 -right-10 w-36 h-36 rounded-full bg-gradient-to-bl pointer-events-none', toneCls.glow]" />
 
     <div class="relative">
-      <div class="flex items-center justify-between mb-4">
-        <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{{ label }}</span>
-        <div :class="['w-9 h-9 rounded-lg bg-white dark:bg-neutral-900 ring-1 ring-[color:var(--color-border)] flex items-center justify-center']">
-          <component :is="icon" :class="['w-[18px] h-[18px]', toneCls.icon]" />
+      <div class="flex items-center justify-between mb-3.5">
+        <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400 tracking-wide">{{ label }}</span>
+        <div :class="['w-9 h-9 rounded-xl ring-1 ring-inset flex items-center justify-center', toneCls.iconBox]">
+          <component :is="icon" class="w-[18px] h-[18px]" />
         </div>
       </div>
       <div class="flex items-end justify-between gap-2">
-        <span class="text-[28px] font-bold text-neutral-900 dark:text-neutral-100 tabular-nums leading-none">{{ value }}</span>
-        <span :class="['inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] font-semibold rounded-md', trendCls]">
+        <span class="text-[28px] font-bold text-neutral-900 dark:text-neutral-50 tabular-nums tracking-tight leading-none">
+          {{ value }}
+        </span>
+        <span :class="['inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-semibold rounded-full tabular-nums', trendCls]">
           <component :is="TrendIcon" class="w-3 h-3" />
           {{ Math.abs(delta).toFixed(1) }}%
         </span>

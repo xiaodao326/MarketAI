@@ -29,12 +29,12 @@ const emit = defineEmits<{ (e: 'back'): void }>()
         </svg>
       </button>
       <div class="min-w-0">
-        <h1 class="font-serif text-[24px] font-semibold text-neutral-900 dark:text-neutral-100 tracking-normal leading-tight">
+        <h1 class="text-[24px] font-bold text-neutral-900 dark:text-white tracking-tight leading-tight">
           {{ title }}
         </h1>
         <p
           v-if="subtitle || $slots.subtitle"
-          class="text-sm text-neutral-600 dark:text-neutral-400 mt-1.5"
+          class="text-sm text-neutral-500 dark:text-neutral-400 mt-1"
         >
           <slot name="subtitle">{{ subtitle }}</slot>
         </p>

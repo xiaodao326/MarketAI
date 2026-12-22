@@ -20,7 +20,10 @@ import {
   DocumentTextIcon,
   CircleStackIcon,
   TagIcon,
+  CheckCircleIcon,
+  SparklesIcon,
 } from '@heroicons/vue/24/outline'
+import { toast } from '@/utils/feedback'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -34,6 +37,7 @@ const { canEditContent } = usePermission()
 
 const sourceStats = ref<DataSourceStats | null>(null)
 const selectedProjectId = ref<number | null>(null)
+const activatingId = ref<number | null>(null)
 
 onMounted(async () => {
   if (projectStore.projectList.length === 0) {
@@ -148,6 +152,19 @@ function goToActiveStep(suffix: string) {
 function goCreateProject() {
   void router.push({ path: '/projects', query: { create: '1' } })
 }
+
+async function handleActivateProject(project: Project) {
+  if (activatingId.value) return
+  activatingId.value = project.id
+  try {
+    await projectStore.update(project.id, { status: 1 })
+    toast.success(`项目「${project.name}」已设为活跃`)
+  } catch (e) {
+    toast.error((e as Error).message || '状态更新失败')
+  } finally {
+    activatingId.value = null
+  }
+}
 </script>
 
 <template>
@@ -155,10 +172,11 @@ function goCreateProject() {
     <!-- 顶部欢迎行 -->
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="min-w-0">
-        <p class="text-xs font-medium text-brand-600 dark:text-brand-400 mb-1">
-          {{ greeting }}，{{ userStore.userInfo?.nickname || '用户' }}
-        </p>
-        <h1 class="font-serif text-[26px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100 leading-tight">
+        <div class="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 dark:text-brand-400 mb-1.5">
+          <SparklesIcon class="w-3.5 h-3.5" />
+          <span>{{ greeting }}，{{ userStore.userInfo?.nickname || '用户' }}</span>
+        </div>
+        <h1 class="text-[26px] font-bold tracking-tight text-neutral-900 dark:text-white leading-tight">
           市场洞察工作台
         </h1>
         <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
@@ -215,8 +233,9 @@ function goCreateProject() {
       <!-- 1. 当前项目分析主流程（清晰的下一步引导） -->
       <AppCard v-if="activeProject" padding="lg" class="relative overflow-hidden">
         <div class="absolute inset-x-0 top-0 h-[3px] bg-brand-gradient" />
+        <div class="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-brand-500/10 dark:bg-brand-500/15 blur-3xl pointer-events-none" />
 
-        <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[color:var(--color-border)]">
+        <div class="relative flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[color:var(--color-border)]">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2.5 flex-wrap">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-brand-600 dark:text-brand-400">
@@ -264,22 +283,31 @@ function goCreateProject() {
           </div>
 
           <div class="flex items-center gap-2 flex-shrink-0">
+            <AppButton
+              v-if="canEditContent && activeProject.status !== 1"
+              variant="secondary"
+              size="sm"
+              :loading="activatingId === activeProject.id"
+              @click="handleActivateProject(activeProject)"
+            >
+              <CheckCircleIcon class="w-4 h-4 text-emerald-500" />设为活跃
+            </AppButton>
             <AppButton variant="secondary" size="sm" @click="goToActiveStep('/board')">
               <ViewColumnsIcon class="w-4 h-4" />协作看板
             </AppButton>
-            <AppButton variant="primary" size="sm" @click="goToActiveStep('')">
+            <AppButton variant="gradient" size="sm" @click="goToActiveStep('')">
               进入项目概览<ArrowRightIcon class="w-3.5 h-3.5" />
             </AppButton>
           </div>
         </div>
 
         <!-- 4 步有序工作流卡片 -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-5">
+        <div class="relative grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-5">
           <button
             v-for="item in workflowSteps"
             :key="item.suffix"
             type="button"
-            class="group text-left rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface-muted)]/45 hover:bg-[color:var(--color-surface)] hover:border-brand-300 hover:shadow-card transition-all p-4"
+            class="group text-left rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface-muted)]/60 dark:bg-white/[0.02] hover:bg-[color:var(--color-surface)] dark:hover:bg-white/[0.05] hover:border-brand-400/60 hover:-translate-y-0.5 hover:shadow-card-hover transition-all duration-200 p-4"
             @click="goToActiveStep(item.suffix)"
           >
             <div class="flex items-center justify-between mb-3">
@@ -347,16 +375,25 @@ function goCreateProject() {
                 </span>
                 <div class="flex items-center gap-1.5">
                   <button
+                    v-if="canEditContent && project.status !== 1"
+                    type="button"
+                    class="px-2 py-0.5 rounded-md text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition-colors"
+                    :disabled="activatingId === project.id"
+                    @click.stop="handleActivateProject(project)"
+                  >
+                    设为活跃
+                  </button>
+                  <button
                     v-if="FEATURES.trendDashboard"
                     type="button"
-                    class="px-2 py-0.5 rounded text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
+                    class="px-2 py-0.5 rounded-md text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/15 transition-colors"
                     @click.stop="goToProject(project, '/dashboard')"
                   >
                     趋势
                   </button>
                   <button
                     type="button"
-                    class="px-2 py-0.5 rounded text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+                    class="px-2 py-0.5 rounded-md text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-white/[0.06] transition-colors"
                     @click.stop="goToProject(project, '/insights')"
                   >
                     洞察

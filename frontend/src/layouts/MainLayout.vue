@@ -161,15 +161,15 @@ function toggleSidebar() {
       <!-- Logo -->
       <div class="h-14 flex items-center justify-between px-4 border-b border-[color:var(--color-border)] flex-shrink-0">
         <router-link to="/dashboard" class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-lg bg-brand-500 flex items-center justify-center flex-shrink-0 shadow-xs">
-            <span class="text-white font-bold text-sm">M</span>
+          <div class="w-8 h-8 rounded-xl bg-brand-gradient flex items-center justify-center flex-shrink-0 shadow-glow">
+            <span class="text-white font-bold text-sm tracking-tight">M</span>
           </div>
           <div :class="['min-w-0', appStore.sidebarCollapsed && 'lg:hidden']">
-            <div class="font-serif text-[17px] font-semibold leading-tight tracking-normal text-neutral-900 dark:text-neutral-100">
+            <div class="text-[16px] font-bold leading-tight tracking-tight text-neutral-900 dark:text-white">
               MarketAI
             </div>
-            <div class="text-[9px] uppercase tracking-[0.22em] text-neutral-400 leading-tight mt-0.5">
-              Market Intelligence
+            <div class="text-[9px] uppercase tracking-[0.2em] text-brand-600/80 dark:text-brand-400/80 font-medium leading-tight mt-0.5">
+              Intelligence
             </div>
           </div>
         </router-link>
@@ -204,8 +204,8 @@ function toggleSidebar() {
               :class="[
                 'group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-all',
                 isActive(item)
-                  ? 'bg-[color:var(--color-surface)] text-brand-700 dark:text-brand-300 font-medium shadow-[inset_0_0_0_1px_var(--color-border)]'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-neutral-800',
+                  ? 'bg-brand-50/90 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 font-semibold ring-1 ring-inset ring-brand-500/15 dark:ring-brand-400/20'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-white/[0.05] hover:text-neutral-900 dark:hover:text-neutral-100',
               ]"
             >
               <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
@@ -243,8 +243,8 @@ function toggleSidebar() {
               :class="[
                 'group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-all',
                 isProjectNavActive(item.path)
-                  ? 'bg-[color:var(--color-surface)] text-brand-700 dark:text-brand-300 font-medium shadow-[inset_0_0_0_1px_var(--color-border)]'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-neutral-800',
+                  ? 'bg-brand-50/90 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 font-semibold ring-1 ring-inset ring-brand-500/15 dark:ring-brand-400/20'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-white/[0.05] hover:text-neutral-900 dark:hover:text-neutral-100',
               ]"
             >
               <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
@@ -272,8 +272,8 @@ function toggleSidebar() {
               :class="[
                 'group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-all',
                 isActive(item)
-                  ? 'bg-[color:var(--color-surface)] text-brand-700 dark:text-brand-300 font-medium shadow-[inset_0_0_0_1px_var(--color-border)]'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-neutral-800',
+                  ? 'bg-brand-50/90 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 font-semibold ring-1 ring-inset ring-brand-500/15 dark:ring-brand-400/20'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-mid)] dark:hover:bg-white/[0.05] hover:text-neutral-900 dark:hover:text-neutral-100',
               ]"
             >
               <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
@@ -336,7 +336,7 @@ function toggleSidebar() {
           <!-- 用户菜单 -->
           <Menu as="div" class="relative">
             <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-colors">
-              <div class="w-7 h-7 rounded-lg bg-brand-500 flex items-center justify-center text-white text-xs font-semibold">
+              <div class="w-7 h-7 rounded-lg bg-brand-gradient flex items-center justify-center text-white text-xs font-semibold shadow-sm">
                 {{ userInitial }}
               </div>
               <span class="text-sm text-neutral-700 dark:text-neutral-200 hidden sm:block max-w-[100px] truncate">

@@ -52,6 +52,13 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         if (!TeamContextHolder.currentRole().atLeast(Role.EDITOR)) {
             throw new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN);
         }
+        int initialStatus = 0;
+        if (request.getStatus() != null) {
+            if (request.getStatus() != 0 && request.getStatus() != 1) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "创建项目仅支持草稿(0)或活跃(1)");
+            }
+            initialStatus = request.getStatus();
+        }
         Project project = Project.builder()
                 .userId(userId)
                 .teamId(teamId)
@@ -62,7 +69,7 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
                 .keywords(request.getKeywords() != null ? request.getKeywords() : List.of())
                 .competitors(request.getCompetitors() != null ? request.getCompetitors() : List.of())
                 .competitorApps(validateCompetitorApps(request.getCompetitorApps()))
-                .status(0) // 默认草稿
+                .status(initialStatus)
                 .build();
         save(project);
         // 项目创建后异步触发一次全数据源采集，避免新项目等待下一个数据源调度周期
@@ -108,6 +115,16 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         if (request.getCompetitors() != null) project.setCompetitors(request.getCompetitors());
         if (request.getCompetitorApps() != null) {
             project.setCompetitorApps(validateCompetitorApps(request.getCompetitorApps()));
+        }
+        if (request.getStatus() != null) {
+            int nextStatus = request.getStatus();
+            if (nextStatus < 0 || nextStatus > 2) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "项目状态值不合法");
+            }
+            if (nextStatus == 2 && !TeamContextHolder.currentRole().atLeast(Role.ADMIN)) {
+                throw new BusinessException(ResultCode.TEAM_ROLE_FORBIDDEN);
+            }
+            project.setStatus(nextStatus);
         }
 
         updateById(project);

@@ -22,6 +22,7 @@ const form = reactive<CreateProjectRequest>({
   targetMarket: '',
   keywords: [],
   competitors: [],
+  status: 1,
 })
 
 const competitorInput = ref('')
@@ -226,7 +227,7 @@ async function submit() {
                     <span
                       v-for="(kw, idx) in form.keywords"
                       :key="idx"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 bg-brand-50 dark:bg-brand-500/12 text-brand-700 dark:text-brand-300 text-xs rounded-full"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 text-xs rounded-full"
                     >
                       {{ kw }}
                       <button class="text-brand-400 hover:text-brand-700 dark:hover:text-brand-200" @click="removeKeyword(idx)">
@@ -234,6 +235,41 @@ async function submit() {
                       </button>
                     </span>
                     <span v-if="form.keywords.length === 0" class="text-xs text-neutral-400 self-center">至少添加 1 个关键词</span>
+                  </div>
+                </div>
+
+                <!-- 初始状态 -->
+                <div>
+                  <label class="text-[13px] font-medium text-neutral-700 dark:text-neutral-300 mb-1.5 block">
+                    项目初始状态
+                  </label>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      :class="[
+                        'px-3.5 py-2.5 rounded-xl border text-left transition-all',
+                        form.status === 1
+                          ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15 ring-1 ring-brand-500/30'
+                          : 'border-[color:var(--color-border)] bg-[color:var(--color-surface)] hover:border-[color:var(--color-border-strong)]',
+                      ]"
+                      @click="form.status = 1"
+                    >
+                      <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">立即设为活跃</div>
+                      <div class="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">创建后立即投入分析与监测</div>
+                    </button>
+                    <button
+                      type="button"
+                      :class="[
+                        'px-3.5 py-2.5 rounded-xl border text-left transition-all',
+                        form.status === 0
+                          ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15 ring-1 ring-brand-500/30'
+                          : 'border-[color:var(--color-border)] bg-[color:var(--color-surface)] hover:border-[color:var(--color-border-strong)]',
+                      ]"
+                      @click="form.status = 0"
+                    >
+                      <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">先保存为草稿</div>
+                      <div class="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">稍后完善信息再一键启用</div>
+                    </button>
                   </div>
                 </div>
 
