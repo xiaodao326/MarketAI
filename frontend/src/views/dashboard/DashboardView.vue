@@ -5,7 +5,6 @@ import { useProjectStore } from '@/stores/project'
 import { useDashboard } from '@/composables/useDashboard'
 import { useDataSources } from '@/composables/useDataSources'
 import { usePermission } from '@/composables/usePermission'
-import MetricCard from '@/components/dashboard/MetricCard.vue'
 import TrendChart from '@/components/dashboard/TrendChart.vue'
 import KeywordRankList from '@/components/dashboard/KeywordRankList.vue'
 import AnomalyList from '@/components/dashboard/AnomalyList.vue'
@@ -112,7 +111,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="max-w-[1400px] mx-auto">
+  <div class="max-w-[1360px] mx-auto">
     <PageHeader title="趋势仪表盘">
       <template #subtitle>
         <span v-if="project">{{ project.industry }} · 监控 {{ project.keywords?.length || 0 }} 个关键词的实时市场热度</span>
@@ -221,24 +220,42 @@ onMounted(async () => {
       </AppButton>
     </div>
 
-    <!-- 4 指标卡（直接居首屏核心位） -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
+    <!-- Cloudflare Web Analytics 风格无缝 4 栏 1px 指标带 -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--color-border)] border border-[color:var(--color-border)] rounded-lg bg-[color:var(--color-surface)] overflow-hidden mb-5">
       <template v-if="loading && !metrics">
-        <div v-for="i in 4" :key="i" class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5">
+        <div v-for="i in 4" :key="i" class="p-5">
           <AppSkeleton height="12px" width="40%" />
           <AppSkeleton class="mt-4" height="28px" width="60%" />
         </div>
       </template>
-      <MetricCard
+      <div
         v-for="card in metricCards"
+        v-else
         :key="card.key"
-        :icon="card.icon"
-        :label="card.label"
-        :value="card.value"
-        :delta="card.delta"
-        :trend="card.trend"
-        :tone="card.tone"
-      />
+        class="p-5 hover:bg-[color:var(--color-canvas)] transition-colors"
+      >
+        <div class="flex items-center justify-between mb-3">
+          <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">{{ card.label }}</span>
+          <component :is="card.icon" class="w-4 h-4 text-neutral-400" />
+        </div>
+        <div class="flex items-end justify-between gap-2">
+          <span class="text-[28px] font-bold text-neutral-900 dark:text-white tabular-nums tracking-tight leading-none">
+            {{ card.value }}
+          </span>
+          <span
+            :class="[
+              'inline-flex items-center px-1.5 py-0.5 text-[11px] font-mono font-semibold rounded tabular-nums',
+              card.trend === 'up'
+                ? 'text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/15'
+                : card.trend === 'down'
+                  ? 'text-red-700 bg-red-50 dark:text-red-300 dark:bg-red-500/15'
+                  : 'text-neutral-500 bg-neutral-100 dark:text-neutral-400 dark:bg-neutral-800',
+            ]"
+          >
+            {{ card.trend === 'up' ? '↑' : card.trend === 'down' ? '↓' : '—' }} {{ Math.abs(card.delta).toFixed(1) }}%
+          </span>
+        </div>
+      </div>
     </div>
 
     <!-- 紧凑可折叠百度精确指数配置条（默认折叠为单行） -->

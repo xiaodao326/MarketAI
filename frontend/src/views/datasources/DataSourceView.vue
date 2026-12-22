@@ -259,7 +259,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="max-w-[1400px] mx-auto">
+  <div class="max-w-[1360px] mx-auto">
     <PageHeader title="数据源管理" subtitle="统一管理多平台爬虫连接器、加密凭据、实时试抓与同步日志">
       <template #actions>
         <AppButton variant="secondary" size="sm" @click="wizardOpen = true">
@@ -361,25 +361,25 @@ onMounted(async () => {
     </AppCard>
 
     <template v-else>
-      <!-- 紧凑 4 指标概览条 -->
-      <div class="grid grid-cols-2 xl:grid-cols-4 gap-3.5 mb-5">
+      <!-- Cloudflare 风格无缝 4 栏指标带 -->
+      <div class="grid grid-cols-2 xl:grid-cols-4 divide-y xl:divide-y-0 divide-x divide-[color:var(--color-border)] border border-[color:var(--color-border)] rounded-lg bg-[color:var(--color-surface)] overflow-hidden mb-6">
         <template v-if="loading && !stats">
-          <AppCard v-for="i in 4" :key="i" padding="sm">
+          <div v-for="i in 4" :key="i" class="p-4">
             <AppSkeleton height="12px" width="40%" />
             <AppSkeleton class="mt-3" height="24px" width="55%" />
-          </AppCard>
+          </div>
         </template>
         <template v-else>
-          <AppCard v-for="card in statCards" :key="card.label" padding="sm">
+          <div v-for="card in statCards" :key="card.label" class="p-4 sm:px-5 hover:bg-[color:var(--color-canvas)] transition-colors">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-medium text-neutral-500 dark:text-neutral-400">{{ card.label }}</span>
               <component :is="card.icon" :class="['w-4 h-4 flex-shrink-0', card.iconClass]" />
             </div>
-            <p class="text-2xl font-bold text-neutral-900 dark:text-neutral-100 tabular-nums mt-2 leading-none">
+            <p class="text-2xl font-bold text-neutral-900 dark:text-white tabular-nums mt-2 leading-none">
               {{ card.value }}
             </p>
             <p class="text-[11px] text-neutral-400 mt-1.5 truncate">{{ card.hint }}</p>
-          </AppCard>
+          </div>
         </template>
       </div>
 

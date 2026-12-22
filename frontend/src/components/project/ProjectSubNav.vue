@@ -38,14 +38,14 @@ const tabs = computed(() => {
   if (!projectId.value) return []
   const id = projectId.value
   return [
-    { path: `/projects/${id}`,             label: '概览',     step: '',  icon: FolderIcon },
+    { path: `/projects/${id}`,             label: '概览',     icon: FolderIcon },
     ...(FEATURES.trendDashboard
-      ? [{ path: `/projects/${id}/dashboard`, label: '趋势监测', step: '1', icon: ChartBarIcon }]
+      ? [{ path: `/projects/${id}/dashboard`, label: '01 趋势监测', icon: ChartBarIcon }]
       : []),
-    { path: `/projects/${id}/insights`,    label: '需求洞察', step: '2', icon: LightBulbIcon },
-    { path: `/projects/${id}/personas`,    label: '用户画像', step: '3', icon: UserGroupIcon },
-    { path: `/projects/${id}/competitors`, label: '竞品分析', step: '4', icon: BuildingOffice2Icon },
-    { path: `/projects/${id}/board`,       label: '协作看板', step: '5', icon: ViewColumnsIcon },
+    { path: `/projects/${id}/insights`,    label: '02 需求洞察', icon: LightBulbIcon },
+    { path: `/projects/${id}/personas`,    label: '03 用户画像', icon: UserGroupIcon },
+    { path: `/projects/${id}/competitors`, label: '04 竞品分析', icon: BuildingOffice2Icon },
+    { path: `/projects/${id}/board`,       label: '05 协作看板', icon: ViewColumnsIcon },
   ]
 })
 
@@ -56,7 +56,6 @@ function isActive(path: string): boolean {
 function switchToProject(target: Project) {
   if (String(target.id) === projectId.value) return
   projectStore.switchProject(target)
-  // 保持当前所在子模块，无缝切换项目
   const suffix = route.path.replace(/^\/projects\/[^/]+/, '')
   void router.push(`/projects/${target.id}${suffix}`)
 }
@@ -71,23 +70,25 @@ onMounted(() => {
 <template>
   <div
     v-if="projectId"
-    class="sticky top-14 z-10 bg-[color:var(--color-surface)] border-b border-[color:var(--color-border)]"
+    class="sticky top-16 z-20 bg-[color:var(--color-surface-muted)]/95 backdrop-blur-md border-b border-[color:var(--color-border)]"
   >
-    <div class="px-4 sm:px-6 lg:px-8">
-      <div class="max-w-[1400px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 sm:py-0 sm:h-12">
-        <!-- 左：返回项目列表 + 当前项目快速切换器 -->
+    <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 sm:py-0 sm:h-11">
+        <!-- 左：返回 + 项目切换器 -->
         <div class="flex items-center gap-2 min-w-0 flex-shrink-0">
           <router-link
             to="/projects"
-            class="inline-flex items-center justify-center w-7 h-7 rounded-md text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-[color:var(--color-surface-muted)] transition-colors flex-shrink-0"
-            title="返回全部项目"
+            class="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white transition-colors flex-shrink-0"
           >
             <ArrowLeftIcon class="w-3.5 h-3.5" />
+            <span class="hidden sm:inline">项目</span>
           </router-link>
+
+          <span class="text-neutral-300 dark:text-neutral-700">/</span>
 
           <Menu as="div" class="relative min-w-0">
             <MenuButton
-              class="inline-flex items-center gap-1.5 max-w-[220px] px-2 py-1 rounded-md text-xs font-semibold text-neutral-800 dark:text-neutral-100 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+              class="inline-flex items-center gap-1.5 max-w-[240px] px-2 py-1 rounded-md text-xs font-semibold text-neutral-900 dark:text-white hover:bg-[color:var(--color-surface)] transition-colors"
             >
               <span class="w-2 h-2 rounded-full bg-brand-500 flex-shrink-0" />
               <span class="truncate">{{ currentProject?.name || '当前项目' }}</span>
@@ -107,10 +108,10 @@ onMounted(() => {
             >
               <MenuItems
                 v-if="projectStore.projectList.length > 0"
-                class="absolute left-0 mt-1.5 w-64 bg-[color:var(--color-surface-elevated)] rounded-xl shadow-overlay border border-[color:var(--color-border)] py-1.5 z-40 focus:outline-none max-h-72 overflow-y-auto"
+                class="absolute left-0 mt-1.5 w-64 bg-[color:var(--color-surface-elevated)] rounded-lg shadow-overlay border border-[color:var(--color-border)] py-1.5 z-40 focus:outline-none max-h-72 overflow-y-auto"
               >
-                <div class="px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
-                  切换分析项目
+                <div class="px-3 py-1.5 text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                  Switch Project
                 </div>
                 <MenuItem
                   v-for="proj in projectStore.projectList"
@@ -123,7 +124,7 @@ onMounted(() => {
                       'w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors',
                       active ? 'bg-[color:var(--color-surface-muted)]' : '',
                       String(proj.id) === projectId
-                        ? 'text-brand-700 dark:text-brand-300 font-semibold'
+                        ? 'text-brand-600 dark:text-brand-400 font-semibold'
                         : 'text-neutral-700 dark:text-neutral-300',
                     ]"
                     @click="switchToProject(proj)"
@@ -134,7 +135,7 @@ onMounted(() => {
                     </div>
                     <CheckIcon
                       v-if="String(proj.id) === projectId"
-                      class="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 flex-shrink-0"
+                      class="w-3.5 h-3.5 text-brand-500 flex-shrink-0"
                     />
                   </button>
                 </MenuItem>
@@ -143,7 +144,7 @@ onMounted(() => {
           </Menu>
         </div>
 
-        <!-- 右：工作流阶段 Tab 导航 -->
+        <!-- 右：水平工作流步骤 Tab -->
         <nav
           class="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1 sm:h-full"
           aria-label="项目模块导航"
@@ -153,17 +154,17 @@ onMounted(() => {
             :key="tab.path"
             :to="tab.path"
             :class="[
-              'relative inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:h-full rounded-md sm:rounded-none text-xs font-medium whitespace-nowrap transition-colors',
+              'relative inline-flex items-center gap-1.5 px-2.5 py-1 sm:h-full rounded sm:rounded-none text-xs font-medium whitespace-nowrap transition-colors',
               isActive(tab.path)
-                ? 'text-brand-700 dark:text-brand-300 bg-brand-50/70 sm:bg-transparent dark:bg-brand-500/10 sm:dark:bg-transparent'
-                : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
+                ? 'text-brand-600 dark:text-brand-400 font-semibold bg-brand-50 sm:bg-transparent dark:bg-brand-500/15 sm:dark:bg-transparent'
+                : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white',
             ]"
           >
             <component :is="tab.icon" class="w-3.5 h-3.5 flex-shrink-0" />
             <span>{{ tab.label }}</span>
             <span
               v-if="isActive(tab.path)"
-              class="hidden sm:block absolute bottom-0 inset-x-1.5 h-0.5 rounded-full bg-brand-600 dark:bg-brand-400"
+              class="hidden sm:block absolute bottom-0 inset-x-1.5 h-[2px] bg-brand-500"
             />
           </router-link>
         </nav>

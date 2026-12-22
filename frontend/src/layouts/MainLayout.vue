@@ -2,29 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { useAppStore } from '@/stores/app'
-import { useProjectStore } from '@/stores/project'
 import { useTeamStore } from '@/stores/team'
-import { FEATURES } from '@/config/features'
+import { usePermission } from '@/composables/usePermission'
 import {
-  HomeIcon,
-  FolderIcon,
-  ChartBarIcon,
-  LightBulbIcon,
-  UserGroupIcon,
-  BuildingOffice2Icon,
-  ChevronLeftIcon,
-  ChevronDoubleRightIcon,
   ArrowRightOnRectangleIcon,
   Bars3Icon,
   XMarkIcon,
   CircleStackIcon,
-  DocumentTextIcon,
-  ViewColumnsIcon,
   UsersIcon,
+  PlusIcon,
 } from '@heroicons/vue/24/outline'
 import { Menu, MenuButton, MenuItems, MenuItem } from '@headlessui/vue'
-import Breadcrumb from '@/components/common/Breadcrumb.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import TeamSwitcher from '@/components/team/TeamSwitcher.vue'
 import ProjectSubNav from '@/components/project/ProjectSubNav.vue'
@@ -32,48 +20,37 @@ import ProjectSubNav from '@/components/project/ProjectSubNav.vue'
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
-const appStore = useAppStore()
-const projectStore = useProjectStore()
 const teamStore = useTeamStore()
+const { canEditContent } = usePermission()
 
-/** 移动端 / 中窄屏（< lg）侧边栏抽屉开关 */
 const mobileMenuOpen = ref(false)
 
 interface NavItem {
   path: string
   label: string
-  icon: typeof HomeIcon
   match?: (path: string) => boolean
 }
 
-// 核心工作区导航：聚焦日常分析主线
-const workspaceNav = computed<NavItem[]>(() => [
-  { path: '/dashboard', label: '工作台', icon: HomeIcon },
+const topNav = computed<NavItem[]>(() => [
+  { path: '/dashboard', label: '工作台' },
   {
     path: '/projects',
     label: '分析项目',
-    icon: FolderIcon,
-    match: (p) => p === '/projects' || /^\/projects\/?$/.test(p),
+    match: (p) => p === '/projects' || p.startsWith('/projects/'),
   },
-  { path: '/reports', label: '洞察报告', icon: DocumentTextIcon },
-])
-
-// 系统与管理导航：放在底部独立分组，不与业务主线混排
-const systemNav = computed<NavItem[]>(() => [
+  { path: '/reports', label: '洞察报告' },
   ...(userStore.isAdmin
-    ? [{ path: '/settings/datasources', label: '数据源管理', icon: CircleStackIcon }]
+    ? [{ path: '/settings/datasources', label: '数据源' }]
     : []),
-  { path: '/team/settings', label: '团队设置', icon: UsersIcon },
+  { path: '/team/settings', label: '团队' },
 ])
 
-// 仅在已登录时初始化用户信息与团队上下文，避免登录页触发 403
 onMounted(() => {
   if (!userStore.isLoggedIn) return
   userStore.ensureUserInfo().catch(() => {})
   teamStore.fetchTeams().catch(() => {})
 })
 
-// 路由切换时自动关闭移动端抽屉
 watch(
   () => route.fullPath,
   () => {
@@ -83,29 +60,18 @@ watch(
 
 const isInProject = computed(() => Boolean(route.params.id && route.path.startsWith('/projects/')))
 
-// 当前项目的子模块导航 — 仅在 /projects/:id/* 下显示
-const projectNav = computed(() => {
-  const id = route.params.id
-  if (!id || !route.path.startsWith('/projects/')) return []
-  return [
-    { path: `/projects/${id}`,             label: '项目概览',   icon: FolderIcon },
-    ...(FEATURES.trendDashboard
-      ? [{ path: `/projects/${id}/dashboard`, label: '趋势监测', icon: ChartBarIcon }]
-      : []),
-    { path: `/projects/${id}/insights`,    label: 'AI 需求洞察', icon: LightBulbIcon },
-    { path: `/projects/${id}/personas`,    label: '用户画像',   icon: UserGroupIcon },
-    { path: `/projects/${id}/competitors`, label: '竞品分析',   icon: BuildingOffice2Icon },
-    { path: `/projects/${id}/board`,       label: '协作看板',   icon: ViewColumnsIcon },
-  ]
+/** 首页、项目列表、项目概览自带全宽通栏 Hero，无需外层多余留白 */
+const isFullBleedPage = computed(() => {
+  return (
+    route.name === 'dashboard'
+    || route.name === 'projects'
+    || route.name === 'project-detail'
+  )
 })
 
 function isActive(item: NavItem) {
   if (item.match) return item.match(route.path)
   return route.path === item.path || route.path.startsWith(item.path + '/')
-}
-
-function isProjectNavActive(path: string) {
-  return route.path === path
 }
 
 const userInitial = computed(() => {
@@ -118,228 +84,91 @@ async function handleLogout() {
   router.push('/login')
 }
 
-function goTeamSettings() {
-  void router.push('/team/settings')
-}
-
-function goDataSources() {
-  void router.push('/settings/datasources')
-}
-
-function toggleSidebar() {
-  appStore.toggleSidebar()
+function goCreateProject() {
+  void router.push({ path: '/projects', query: { create: '1' } })
 }
 </script>
 
 <template>
-  <div class="min-h-screen flex bg-[color:var(--color-canvas)] text-[color:var(--color-text-primary)] overflow-x-clip">
-    <!-- 移动端抽屉遮罩 -->
-    <transition
-      enter-active-class="transition-opacity duration-200 ease-out"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-150 ease-in"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <div
-        v-if="mobileMenuOpen"
-        class="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] lg:hidden"
-        @click="mobileMenuOpen = false"
-      />
-    </transition>
-
-    <!-- ====== 侧边栏（Cloudflare 控制台纯白/碳黑固定侧栏） ====== -->
-    <aside
-      :class="[
-        'fixed inset-y-0 left-0 z-50 lg:z-30 flex flex-col bg-[color:var(--color-surface)] border-r border-[color:var(--color-border)]',
-        'transition-[transform,width] duration-200 ease-out',
-        mobileMenuOpen ? 'translate-x-0 w-[240px]' : '-translate-x-full lg:translate-x-0',
-        appStore.sidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[240px]',
-      ]"
-    >
-      <!-- Logo -->
-      <div class="h-14 flex items-center justify-between px-4 border-b border-[color:var(--color-border)] flex-shrink-0">
-        <router-link to="/dashboard" class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-md bg-brand-500 flex items-center justify-center flex-shrink-0">
-            <span class="text-white font-bold text-sm tracking-tight">M</span>
-          </div>
-          <div :class="['min-w-0', appStore.sidebarCollapsed && 'lg:hidden']">
-            <div class="text-[16px] font-bold leading-tight tracking-tight text-neutral-900 dark:text-white">
-              MarketAI
+  <div class="min-h-screen flex flex-col bg-[color:var(--color-canvas)] text-[color:var(--color-text-primary)] overflow-x-clip">
+    <!-- ====== 顶部通栏主导航（Cloudflare 官网式全宽顶栏，彻底释放横向空间） ====== -->
+    <header class="sticky top-0 z-30 h-16 bg-[color:var(--color-surface)]/95 backdrop-blur-md border-b border-[color:var(--color-border)]">
+      <div class="max-w-[1360px] mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <!-- 左：几何品牌标识 + 水平主导航 -->
+        <div class="flex items-center gap-7 min-w-0">
+          <router-link to="/dashboard" class="flex items-center gap-2.5 flex-shrink-0 group">
+            <!-- Cloudflare 灵感云脉冲几何徽标 -->
+            <div class="w-8 h-8 rounded-md bg-brand-500 flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+              <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M4 15.5L8.5 11L12 14.5L17.5 8.5L20 11"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <circle cx="17.5" cy="8.5" r="2" fill="currentColor" />
+              </svg>
             </div>
-            <div class="text-[9px] uppercase tracking-[0.18em] text-neutral-400 font-medium leading-tight mt-0.5">
-              Market Cloud
+            <div class="flex items-baseline gap-1.5">
+              <span class="text-[17px] font-bold tracking-[-0.02em] text-neutral-900 dark:text-white">
+                MarketAI
+              </span>
+              <span class="hidden xl:inline-block text-[10px] font-mono uppercase tracking-[0.14em] text-brand-600 dark:text-brand-400 font-semibold">
+                Cloud
+              </span>
             </div>
-          </div>
-        </router-link>
-        <button
-          type="button"
-          class="lg:hidden p-1.5 rounded-lg text-neutral-500 hover:bg-[color:var(--color-surface)] transition-colors"
-          aria-label="关闭导航"
-          @click="mobileMenuOpen = false"
-        >
-          <XMarkIcon class="w-5 h-5" />
-        </button>
-      </div>
+          </router-link>
 
-      <!-- 导航区 -->
-      <nav class="flex-1 overflow-y-auto py-4 px-3 space-y-5">
-        <!-- 1. 工作区 -->
-        <div>
-          <div
-            :class="[
-              'px-2.5 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-400 font-semibold',
-              appStore.sidebarCollapsed && 'lg:hidden',
-            ]"
-          >
-            工作区
-          </div>
-          <div class="space-y-0.5">
+          <div class="hidden lg:block w-px h-5 bg-[color:var(--color-border)]" />
+
+          <!-- 主导航水平条（lg+ 展示，避免 768px 窄屏与右侧工具栏重叠） -->
+          <nav class="hidden lg:flex items-center gap-1 h-16" aria-label="主导航">
             <router-link
-              v-for="item in workspaceNav"
+              v-for="item in topNav"
               :key="item.path"
               :to="item.path"
-              :title="appStore.sidebarCollapsed ? item.label : undefined"
               :class="[
-                'group relative flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm transition-colors',
+                'relative inline-flex items-center h-full px-3 text-[13.5px] font-medium transition-colors whitespace-nowrap',
                 isActive(item)
-                  ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-400 font-semibold'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-muted)] hover:text-neutral-900 dark:hover:text-white',
+                  ? 'text-neutral-900 dark:text-white font-semibold'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white',
               ]"
             >
-              <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
-              <span :class="['truncate', appStore.sidebarCollapsed && 'lg:hidden']">{{ item.label }}</span>
+              <span>{{ item.label }}</span>
+              <span
+                v-if="isActive(item)"
+                class="absolute bottom-0 inset-x-2 h-[2.5px] bg-brand-500 rounded-t-sm"
+              />
             </router-link>
-          </div>
+          </nav>
         </div>
 
-        <!-- 2. 当前项目分析流（进入具体项目时出现） -->
-        <div v-if="projectNav.length">
-          <div
-            :class="[
-              'px-2.5 mb-1 text-[10px] uppercase tracking-wider text-neutral-400 font-semibold',
-              appStore.sidebarCollapsed && 'lg:hidden',
-            ]"
-          >
-            当前项目
-          </div>
-          <div
-            v-if="projectStore.currentProject"
-            :class="[
-              'px-2.5 mb-2 text-xs text-brand-600 dark:text-brand-400 truncate font-medium',
-              appStore.sidebarCollapsed && 'lg:hidden',
-            ]"
-            :title="projectStore.currentProject.name"
-          >
-            {{ projectStore.currentProject.name }}
-          </div>
-          <div class="space-y-0.5">
-            <router-link
-              v-for="item in projectNav"
-              :key="item.path"
-              :to="item.path"
-              :title="appStore.sidebarCollapsed ? item.label : undefined"
-              :class="[
-                'group relative flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm transition-colors',
-                isProjectNavActive(item.path)
-                  ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-400 font-semibold'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-muted)] hover:text-neutral-900 dark:hover:text-white',
-              ]"
-            >
-              <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
-              <span :class="['truncate', appStore.sidebarCollapsed && 'lg:hidden']">{{ item.label }}</span>
-            </router-link>
-          </div>
-        </div>
-
-        <!-- 3. 管理与设置 -->
-        <div>
-          <div
-            :class="[
-              'px-2.5 mb-1.5 text-[10px] uppercase tracking-wider text-neutral-400 font-semibold',
-              appStore.sidebarCollapsed && 'lg:hidden',
-            ]"
-          >
-            管理与设置
-          </div>
-          <div class="space-y-0.5">
-            <router-link
-              v-for="item in systemNav"
-              :key="item.path"
-              :to="item.path"
-              :title="appStore.sidebarCollapsed ? item.label : undefined"
-              :class="[
-                'group relative flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm transition-colors',
-                isActive(item)
-                  ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-400 font-semibold'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-[color:var(--color-surface-muted)] hover:text-neutral-900 dark:hover:text-white',
-              ]"
-            >
-              <component :is="item.icon" class="w-[18px] h-[18px] flex-shrink-0" />
-              <span :class="['truncate', appStore.sidebarCollapsed && 'lg:hidden']">{{ item.label }}</span>
-            </router-link>
-          </div>
-        </div>
-      </nav>
-
-      <!-- 底部: 桌面端折叠按钮 -->
-      <div class="hidden lg:flex border-t border-[color:var(--color-border)] p-2 items-center">
-        <button
-          type="button"
-          class="flex-1 inline-flex items-center justify-center gap-2 h-9 rounded-lg text-xs text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-[color:var(--color-surface)] dark:hover:bg-neutral-800 transition-colors"
-          :title="appStore.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-          @click="toggleSidebar"
-        >
-          <ChevronDoubleRightIcon v-if="appStore.sidebarCollapsed" class="w-4 h-4" />
-          <template v-else>
-            <ChevronLeftIcon class="w-4 h-4" />
-            <span>收起侧栏</span>
-          </template>
-        </button>
-      </div>
-    </aside>
-
-    <!-- ====== 主内容区 ====== -->
-    <div
-      :class="[
-        'flex-1 flex flex-col min-h-screen min-w-0 transition-[margin] duration-200 ease-out',
-        appStore.sidebarCollapsed ? 'lg:ml-[68px]' : 'lg:ml-[240px]',
-      ]"
-    >
-      <!-- 顶部 Header -->
-      <header class="h-14 sticky top-0 z-20 bg-[color:var(--color-surface)] border-b border-[color:var(--color-border)] px-4 sm:px-6 flex items-center justify-between gap-3">
-        <!-- 左: 移动菜单触发器 + 面包屑 -->
-        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <!-- 右：全局新建按钮 + 主题 + 团队 + 用户 -->
+        <div class="flex items-center gap-2 flex-shrink-0">
           <button
+            v-if="canEditContent"
             type="button"
-            class="lg:hidden p-1.5 -ml-1 rounded-lg text-neutral-500 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-colors"
-            aria-label="打开导航"
-            @click="mobileMenuOpen = true"
+            class="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold transition-colors"
+            @click="goCreateProject"
           >
-            <Bars3Icon class="w-5 h-5" />
+            <PlusIcon class="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>新建项目</span>
           </button>
-          <Breadcrumb class="min-w-0" />
-        </div>
 
-        <!-- 右: 工具栏（仅保留有真实功能的控件） -->
-        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <div class="hidden sm:block w-px h-5 bg-[color:var(--color-border)] mx-0.5" />
+
           <ThemeToggle />
 
-          <div class="w-px h-5 bg-[color:var(--color-border)] mx-1 hidden sm:block" />
-
-          <!-- 团队切换 -->
           <TeamSwitcher />
-
-          <div class="w-px h-5 bg-[color:var(--color-border)] mx-1" />
 
           <!-- 用户菜单 -->
           <Menu as="div" class="relative">
-            <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-neutral-800 transition-colors">
+            <MenuButton class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md hover:bg-[color:var(--color-surface-muted)] transition-colors">
               <div class="w-7 h-7 rounded-md bg-neutral-900 dark:bg-brand-500 flex items-center justify-center text-white text-xs font-semibold">
                 {{ userInitial }}
               </div>
-              <span class="text-sm text-neutral-700 dark:text-neutral-200 hidden sm:block max-w-[100px] truncate">
+              <span class="text-xs font-medium text-neutral-700 dark:text-neutral-200 hidden lg:block max-w-[90px] truncate">
                 {{ userStore.userInfo?.nickname || '用户' }}
               </span>
             </MenuButton>
@@ -351,9 +180,9 @@ function toggleSidebar() {
               leave-from-class="transform scale-100 opacity-100"
               leave-to-class="transform scale-95 opacity-0"
             >
-              <MenuItems class="absolute right-0 mt-2 w-56 bg-[color:var(--color-surface-elevated)] rounded-xl shadow-overlay border border-[color:var(--color-border)] py-1.5 px-1.5 focus:outline-none origin-top-right z-50">
+              <MenuItems class="absolute right-0 mt-2 w-56 bg-[color:var(--color-surface-elevated)] rounded-lg shadow-overlay border border-[color:var(--color-border)] py-1.5 px-1.5 focus:outline-none origin-top-right z-50">
                 <div class="px-2.5 py-2 border-b border-[color:var(--color-border)] mb-1">
-                  <p class="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                  <p class="text-sm font-semibold text-neutral-900 dark:text-white truncate">
                     {{ userStore.userInfo?.nickname || '用户' }}
                   </p>
                   <p class="text-xs text-neutral-500 truncate mt-0.5">
@@ -364,12 +193,12 @@ function toggleSidebar() {
                   <button
                     type="button"
                     :class="[
-                      'w-full flex items-center gap-2 px-2.5 py-2 text-sm rounded-lg transition-colors',
+                      'w-full flex items-center gap-2 px-2.5 py-2 text-xs font-medium rounded-md transition-colors',
                       active
-                        ? 'bg-[color:var(--color-surface-muted)] dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100'
+                        ? 'bg-[color:var(--color-surface-muted)] text-neutral-900 dark:text-white'
                         : 'text-neutral-700 dark:text-neutral-300',
                     ]"
-                    @click="goTeamSettings"
+                    @click="router.push('/team/settings')"
                   >
                     <UsersIcon class="w-4 h-4" />团队设置
                   </button>
@@ -378,12 +207,12 @@ function toggleSidebar() {
                   <button
                     type="button"
                     :class="[
-                      'w-full flex items-center gap-2 px-2.5 py-2 text-sm rounded-lg transition-colors',
+                      'w-full flex items-center gap-2 px-2.5 py-2 text-xs font-medium rounded-md transition-colors',
                       active
-                        ? 'bg-[color:var(--color-surface-muted)] dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100'
+                        ? 'bg-[color:var(--color-surface-muted)] text-neutral-900 dark:text-white'
                         : 'text-neutral-700 dark:text-neutral-300',
                     ]"
-                    @click="goDataSources"
+                    @click="router.push('/settings/datasources')"
                   >
                     <CircleStackIcon class="w-4 h-4" />数据源管理
                   </button>
@@ -393,9 +222,9 @@ function toggleSidebar() {
                   <button
                     type="button"
                     :class="[
-                      'w-full flex items-center gap-2 px-2.5 py-2 text-sm rounded-lg transition-colors',
+                      'w-full flex items-center gap-2 px-2.5 py-2 text-xs font-medium rounded-md transition-colors',
                       active
-                        ? 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400'
+                        ? 'bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-400'
                         : 'text-neutral-700 dark:text-neutral-300',
                     ]"
                     @click="handleLogout"
@@ -406,20 +235,68 @@ function toggleSidebar() {
               </MenuItems>
             </transition>
           </Menu>
+
+          <!-- 移动端 / 窄屏导航展开按钮 -->
+          <button
+            type="button"
+            class="lg:hidden p-2 rounded-md text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+            aria-label="打开导航"
+            @click="mobileMenuOpen = !mobileMenuOpen"
+          >
+            <XMarkIcon v-if="mobileMenuOpen" class="w-5 h-5" />
+            <Bars3Icon v-else class="w-5 h-5" />
+          </button>
         </div>
-      </header>
+      </div>
 
-      <!-- 项目模块快捷子导航栏（仅项目详情及子页显示） -->
-      <ProjectSubNav v-if="isInProject" />
+      <!-- 移动端下拉导航栏 -->
+      <transition
+        enter-active-class="transition duration-150 ease-out"
+        enter-from-class="opacity-0 -translate-y-2"
+        enter-to-class="opacity-100 translate-y-0"
+        leave-active-class="transition duration-100 ease-in"
+        leave-from-class="opacity-100 translate-y-0"
+        leave-to-class="opacity-0 -translate-y-2"
+      >
+        <div
+          v-if="mobileMenuOpen"
+          class="lg:hidden bg-white dark:bg-[#141414] border-b border-[color:var(--color-border)] px-4 py-3 space-y-1 shadow-overlay"
+        >
+          <router-link
+            v-for="item in topNav"
+            :key="item.path"
+            :to="item.path"
+            :class="[
+              'block px-3 py-2 rounded-md text-sm font-medium transition-colors',
+              isActive(item)
+                ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-400 font-semibold'
+                : 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)]',
+            ]"
+          >
+            {{ item.label }}
+          </router-link>
+          <button
+            v-if="canEditContent"
+            type="button"
+            class="w-full mt-2 flex items-center justify-center gap-1.5 h-9 rounded-md bg-brand-500 text-white text-sm font-semibold"
+            @click="goCreateProject"
+          >
+            <PlusIcon class="w-4 h-4" />新建项目
+          </button>
+        </div>
+      </transition>
+    </header>
 
-      <!-- 页面内容 -->
-      <main class="flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-7 min-w-0">
-        <router-view v-slot="{ Component, route: r }">
-          <transition name="page" mode="out-in">
-            <component :is="Component" :key="r.fullPath" />
-          </transition>
-        </router-view>
-      </main>
-    </div>
+    <!-- 项目上下文吸顶工作流导航条（仅项目详情与分析子页显示） -->
+    <ProjectSubNav v-if="isInProject" />
+
+    <!-- ====== 主内容区 ====== -->
+    <main :class="['flex-1 w-full min-w-0', !isFullBleedPage && 'px-4 py-6 sm:px-6 lg:px-8 lg:py-8']">
+      <router-view v-slot="{ Component, route: r }">
+        <transition name="page" mode="out-in">
+          <component :is="Component" :key="r.fullPath" />
+        </transition>
+      </router-view>
+    </main>
   </div>
 </template>
