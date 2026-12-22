@@ -71,7 +71,7 @@ onMounted(() => {
 <template>
   <div
     v-if="projectId"
-    class="sticky top-14 z-10 bg-[color:var(--color-surface)]/95 backdrop-blur-md border-b border-[color:var(--color-border)]"
+    class="sticky top-14 z-10 bg-[color:var(--color-surface)] border-b border-[color:var(--color-border)]"
   >
     <div class="px-4 sm:px-6 lg:px-8">
       <div class="max-w-[1400px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 sm:py-0 sm:h-12">

@@ -1,95 +1,92 @@
-/* Inter + Plus Jakarta Sans — 现代 SaaS 几何无衬线字体 */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+/* Inter — 干净利落的工程级无衬线字体（对齐 Cloudflare 官网排版） */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* ============================================================
-   设计 token — CSS 变量层
-   浅色模式 & 暗色模式(.dark)
+   设计 token — Cloudflare 极简工程风
+   纯白高对比浅色为主，碳黑纯中性暗色为辅
    ============================================================ */
 @layer base {
   :root {
-    /* 表面色阶：清爽冷白 Mist + Slate */
-    --color-canvas: #f5f7fb;
+    --color-canvas: #fafafa;
     --color-surface: #ffffff;
-    --color-surface-muted: #eef2f8;
-    --color-surface-mid: #e4ebf5;
+    --color-surface-muted: #f4f4f5;
+    --color-surface-mid: #ececef;
     --color-surface-elevated: #ffffff;
-    --color-border: #e2e8f0;
-    --color-border-strong: #cbd5e1;
+    --color-border: #e4e4e7;
+    --color-border-strong: #d4d4d8;
 
-    /* 文本色阶 */
-    --color-text-primary: #0f172a;
-    --color-text-secondary: #475569;
-    --color-text-tertiary: #64748b;
-    --color-text-disabled: #94a3b8;
+    --color-text-primary: #111111;
+    --color-text-secondary: #52525b;
+    --color-text-tertiary: #71717a;
+    --color-text-disabled: #a1a1aa;
 
-    /* 品牌色：现代靛蓝 */
-    --color-brand: #4f46e5;
-    --color-brand-hover: #4338ca;
-    --color-brand-soft: #eef2ff;
+    --color-brand: #f6821f;
+    --color-brand-hover: #e06706;
+    --color-brand-soft: #fff7ed;
 
-    /* ====== Element Plus 主题色覆盖 ====== */
-    --el-color-primary: #4f46e5;
-    --el-color-primary-light-3: #818cf8;
-    --el-color-primary-light-5: #a5b4fc;
-    --el-color-primary-light-7: #c7d2fe;
-    --el-color-primary-light-8: #e0e7ff;
-    --el-color-primary-light-9: #eef2ff;
-    --el-color-primary-dark-2: #4338ca;
+    /* Element Plus 覆盖 */
+    --el-color-primary: #f6821f;
+    --el-color-primary-light-3: #fb923c;
+    --el-color-primary-light-5: #fdba74;
+    --el-color-primary-light-7: #fed7aa;
+    --el-color-primary-light-8: #ffedd5;
+    --el-color-primary-light-9: #fff7ed;
+    --el-color-primary-dark-2: #e06706;
 
-    --el-color-success: #10b981;
-    --el-color-warning: #f59e0b;
-    --el-color-danger: #ef4444;
-    --el-color-error: #ef4444;
-    --el-color-info: #64748b;
+    --el-color-success: #059669;
+    --el-color-warning: #d97706;
+    --el-color-danger: #dc2626;
+    --el-color-error: #dc2626;
+    --el-color-info: #71717a;
 
-    --el-border-radius-base: 10px;
-    --el-border-radius-small: 8px;
+    --el-border-radius-base: 6px;
+    --el-border-radius-small: 4px;
     --el-border-radius-round: 9999px;
 
     --el-font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   }
 
   .dark {
-    /* 暗色：深邃午夜蓝黑 Obsidian + Slate */
-    --color-canvas: #0b101b;
-    --color-surface: #111827;
-    --color-surface-muted: #0e1422;
-    --color-surface-mid: #1a2438;
-    --color-surface-elevated: #151e30;
-    --color-border: rgba(148, 163, 184, 0.14);
-    --color-border-strong: rgba(148, 163, 184, 0.25);
+    /* 纯正中性碳黑（无紫/无蓝/无棕偏色） */
+    --color-canvas: #0c0c0c;
+    --color-surface: #141414;
+    --color-surface-muted: #101010;
+    --color-surface-mid: #1d1d1f;
+    --color-surface-elevated: #1a1a1c;
+    --color-border: #262629;
+    --color-border-strong: #3a3a40;
 
-    --color-text-primary: #f8fafc;
-    --color-text-secondary: #cbd5e1;
-    --color-text-tertiary: #94a3b8;
-    --color-text-disabled: #64748b;
+    --color-text-primary: #f5f5f5;
+    --color-text-secondary: #b4b4bc;
+    --color-text-tertiary: #84848e;
+    --color-text-disabled: #52525b;
 
-    --color-brand: #818cf8;
-    --color-brand-hover: #a5b4fc;
-    --color-brand-soft: rgba(99, 102, 241, 0.18);
+    --color-brand: #f6821f;
+    --color-brand-hover: #fb923c;
+    --color-brand-soft: rgba(246, 130, 31, 0.14);
 
-    /* ====== Element Plus 暗色覆盖 ====== */
-    --el-bg-color: #111827;
-    --el-bg-color-page: #0b101b;
-    --el-bg-color-overlay: #151e30;
-    --el-text-color-primary: #f8fafc;
-    --el-text-color-regular: #cbd5e1;
-    --el-text-color-secondary: #94a3b8;
-    --el-text-color-placeholder: #64748b;
-    --el-text-color-disabled: #475569;
-    --el-border-color: rgba(148, 163, 184, 0.16);
-    --el-border-color-light: rgba(148, 163, 184, 0.14);
-    --el-border-color-lighter: rgba(148, 163, 184, 0.10);
-    --el-border-color-extra-light: rgba(148, 163, 184, 0.08);
-    --el-fill-color: #1e293b;
-    --el-fill-color-light: #1a2438;
-    --el-fill-color-lighter: #151e30;
-    --el-fill-color-blank: #111827;
-    --el-mask-color: rgba(2, 6, 23, 0.7);
+    /* Element Plus 暗色覆盖 */
+    --el-bg-color: #141414;
+    --el-bg-color-page: #0c0c0c;
+    --el-bg-color-overlay: #1a1a1c;
+    --el-text-color-primary: #f5f5f5;
+    --el-text-color-regular: #b4b4bc;
+    --el-text-color-secondary: #84848e;
+    --el-text-color-placeholder: #63636c;
+    --el-text-color-disabled: #52525b;
+    --el-border-color: #262629;
+    --el-border-color-light: #262629;
+    --el-border-color-lighter: #1f1f22;
+    --el-border-color-extra-light: #1a1a1c;
+    --el-fill-color: #262629;
+    --el-fill-color-light: #1d1d1f;
+    --el-fill-color-lighter: #18181a;
+    --el-fill-color-blank: #141414;
+    --el-mask-color: rgba(0, 0, 0, 0.65);
   }
 
   html {
@@ -98,22 +95,11 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    font-feature-settings: 'cv11', 'ss01', 'ss03';
   }
 
   body {
     background-color: var(--color-canvas);
-    background-image:
-      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(79, 70, 229, 0.06), transparent 65%);
-    background-attachment: fixed;
     color: var(--color-text-primary);
-    transition: background-color 200ms ease-out, color 200ms ease-out;
-  }
-
-  .dark body {
-    background-image:
-      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(99, 102, 241, 0.14), transparent 65%),
-      radial-gradient(ellipse 50% 40% at 95% 15%, rgba(14, 165, 233, 0.07), transparent 60%);
   }
 
   input,
@@ -134,7 +120,7 @@
   }
 
   ::selection {
-    background-color: rgba(79, 70, 229, 0.24);
+    background-color: rgba(246, 130, 31, 0.22);
     color: inherit;
   }
 
@@ -163,60 +149,59 @@
 }
 
 /* ============================================================
-   组件层 — 设计系统级 utility
+   组件层 — 扁平利落 1px 边框体系
    ============================================================ */
 @layer components {
   .ds-card {
-    @apply bg-white dark:bg-[color:var(--color-surface)] rounded-xl border border-[color:var(--color-border)] shadow-card
-           dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)];
+    @apply bg-[color:var(--color-surface)] rounded-lg border border-[color:var(--color-border)];
   }
   .ds-card-hover {
-    @apply transition-all duration-200 ease-out hover:shadow-card-hover hover:-translate-y-0.5 hover:border-brand-300 dark:hover:border-brand-500/40;
+    @apply transition-colors duration-150 hover:border-brand-500/70;
   }
 
   .ds-input {
-    @apply w-full px-3.5 py-2.5 rounded-lg border border-[color:var(--color-border)]
-           bg-white dark:bg-[color:var(--color-surface-muted)]
-           text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400
-           transition-all duration-150
+    @apply w-full px-3 py-2 rounded-md border border-[color:var(--color-border-strong)]
+           bg-[color:var(--color-surface)]
+           text-sm text-[color:var(--color-text-primary)] placeholder:text-neutral-400
+           transition-colors duration-150
            focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20;
   }
 
   .ds-btn {
-    @apply inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium
-           transition-all duration-150 ease-out select-none active:scale-[0.98]
+    @apply inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md text-sm font-medium
+           transition-colors duration-150 select-none
            disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .ds-btn-primary {
-    @apply ds-btn bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-sm hover:shadow-glow;
+    @apply ds-btn bg-brand-500 text-white hover:bg-brand-600;
   }
   .ds-btn-secondary {
-    @apply ds-btn bg-white dark:bg-[color:var(--color-surface-mid)]
-           border border-[color:var(--color-border)]
-           text-neutral-700 dark:text-neutral-200
-           hover:bg-neutral-50 dark:hover:bg-[color:var(--color-surface-elevated)]
-           hover:border-[color:var(--color-border-strong)];
+    @apply ds-btn bg-[color:var(--color-surface)]
+           border border-[color:var(--color-border-strong)]
+           text-[color:var(--color-text-primary)]
+           hover:bg-[color:var(--color-surface-muted)]
+           hover:border-neutral-400 dark:hover:border-neutral-500;
   }
   .ds-btn-ghost {
     @apply ds-btn text-neutral-600 dark:text-neutral-300
-           hover:bg-neutral-100 dark:hover:bg-white/5;
+           hover:bg-[color:var(--color-surface-muted)] hover:text-neutral-900 dark:hover:text-white;
   }
   .ds-btn-danger {
-    @apply ds-btn bg-red-500 text-white hover:bg-red-600 active:bg-red-700;
+    @apply ds-btn bg-red-600 text-white hover:bg-red-700;
   }
 
   .ds-badge {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset;
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium ring-1 ring-inset;
   }
-  .ds-badge-brand    { @apply ds-badge bg-brand-50 text-brand-700 ring-brand-500/20 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-400/25; }
+  .ds-badge-brand    { @apply ds-badge bg-brand-50 text-brand-700 ring-brand-500/25 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-500/30; }
   .ds-badge-success  { @apply ds-badge bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/25; }
-  .ds-badge-warning  { @apply ds-badge bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25; }
+  .ds-badge-warning  { @apply ds-badge bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/25; }
   .ds-badge-danger   { @apply ds-badge bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-400/25; }
-  .ds-badge-neutral  { @apply ds-badge bg-neutral-100 text-neutral-700 ring-neutral-500/15 dark:bg-white/5 dark:text-neutral-300 dark:ring-white/10; }
+  .ds-badge-neutral  { @apply ds-badge bg-neutral-100 text-neutral-700 ring-neutral-500/15 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700; }
 
   .ds-skeleton {
-    @apply rounded-md bg-gradient-to-r from-neutral-100 via-neutral-200 to-neutral-100
-           dark:from-neutral-800/80 dark:via-neutral-700/80 dark:to-neutral-800/80
+    @apply rounded bg-gradient-to-r from-neutral-100 via-neutral-200 to-neutral-100
+           dark:from-neutral-800 dark:via-neutral-700 dark:to-neutral-800
            bg-[length:200%_100%] animate-shimmer;
   }
 }
@@ -225,27 +210,27 @@
    Element Plus 视觉微调
    ============================================================ */
 .el-message {
-  border-radius: 12px !important;
-  box-shadow: 0 12px 32px -6px rgba(15, 23, 42, 0.16), 0 4px 10px -2px rgba(15, 23, 42, 0.08) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.12) !important;
 }
 .el-notification {
-  border-radius: 14px !important;
-  box-shadow: 0 20px 48px -12px rgba(15, 23, 42, 0.24), 0 8px 16px -4px rgba(15, 23, 42, 0.10) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.16) !important;
 }
 .el-dialog {
-  border-radius: 16px !important;
+  border-radius: 10px !important;
   overflow: hidden;
 }
 .el-dialog__header {
   margin-right: 0 !important;
-  padding: 20px 24px !important;
+  padding: 18px 24px !important;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .el-dialog__body {
   padding: 20px 24px !important;
 }
 .el-dialog__footer {
-  padding: 16px 24px !important;
+  padding: 14px 24px !important;
   border-top: 1px solid var(--el-border-color-lighter);
 }
 .el-button {
@@ -254,7 +239,7 @@
 .el-input__wrapper,
 .el-textarea__inner,
 .el-select__wrapper {
-  border-radius: 10px !important;
+  border-radius: 6px !important;
   box-shadow: 0 0 0 1px var(--el-border-color) inset !important;
   transition: box-shadow 150ms ease-out !important;
 }
@@ -266,34 +251,27 @@
 .el-input__wrapper.is-focus,
 .el-textarea__inner:focus,
 .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 1px var(--el-color-primary) inset, 0 0 0 3px rgba(79, 70, 229, 0.18) !important;
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset, 0 0 0 3px rgba(246, 130, 31, 0.18) !important;
 }
 .el-card {
-  border-radius: 14px !important;
+  border-radius: 8px !important;
 }
 .el-tag {
-  border-radius: 6px !important;
+  border-radius: 4px !important;
 }
 
-/* ============================================================
-   页面切换过渡
-   ============================================================ */
 .page-enter-active,
 .page-leave-active {
-  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  transition: opacity 140ms ease-out;
 }
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
+.page-enter-from,
 .page-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
 }
 
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 160ms ease-out;
+  transition: opacity 140ms ease-out;
 }
 .fade-enter-from,
 .fade-leave-to {

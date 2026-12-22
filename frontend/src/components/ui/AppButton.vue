@@ -23,22 +23,22 @@ const sizeCls = computed(() => {
   switch (props.size) {
     case 'sm': return 'h-8 px-3 text-xs'
     case 'lg': return 'h-10 px-5 text-sm'
-    default:   return 'h-9 px-3.5 text-sm'
+    default:   return 'h-9 px-4 text-sm'
   }
 })
 
+// Cloudflare 官网风格按钮：实心标志橙主按钮 + 利落黑白描边次按钮，零多余光晕
 const variantCls = computed(() => {
   switch (props.variant) {
     case 'primary':
-      return 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-sm hover:shadow-glow'
     case 'gradient':
-      return 'bg-brand-gradient text-white shadow-sm hover:shadow-glow hover:brightness-105'
+      return 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700'
     case 'secondary':
-      return 'bg-[color:var(--color-surface)] dark:bg-white/[0.04] border border-[color:var(--color-border)] text-neutral-700 dark:text-neutral-200 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-white/[0.08] hover:border-[color:var(--color-border-strong)]'
+      return 'bg-[color:var(--color-surface)] border border-[color:var(--color-border-strong)] text-neutral-900 dark:text-neutral-100 hover:bg-[color:var(--color-surface-muted)] hover:border-neutral-400 dark:hover:border-neutral-500'
     case 'ghost':
-      return 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] dark:hover:bg-white/[0.06] hover:text-neutral-900 dark:hover:text-white'
+      return 'text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] hover:text-neutral-900 dark:hover:text-white'
     case 'danger':
-      return 'bg-red-600 text-white hover:bg-red-700 active:bg-red-800 shadow-sm'
+      return 'bg-red-600 text-white hover:bg-red-700 active:bg-red-800'
   }
 })
 </script>
@@ -48,10 +48,10 @@ const variantCls = computed(() => {
     :type="type"
     :disabled="disabled || loading"
     :class="[
-      'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium select-none active:scale-[0.98]',
+      'inline-flex items-center justify-center gap-1.5 rounded-md font-medium select-none',
       'focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--color-surface)]',
-      'transition-all duration-150 ease-out',
-      'disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none disabled:active:scale-100',
+      'transition-colors duration-150',
+      'disabled:opacity-50 disabled:cursor-not-allowed',
       block && 'w-full',
       sizeCls,
       variantCls,

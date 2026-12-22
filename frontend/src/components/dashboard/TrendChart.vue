@@ -12,12 +12,12 @@ const props = defineProps<{
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 
-// 新设计系统色 — 与 brand(Indigo)/accent(Cyan)/warning(Amber) 对齐（均为 6 位 hex，支持拼接透明度）
+// Cloudflare Analytics 标志色：标志橙 + 工程蓝 + 翡翠绿
 const COLORS: Record<string, string> = {
-  '搜索热度': '#6366F1', // brand-500 indigo
-  '社媒讨论': '#06B6D4', // accent-500 cyan
-  '情感值':   '#F59E0B', // amber-500
-  '情感值（代理）': '#F59E0B',
+  '搜索热度': '#F6821F', // Cloudflare Orange
+  '社媒讨论': '#0051C3', // Cloudflare Cobalt Blue
+  '情感值':   '#10B981', // Emerald
+  '情感值（代理）': '#10B981',
 }
 
 function seriesColor(name: string): string {
@@ -35,11 +35,11 @@ function isDark() {
 function buildOption(): EChartsCoreOption {
   const showZoom = props.timeRange !== '7d'
   const dark = isDark()
-  const axisColor = dark ? '#94A3B8' : '#64748B'
-  const splitColor = dark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(15, 23, 42, 0.06)'
-  const borderColor = dark ? 'rgba(148, 163, 184, 0.16)' : '#E2E8F0'
-  const bgColor = dark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.96)'
-  const textColor = dark ? '#F8FAFC' : '#0F172A'
+  const axisColor = dark ? '#84848E' : '#71717A'
+  const splitColor = dark ? '#262629' : '#ECECEF'
+  const borderColor = dark ? '#262629' : '#E4E4E7'
+  const bgColor = dark ? 'rgba(20, 20, 20, 0.96)' : 'rgba(255, 255, 255, 0.98)'
+  const textColor = dark ? '#F5F5F5' : '#111111'
 
   return {
     backgroundColor: 'transparent',

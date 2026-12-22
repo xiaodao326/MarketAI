@@ -19,7 +19,7 @@ const paddingClass = computed(() => {
   switch (props.padding) {
     case 'none': return ''
     case 'sm':   return 'p-4'
-    case 'lg':   return 'p-6 sm:p-7'
+    case 'lg':   return 'p-6'
     default:     return 'p-5'
   }
 })
@@ -29,15 +29,14 @@ const paddingClass = computed(() => {
   <component
     :is="as"
     :class="[
-      'relative rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card',
-      'dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]',
-      hoverable && 'transition-[transform,box-shadow,border-color] duration-200 ease-out hover:shadow-card-hover hover:-translate-y-0.5 hover:border-brand-300 dark:hover:border-brand-400/40 cursor-pointer',
+      'relative rounded-lg bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card',
+      hoverable && 'transition-[border-color,box-shadow] duration-150 hover:border-brand-500/70 hover:shadow-card-hover cursor-pointer',
       paddingClass,
     ]"
   >
     <div
       v-if="highlight"
-      class="absolute top-0 inset-x-0 h-0.5 rounded-t-xl bg-brand-gradient"
+      class="absolute top-0 inset-x-0 h-[2px] rounded-t-lg bg-brand-gradient"
     />
     <slot />
   </component>

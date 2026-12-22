@@ -181,10 +181,9 @@ onMounted(() => loadProject())
     <template v-else-if="project">
       <!-- 项目概览头部信息卡 -->
       <AppCard padding="lg" class="relative overflow-hidden">
-        <div class="absolute inset-x-0 top-0 h-[3px] bg-brand-gradient" />
-        <div class="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-brand-500/10 dark:bg-brand-500/15 blur-3xl pointer-events-none" />
+        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand-gradient" />
 
-        <div class="relative flex items-start justify-between gap-4 flex-wrap">
+        <div class="flex items-start justify-between gap-4 flex-wrap">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2.5 flex-wrap mb-2">
               <h1 class="text-[24px] font-bold text-neutral-900 dark:text-white tracking-tight leading-tight">
@@ -339,7 +338,7 @@ onMounted(() => loadProject())
             v-for="m in aiModules"
             :key="m.key"
             type="button"
-            class="group text-left rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-card-hover transition-all flex flex-col"
+            class="group text-left rounded-lg bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5 hover:border-brand-500 transition-colors flex flex-col"
             @click="router.push(m.route)"
           >
             <div class="flex items-center justify-between mb-3.5">
@@ -381,7 +380,7 @@ onMounted(() => loadProject())
             v-for="m in deliveryModules"
             :key="m.key"
             type="button"
-            class="group text-left rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-4 hover:border-brand-300 hover:shadow-card transition-all flex items-center gap-4"
+            class="group text-left rounded-lg bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-4 hover:border-brand-500 transition-colors flex items-center gap-4"
             @click="router.push(m.route)"
           >
             <div :class="['w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0', m.accent]">

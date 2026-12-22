@@ -4,7 +4,7 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 
 const STORAGE_KEY = 'marketai_theme'
 
-const mode = ref<ThemeMode>('system')
+const mode = ref<ThemeMode>('light')
 const isDark = ref(false)
 
 function resolveDark(m: ThemeMode): boolean {
@@ -37,7 +37,7 @@ export function useTheme() {
 
   const init = () => {
     const stored = localStorage.getItem(STORAGE_KEY) as ThemeMode | null
-    mode.value = stored ?? 'system'
+    mode.value = stored ?? 'light'
     applyDark(resolveDark(mode.value))
 
     // 监听系统主题变化(仅 system 模式下生效)
@@ -69,7 +69,7 @@ export function useTheme() {
 /** 在 main.ts 调用,确保首屏无 FOUC */
 export function initTheme() {
   const stored = localStorage.getItem(STORAGE_KEY) as ThemeMode | null
-  const m = stored ?? 'system'
+  const m = stored ?? 'light'
   mode.value = m
   applyDark(resolveDark(m))
 }

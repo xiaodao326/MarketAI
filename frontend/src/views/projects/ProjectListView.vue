@@ -139,36 +139,34 @@ onMounted(() => {
     </PageHeader>
 
     <!-- 工具栏:搜索 + 状态筛选 -->
-    <AppCard padding="sm" class="mb-5">
-      <div class="flex items-center gap-3 flex-wrap">
-        <div class="relative flex-1 min-w-[220px] max-w-md">
-          <MagnifyingGlassIcon class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
-          <input
-            v-model="searchKeyword"
-            type="text"
-            placeholder="搜索项目名称…"
-            class="w-full pl-9 pr-3 py-2 rounded-md bg-[color:var(--color-surface-muted)] border border-transparent hover:border-[color:var(--color-border)] focus:bg-[color:var(--color-surface)] focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15 focus:outline-none text-sm transition-all"
-            @keyup.enter="onSearch"
-          />
-        </div>
-        <div class="inline-flex items-center p-0.5 rounded-md bg-[color:var(--color-surface-muted)] border border-[color:var(--color-border)]">
-          <button
-            v-for="opt in statusOptions"
-            :key="opt.value ?? '_all'"
-            type="button"
-            :class="[
-              'px-3 py-1.5 text-xs font-medium rounded transition-all',
-              statusFilter === opt.value
-                ? 'bg-[color:var(--color-surface)] text-neutral-900 dark:text-neutral-100 shadow-sm'
-                : 'text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200',
-            ]"
-            @click="onStatusChange(opt.value)"
-          >
-            {{ opt.label }}
-          </button>
-        </div>
+    <div class="flex items-center justify-between gap-3 flex-wrap mb-5">
+      <div class="relative flex-1 min-w-[220px] max-w-sm">
+        <MagnifyingGlassIcon class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
+        <input
+          v-model="searchKeyword"
+          type="text"
+          placeholder="搜索项目名称…"
+          class="w-full h-9 pl-9 pr-3 rounded-md bg-[color:var(--color-surface)] border border-[color:var(--color-border-strong)] hover:border-neutral-400 dark:hover:border-neutral-500 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none text-sm transition-colors"
+          @keyup.enter="onSearch"
+        />
       </div>
-    </AppCard>
+      <div class="inline-flex items-center p-0.5 rounded-md bg-[color:var(--color-surface-muted)] border border-[color:var(--color-border)]">
+        <button
+          v-for="opt in statusOptions"
+          :key="opt.value ?? '_all'"
+          type="button"
+          :class="[
+            'px-3 py-1 text-xs font-medium rounded transition-colors',
+            statusFilter === opt.value
+              ? 'bg-[color:var(--color-surface)] text-neutral-900 dark:text-white shadow-card'
+              : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200',
+          ]"
+          @click="onStatusChange(opt.value)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
 
     <!-- 加载态 -->
     <div v-if="projectStore.loading" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

@@ -230,12 +230,11 @@ async function handleActivateProject(project: Project) {
 
     <!-- 主工作区 -->
     <template v-else>
-      <!-- 1. 当前项目分析主流程（清晰的下一步引导） -->
+      <!-- 1. 当前项目分析主流程（Cloudflare 工程风清晰卡片） -->
       <AppCard v-if="activeProject" padding="lg" class="relative overflow-hidden">
-        <div class="absolute inset-x-0 top-0 h-[3px] bg-brand-gradient" />
-        <div class="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-brand-500/10 dark:bg-brand-500/15 blur-3xl pointer-events-none" />
+        <div class="absolute inset-x-0 top-0 h-[2px] bg-brand-gradient" />
 
-        <div class="relative flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[color:var(--color-border)]">
+        <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[color:var(--color-border)]">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2.5 flex-wrap">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-brand-600 dark:text-brand-400">
@@ -302,12 +301,12 @@ async function handleActivateProject(project: Project) {
         </div>
 
         <!-- 4 步有序工作流卡片 -->
-        <div class="relative grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-5">
           <button
             v-for="item in workflowSteps"
             :key="item.suffix"
             type="button"
-            class="group text-left rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface-muted)]/60 dark:bg-white/[0.02] hover:bg-[color:var(--color-surface)] dark:hover:bg-white/[0.05] hover:border-brand-400/60 hover:-translate-y-0.5 hover:shadow-card-hover transition-all duration-200 p-4"
+            class="group text-left rounded-lg border border-[color:var(--color-border)] bg-[color:var(--color-canvas)] hover:bg-[color:var(--color-surface)] hover:border-brand-500 transition-colors duration-150 p-4"
             @click="goToActiveStep(item.suffix)"
           >
             <div class="flex items-center justify-between mb-3">
