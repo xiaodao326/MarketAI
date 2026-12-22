@@ -116,4 +116,29 @@ class CollectorQueueTest {
         verify(redisTemplate).delete(Set.of(
                 "dashboard:107:metrics:7d", "dashboard:107:trend:7d:all"));
     }
+
+    @Test
+    @DisplayName("Redis 不可用时 enqueue 自动降级直写 MySQL，不丢数据")
+    void shouldPersistDirectlyWhenRedisUnavailable() {
+        when(redisTemplate.opsForList()).thenThrow(new RuntimeException("Redis down"));
+
+        com.marketai.backend.ai.datasource.dto.TrendDataPoint point =
+                com.marketai.backend.ai.datasource.dto.TrendDataPoint.builder()
+                        .projectId(1L)
+                        .keyword("AI客服")
+                        .source("baidu_index")
+                        .metricType("search_volume")
+                        .value(new BigDecimal("3500.00"))
+                        .dataDate(java.time.LocalDate.now())
+                        .confidence(new BigDecimal("0.65"))
+                        .build();
+
+        queue.enqueue(point);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<TrendData>> captor = ArgumentCaptor.forClass(List.class);
+        verify(trendDataMapper).insertIgnoreBatch(captor.capture());
+        assertThat(captor.getValue()).hasSize(1);
+        assertThat(captor.getValue().get(0).getKeyword()).isEqualTo("AI客服");
+    }
 }

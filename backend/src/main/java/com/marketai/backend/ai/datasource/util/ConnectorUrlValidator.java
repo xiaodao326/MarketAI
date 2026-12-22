@@ -31,7 +31,7 @@ public final class ConnectorUrlValidator {
             "reddit", Set.of("reddit.com", "www.reddit.com", "oauth.reddit.com", "arctic-shift.photon-reddit.com"),
             "twitter", Set.of("api.twitter.com", "api.x.com"),
             "g2", Set.of("data.g2.com"),
-            "baidu_index", Set.of("index.baidu.com", "top.baidu.com", "suggestion.baidu.com"),
+            "baidu_index", Set.of("index.baidu.com", "www.baidu.com", "top.baidu.com", "suggestion.baidu.com"),
             "weibo", Set.of("weibo.com", "raw.githubusercontent.com"),
             "zhihu", Set.of("www.zhihu.com", "api.zhihu.com", "raw.githubusercontent.com"),
             "app_store", Set.of("itunes.apple.com"),

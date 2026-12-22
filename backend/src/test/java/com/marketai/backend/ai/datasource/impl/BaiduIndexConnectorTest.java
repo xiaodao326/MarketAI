@@ -49,15 +49,23 @@ class BaiduIndexConnectorTest {
     }
 
     @Test
-    @DisplayName("没有 Cookie/Cipher-Text 时返回空降级结果，不再生成模拟数据")
-    void shouldReturnDegradedWhenCredentialsMissing() {
+    @DisplayName("没有 Cookie 时自动回退百度官方公开搜索联想接口 (www.baidu.com/sugrec)")
+    void shouldFallbackToPublicSugrecWhenCredentialsMissing() throws Exception {
+        when(httpUtils.getJson(contains("www.baidu.com/sugrec"), anyMap())).thenReturn(json("""
+                {"q":"AI客服","p":true,"g":[{"q":"AI客服系统"},{"q":"AI客服软件"},{"q":"AI客服价格"}]}
+                """));
+
         ProjectFetchResult result = connector.fetchForProjectResult(
                 project("AI客服"), LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 5), Map.of());
 
-        assertThat(result.getPoints()).isEmpty();
-        assertThat(result.getDegradedUnits()).isEqualTo(1);
-        assertThat(result.getDegradedReason()).contains("未配置");
-        verifyNoInteractions(httpUtils);
+        assertThat(result.getDegradedUnits()).isZero();
+        assertThat(result.getPoints()).hasSize(1);
+        TrendDataPoint p = result.getPoints().get(0);
+        assertThat(p.getSource()).isEqualTo("baidu_index");
+        assertThat(p.getMetricType()).isEqualTo("search_volume");
+        assertThat(p.getValue()).isEqualByComparingTo("1050.00");
+        assertThat(p.getConfidence()).isEqualByComparingTo("0.65");
+        assertThat(p.getRawData()).contains("baidu_sugrec_public").contains("AI客服系统");
     }
 
     @Test
@@ -109,10 +117,12 @@ class BaiduIndexConnectorTest {
     }
 
     @Test
-    @DisplayName("接口返回未登录/限流状态时记为降级，不插入数据")
+    @DisplayName("接口返回未登录且公开联想也不可达时记为降级，不插入数据")
     void shouldDegradeWhenApiRejectsCredentials() throws Exception {
         when(httpUtils.getJson(contains("/api/SearchApi/index"), anyMap()))
                 .thenReturn(json("{\"status\":10000,\"message\":\"not login\"}"));
+        when(httpUtils.getJson(contains("www.baidu.com/sugrec"), anyMap()))
+                .thenThrow(new com.marketai.backend.ai.datasource.util.DataSourceHttpException(-1, "network error"));
 
         ProjectFetchResult result = connector.fetchForProjectResult(
                 project("AI客服"), LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 5),
@@ -123,9 +133,11 @@ class BaiduIndexConnectorTest {
     }
 
     @Test
-    @DisplayName("健康检查缺少凭据时不发请求直接失败")
-    void shouldFailHealthCheckWithoutCredentials() {
-        assertThat(connector.healthCheck(Map.of())).isFalse();
+    @DisplayName("健康检查缺少凭据时校验公开搜索联想接口")
+    void shouldCheckPublicSugrecWithoutCredentials() throws Exception {
+        when(httpUtils.getJson(contains("www.baidu.com/sugrec"), anyMap()))
+                .thenReturn(json("{\"q\":\"AI\",\"g\":[]}"));
+        assertThat(connector.healthCheck(Map.of())).isTrue();
         verify(httpUtils, never()).getJson(contains("/api/SearchApi/index"), anyMap());
     }
 

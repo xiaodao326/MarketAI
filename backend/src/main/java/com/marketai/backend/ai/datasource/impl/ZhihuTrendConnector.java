@@ -137,7 +137,7 @@ public class ZhihuTrendConnector implements DataSourceConnector {
                 JsonNode root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
                 return root.path("data").isArray();
             } catch (DataSourceHttpException e) {
-                if (e.getStatusCode() == 401 && isDefaultZhihuOrigin(config)) {
+                if ((e.getStatusCode() == 401 || e.getStatusCode() == -1) && isDefaultZhihuOrigin(config)) {
                     JsonNode fallback = httpUtils.getJson(
                             PUBLIC_API_HOT_LIST_URL + "?limit=" + resolveLimit(config),
                             buildHeaders(userAgent, resolveCookie(config)));
@@ -174,9 +174,9 @@ public class ZhihuTrendConnector implements DataSourceConnector {
         try {
             root = httpUtils.getJson(url, buildHeaders(userAgent, resolveCookie(config)));
         } catch (DataSourceHttpException e) {
-            if (e.getStatusCode() == 401 && isDefaultZhihuOrigin(config)) {
-                // www.zhihu.com/api/v3 未带登录态返回 401 时，自动切换免登录公开热榜接口 api.zhihu.com
-                log.info("[知乎热榜] 主接口返回 401，自动回退 api.zhihu.com 免登录热榜接口");
+            if ((e.getStatusCode() == 401 || e.getStatusCode() == -1) && isDefaultZhihuOrigin(config)) {
+                // www.zhihu.com/api/v3 未带登录态(401)或握手重置(-1)时，自动切换免登录公开热榜接口 api.zhihu.com
+                log.info("[知乎热榜] 主接口不可用 (HTTP {}), 自动回退 api.zhihu.com 免登录热榜接口", e.getStatusCode());
                 root = httpUtils.getJson(
                         PUBLIC_API_HOT_LIST_URL + "?limit=" + resolveLimit(config),
                         buildHeaders(userAgent, resolveCookie(config)));

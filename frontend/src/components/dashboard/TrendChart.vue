@@ -12,11 +12,20 @@ const props = defineProps<{
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 
-// 新设计系统色 — 与 brand/accent/warning 对齐
+// 新设计系统色 — 与 brand/accent/warning 对齐（均为 6 位 hex，支持拼接透明度）
 const COLORS: Record<string, string> = {
   '搜索热度': '#315F92', // brand-500
   '社媒讨论': '#2563EB', // accent-500
   '情感值':   '#D97706', // amber-600
+  '情感值（代理）': '#D97706',
+}
+
+function seriesColor(name: string): string {
+  return COLORS[name] ?? '#64748B'
+}
+
+function isSentimentSeries(name: string): boolean {
+  return name.startsWith('情感值')
 }
 
 function isDark() {
@@ -98,16 +107,16 @@ function buildOption(): EChartsCoreOption {
       symbolSize: 5,
       showSymbol: false,
       emphasis: { showSymbol: true, scale: 1.5 },
-      itemStyle: { color: COLORS[s.name] ?? '#999' },
+      itemStyle: { color: seriesColor(s.name) },
       lineStyle: {
-        color: COLORS[s.name] ?? '#999',
-        type: s.name === '情感值' ? 'dashed' : 'solid',
+        color: seriesColor(s.name),
+        type: isSentimentSeries(s.name) ? 'dashed' : 'solid',
         width: 2.5,
       },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: (COLORS[s.name] ?? '#999') + '28' },
-          { offset: 1, color: (COLORS[s.name] ?? '#999') + '00' },
+          { offset: 0, color: seriesColor(s.name) + '28' },
+          { offset: 1, color: seriesColor(s.name) + '00' },
         ]),
       },
     })),
@@ -115,7 +124,7 @@ function buildOption(): EChartsCoreOption {
 }
 
 function resize() { chart?.resize() }
-function rerender() { chart?.setOption(buildOption()) }
+function rerender() { chart?.setOption(buildOption(), true) }
 
 watch(() => props.trendData, rerender, { deep: true })
 watch(() => props.timeRange, rerender)
@@ -151,11 +160,11 @@ onUnmounted(() => {
           <svg width="20" height="10" class="flex-shrink-0">
             <line
               x1="0" y1="5" x2="20" y2="5"
-              :stroke="COLORS[s.name] ?? '#999'"
+              :stroke="seriesColor(s.name)"
               stroke-width="2"
-              :stroke-dasharray="s.name === '情感值' ? '3 2' : 'none'"
+              :stroke-dasharray="isSentimentSeries(s.name) ? '3 2' : 'none'"
             />
-            <circle cx="10" cy="5" r="2.5" :fill="COLORS[s.name] ?? '#999'" />
+            <circle cx="10" cy="5" r="2.5" :fill="seriesColor(s.name)" />
           </svg>
           <span class="text-xs text-neutral-600 dark:text-neutral-300">{{ s.name }}</span>
         </div>

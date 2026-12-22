@@ -26,7 +26,7 @@ onMounted(() => {
     projectStore.fetchList({ size: 6 }).catch(() => {})
   }
   if (userStore.isAdmin) {
-    v2get<DataSourceStats>('/stats').then((res) => { sourceStats.value = res }).catch(() => {})
+    v2get<DataSourceStats>('/datasources/stats').then((res) => { sourceStats.value = res }).catch(() => {})
   }
 })
 

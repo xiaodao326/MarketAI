@@ -202,8 +202,30 @@ public class AppStoreReviewConnector implements DataSourceConnector {
     @Override
     public ProjectFetchResult fetchForProjectResult(Project project, LocalDate startDate, LocalDate endDate,
                                                     Map<String, Object> config) {
-        if (project == null || project.getCompetitorApps() == null || project.getCompetitorApps().isEmpty()) {
+        if (project == null) {
             return new ProjectFetchResult(List.of(), 0, null);
+        }
+        if (project.getCompetitorApps() == null || project.getCompetitorApps().isEmpty()) {
+            // 未配置竞品 App ID 时，按项目前 3 个关键词通过 iTunes Search API 采集真实应用评分与评分数
+            if (project.getKeywords() == null || project.getKeywords().isEmpty()) {
+                return new ProjectFetchResult(List.of(), 0, null);
+            }
+            List<TrendDataPoint> kwPoints = new ArrayList<>();
+            int degraded = 0;
+            int count = 0;
+            for (String kw : project.getKeywords()) {
+                if (kw == null || kw.isBlank()) continue;
+                if (count >= 3) break;
+                count++;
+                try {
+                    kwPoints.addAll(fetch(kw, startDate, endDate, config));
+                } catch (RuntimeException e) {
+                    degraded++;
+                    log.warn("[App Store] 关键词检索失败: keyword={}, err={}", kw, e.getMessage());
+                }
+            }
+            return new ProjectFetchResult(kwPoints, degraded,
+                    degraded > 0 ? "部分关键词检索失败" : null);
         }
 
         List<TrendDataPoint> points = new ArrayList<>();

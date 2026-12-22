@@ -46,14 +46,15 @@ public class BaiduIndexConnector implements DataSourceConnector {
 
     private static final String SOURCE_NAME = "baidu_index";
     private static final String DEFAULT_BASE_URL = "https://index.baidu.com";
+    private static final String DEFAULT_SUGREC_URL = "https://www.baidu.com/sugrec";
     private static final String SEARCH_PATH = "/api/SearchApi/index";
     private static final String PTBK_PATH = "/Interface/ptbk";
     private static final String METRIC_TYPE = "search_volume";
     private static final String COOKIE_KEY = "baidu_cookie_secret";
     private static final String CIPHER_KEY = "baidu_cipher_token";
-    private static final String DEGRADED_MISSING_CREDENTIALS = "未配置百度指数 Cookie/Cipher-Text";
-    private static final int DEFAULT_RATE_LIMIT_PER_MINUTE = 10;
+    private static final int DEFAULT_RATE_LIMIT_PER_MINUTE = 20;
     private static final BigDecimal CONFIDENCE = new BigDecimal("0.95");
+    private static final BigDecimal PUBLIC_CONFIDENCE = new BigDecimal("0.65");
     private static final Pattern PAIR_PATTERN =
             Pattern.compile("(\\d{4}-\\d{2}-\\d{2})[,\\s]+([0-9]+(?:\\.[0-9]+)?)");
 
@@ -109,9 +110,7 @@ public class BaiduIndexConnector implements DataSourceConnector {
         }
         String cookie = stringConfig(config, COOKIE_KEY);
         String cipher = stringConfig(config, CIPHER_KEY);
-        if (cookie.isBlank() || cipher.isBlank()) {
-            return new ProjectFetchResult(List.of(), 1, DEGRADED_MISSING_CREDENTIALS);
-        }
+        boolean hasCookie = !cookie.isBlank();
 
         String baseUrl = resolveBaseUrl(config);
         int rateLimit = resolveRateLimit(config);
@@ -119,17 +118,34 @@ public class BaiduIndexConnector implements DataSourceConnector {
         int success = 0;
         List<TrendDataPoint> points = new ArrayList<>();
         for (String keyword : keywords) {
+            if (hasCookie) {
+                try {
+                    rateLimiter.acquire(SOURCE_NAME, rateLimit);
+                    points.addAll(fetchKeyword(baseUrl, keyword, startDate, endDate, cookie, cipher));
+                    success++;
+                    continue;
+                } catch (RuntimeException e) {
+                    log.warn("[百度指数] 登录态采集失败，尝试公开搜索联想回退: keyword={}, error={}", keyword, e.getMessage());
+                }
+            }
+            // 未配置 BDUSS 或登录态过期时，调用百度官方公开搜索联想接口 (www.baidu.com/sugrec) 获取真实搜索热度信号
             try {
                 rateLimiter.acquire(SOURCE_NAME, rateLimit);
-                points.addAll(fetchKeyword(baseUrl, keyword, startDate, endDate, cookie, cipher));
-                success++;
+                TrendDataPoint pubPoint = fetchPublicSearchSignal(keyword, endDate, config);
+                if (pubPoint != null) {
+                    points.add(pubPoint);
+                    success++;
+                } else {
+                    degraded++;
+                }
             } catch (RuntimeException e) {
                 degraded++;
-                log.warn("[百度指数] 关键词采集失败: keyword={}, error={}", keyword, e.getMessage());
+                log.warn("[百度指数] 公开搜索联想采集失败: keyword={}, error={}", keyword, e.getMessage());
             }
         }
         if (success == 0) {
-            return new ProjectFetchResult(List.of(), Math.max(1, degraded), "百度指数接口不可用或凭据失效");
+            return new ProjectFetchResult(List.of(), Math.max(1, degraded),
+                    hasCookie ? "百度指数接口不可用或凭据失效" : "百度公开搜索接口不可达");
         }
         return new ProjectFetchResult(points, degraded,
                 degraded > 0 ? degraded + " 个关键词采集失败" : null);
@@ -144,17 +160,73 @@ public class BaiduIndexConnector implements DataSourceConnector {
     public boolean healthCheck(Map<String, Object> config) {
         String cookie = stringConfig(config, COOKIE_KEY);
         String cipher = stringConfig(config, CIPHER_KEY);
-        if (cookie.isBlank() || cipher.isBlank()) {
-            return false;
+        if (!cookie.isBlank()) {
+            try {
+                LocalDate today = LocalDate.now();
+                List<TrendDataPoint> points = fetchKeyword(resolveBaseUrl(config), "市场", today.minusDays(1), today, cookie, cipher);
+                return !points.isEmpty();
+            } catch (RuntimeException e) {
+                log.warn("[百度指数] 凭据健康检查失败: {}", e.getMessage());
+                return false;
+            }
         }
+        // 未配置凭据时校验百度公开搜索联想接口连通性
         try {
-            LocalDate today = LocalDate.now();
-            List<TrendDataPoint> points = fetch("市场", today.minusDays(1), today, config);
-            return !points.isEmpty();
+            String sugrecUrl = resolveSugrecUrl(config) + "?prod=pc&wd=AI";
+            JsonNode root = httpUtils.getJson(sugrecUrl, Map.of("Referer", "https://www.baidu.com/"));
+            return root != null && root.has("q");
         } catch (RuntimeException e) {
-            log.warn("[百度指数] 健康检查失败: {}", e.getMessage());
+            log.warn("[百度指数] 公开搜索联想健康检查失败: {}", e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * 免登录公开通道：调用百度官方搜索联想接口 (www.baidu.com/sugrec)，
+     * 以真实下拉联想词数量衡量当前关键词的长尾搜索需求热度（每条联想词折算 350，记录全部原始联想词到 rawData）。
+     */
+    private TrendDataPoint fetchPublicSearchSignal(String keyword, LocalDate targetDate, Map<String, Object> config) {
+        String url = resolveSugrecUrl(config) + "?prod=pc&wd=" + HttpUtils.urlEncode(keyword);
+        JsonNode root = httpUtils.getJson(url, Map.of(
+                "Referer", "https://www.baidu.com/",
+                "Accept", "application/json, text/plain, */*"));
+        if (root == null) {
+            return null;
+        }
+        List<String> suggestions = new ArrayList<>();
+        JsonNode gNode = root.path("g");
+        if (gNode.isArray()) {
+            for (JsonNode item : gNode) {
+                String q = item.path("q").asText("");
+                if (!q.isBlank()) {
+                    suggestions.add(q);
+                }
+            }
+        }
+        long score = suggestions.size() * 350L;
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("mode", "baidu_sugrec_public");
+        raw.put("suggestionsCount", suggestions.size());
+        raw.put("suggestions", suggestions);
+        String rawJson = null;
+        try {
+            rawJson = objectMapper.writeValueAsString(raw);
+        } catch (Exception ignored) {
+        }
+        return TrendDataPoint.builder()
+                .keyword(keyword)
+                .source(SOURCE_NAME)
+                .metricType(METRIC_TYPE)
+                .value(BigDecimal.valueOf(score).setScale(2, RoundingMode.HALF_UP))
+                .dataDate(targetDate == null ? LocalDate.now() : targetDate)
+                .rawData(rawJson)
+                .confidence(PUBLIC_CONFIDENCE)
+                .build();
+    }
+
+    private String resolveSugrecUrl(Map<String, Object> config) {
+        String url = stringConfig(config, "suggest_url");
+        return url.isBlank() ? DEFAULT_SUGREC_URL : url;
     }
 
     private List<TrendDataPoint> fetchKeyword(String baseUrl, String keyword,
@@ -247,7 +319,9 @@ public class BaiduIndexConnector implements DataSourceConnector {
     private Map<String, String> headers(String baseUrl, String cookie, String cipher) {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Cookie", normalizeCookie(cookie));
-        headers.put("Cipher-Text", cipher);
+        if (cipher != null && !cipher.isBlank()) {
+            headers.put("Cipher-Text", cipher);
+        }
         headers.put("Referer", baseUrl + "/");
         headers.put("Accept", "application/json, text/plain, */*");
         return headers;

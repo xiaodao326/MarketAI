@@ -44,32 +44,35 @@ async function loadStatus(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
-  if (!cookie.value.trim() || !cipherText.value.trim()) {
-    toast.warning('请同时填写 Cookie 和 Cipher-Text')
+  if (!cookie.value.trim()) {
+    toast.warning('请至少填写百度 Cookie（或 BDUSS 值）')
     return
   }
   loading.value = true
   try {
-    await v2put('/datasources/baidu_index/my', {
-      customConfig: {
-        baidu_cookie_secret: cookie.value.trim(),
-        baidu_cipher_token: cipherText.value.trim(),
-      },
-    })
+    const customConfig: Record<string, string> = {
+      baidu_cookie_secret: cookie.value.trim(),
+    }
+    if (cipherText.value.trim()) {
+      customConfig.baidu_cipher_token = cipherText.value.trim()
+    }
+    await v2put('/datasources/baidu_index/my', { customConfig })
     testing.value = true
     const result = await v2post<TestResult>('/datasources/baidu_index/my/test')
     if (!result.healthy) {
-      toast.error(result.message || '百度指数凭据校验失败，请检查 Cookie/Cipher-Text 是否过期')
+      toast.error(
+        result.message ||
+          '百度指数接口校验未通过（部分账号需同时从 SearchApi/index 请求头复制 Cipher-Text），已保留公开搜索联想采集',
+      )
       return
     }
     configured.value = true
     cookie.value = ''
     cipherText.value = ''
     showForm.value = false
-    toast.success('凭据校验通过，正在采集真实搜索指数')
+    toast.success('凭据校验通过，正在采集真实百度指数曲线')
     await post<string>(`/datasource/collect/${props.projectId}`)
-    // 采集 + 队列落库大约 30–60 秒，稍后自动刷新一次
-    window.setTimeout(() => emit('refresh'), 40000)
+    window.setTimeout(() => emit('refresh'), 4500)
   } catch (e: unknown) {
     toast.error(e instanceof Error ? e.message : '保存或校验失败')
   } finally {
@@ -92,8 +95,8 @@ onMounted(loadStatus)
           接入真实搜索指数（百度指数）
         </p>
         <p class="mt-1 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
-          搜索热度不再使用模拟数据。需要团队所有者提供百度指数登录态：
-          BDUSS Cookie 与 Cipher-Text。凭据由后端 AES 加密保存，接口只回显脱敏值。
+          未配置登录态时，系统会自动通过百度公开搜索联想与多平台公开源采集真实热度；
+          配置百度指数 BDUSS 后可升级为官方精确搜索指数日曲线（后端 AES-256 加密保存）。
         </p>
 
         <div v-if="loadingStatus" class="mt-3 text-xs text-neutral-400">正在检查配置…</div>
@@ -133,33 +136,36 @@ onMounted(loadStatus)
                 >
                   百度指数 <ArrowTopRightOnSquareIcon class="h-3 w-3" />
                 </a>
-                并登录。
+                登录账号，并<strong>在搜索框输入任意词（如「人工智能」）回车进入趋势图页</strong>（首页不会发出指数请求）。
               </li>
-              <li>按 F12 打开开发者工具 → Network，刷新页面，任选一个 <code>index.baidu.com</code> 请求。</li>
-              <li>在 Request Headers 中复制 <code>Cookie</code>（至少包含 <code>BDUSS=...</code>）与 <code>Cipher-Text</code>。</li>
-              <li>粘贴到下方并点击“测试并保存”。Cookie 和 Cipher-Text 会过期，失效后需要重新提交。</li>
+              <li>
+                <strong>获取 BDUSS（最简方式）</strong>：按 F12 → <strong>Application（应用）→ Cookies → <code>https://index.baidu.com</code></strong>，找到名称为 <code>BDUSS</code> 的行，双击复制其 Value 粘贴到左侧即可。
+              </li>
+              <li>
+                <strong>获取 Cipher-Text（可选，若仅 BDUSS 校验失败时补充）</strong>：在趋势图页按 F12 → <strong>Network → Fetch/XHR</strong> → 筛选 <code>SearchApi/index</code> → 刷新页面 → 在该请求的 Request Headers 中复制 <code>Cipher-Text</code>。
+              </li>
             </ol>
 
             <div class="mt-3 grid gap-2 sm:grid-cols-2">
               <label class="block">
-                <span class="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">Cookie</span>
+                <span class="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">BDUSS 或完整 Cookie（必填）</span>
                 <textarea
                   v-model="cookie"
                   rows="3"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="BDUSS=...; 或其他请求头 Cookie"
+                  placeholder="直接粘贴 BDUSS 值，或包含 BDUSS=... 的完整 Cookie"
                   class="mt-1 w-full resize-none rounded-lg border border-neutral-200 bg-white px-2.5 py-2 font-mono text-[11px] text-neutral-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 />
               </label>
               <label class="block">
-                <span class="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">Cipher-Text</span>
+                <span class="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">Cipher-Text（可选）</span>
                 <textarea
                   v-model="cipherText"
                   rows="3"
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="请求头 Cipher-Text 的值"
+                  placeholder="仅在 SearchApi/index 请求头中出现，可先留空"
                   class="mt-1 w-full resize-none rounded-lg border border-neutral-200 bg-white px-2.5 py-2 font-mono text-[11px] text-neutral-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/15 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 />
               </label>

@@ -37,21 +37,30 @@ public class CollectorQueue {
     private final TrendDataMapper trendDataMapper;
 
     public void enqueue(TrendDataPoint point) {
+        if (point == null) {
+            return;
+        }
         try {
             String json = objectMapper.writeValueAsString(point);
             redisTemplate.opsForList().rightPush(QUEUE_KEY, json);
         } catch (Exception e) {
-            log.error("[队列] 入队失败: keyword={}, error={}", point.getKeyword(), e.getMessage(), e);
+            log.warn("[队列] Redis 入队失败, 降级直写 MySQL: keyword={}, error={}", point.getKeyword(), e.getMessage());
+            persistDirectly(List.of(toEntity(point)));
         }
     }
 
-    @Scheduled(fixedDelay = 30_000)
+    @Scheduled(fixedDelay = 5_000)
     public void consume() {
         List<String> batch = new ArrayList<>(BATCH_SIZE);
-        for (int i = 0; i < BATCH_SIZE; i++) {
-            String item = redisTemplate.opsForList().leftPop(QUEUE_KEY);
-            if (item == null) break;
-            batch.add(item);
+        try {
+            for (int i = 0; i < BATCH_SIZE; i++) {
+                String item = redisTemplate.opsForList().leftPop(QUEUE_KEY);
+                if (item == null) break;
+                batch.add(item);
+            }
+        } catch (Exception e) {
+            log.debug("[队列] Redis 不可用, 跳过本次消费轮询: {}", e.getMessage());
+            return;
         }
         if (batch.isEmpty()) return;
 
@@ -61,18 +70,7 @@ public class CollectorQueue {
                 .map(json -> {
                     try {
                         TrendDataPoint p = objectMapper.readValue(json, TrendDataPoint.class);
-                        return TrendData.builder()
-                                .projectId(p.getProjectId())
-                                .keyword(p.getKeyword())
-                                .source(p.getSource())
-                                .sourceId(p.getSourceId())
-                                .metricType(p.getMetricType())
-                                .value(p.getValue())
-                                .dataDate(p.getDataDate())
-                                .rawData(p.getRawData())
-                                .confidence(p.getConfidence())
-                                .createdAt(LocalDateTime.now())
-                                .build();
+                        return toEntity(p);
                     } catch (Exception e) {
                         log.error("[队列] 反序列化失败: {}", e.getMessage());
                         return null;
@@ -81,14 +79,34 @@ public class CollectorQueue {
                 .filter(Objects::nonNull)
                 .toList();
 
-        if (!entities.isEmpty()) {
-            try {
-                trendDataMapper.insertIgnoreBatch(entities);
-                log.info("[队列] 批量写入完成: {} 条趋势数据", entities.size());
-                evictDashboardCaches(entities);
-            } catch (Exception e) {
-                log.error("[队列] 批量写入失败: {}", e.getMessage(), e);
-            }
+        persistDirectly(entities);
+    }
+
+    private TrendData toEntity(TrendDataPoint p) {
+        return TrendData.builder()
+                .projectId(p.getProjectId())
+                .keyword(p.getKeyword())
+                .source(p.getSource())
+                .sourceId(p.getSourceId())
+                .metricType(p.getMetricType())
+                .value(p.getValue())
+                .dataDate(p.getDataDate())
+                .rawData(p.getRawData())
+                .confidence(p.getConfidence())
+                .createdAt(LocalDateTime.now())
+                .build();
+    }
+
+    private void persistDirectly(List<TrendData> entities) {
+        if (entities == null || entities.isEmpty()) {
+            return;
+        }
+        try {
+            trendDataMapper.insertIgnoreBatch(entities);
+            log.info("[队列] 批量写入完成: {} 条趋势数据", entities.size());
+            evictDashboardCaches(entities);
+        } catch (Exception e) {
+            log.error("[队列] 批量写入失败: {}", e.getMessage(), e);
         }
     }
 

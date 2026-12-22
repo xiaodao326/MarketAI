@@ -50,8 +50,8 @@ export function useDataSources() {
     try {
       const [sourceList, statsData, logPage] = await Promise.all([
         v2get<DataSource[]>('/datasources'),
-        v2get<DataSourceStats>('/stats'),
-        v2get<PageResult<SyncLog>>('/sync-logs', { page: 1, size: 50 }),
+        v2get<DataSourceStats>('/datasources/stats'),
+        v2get<PageResult<SyncLog>>('/datasources/sync-logs', { page: 1, size: 50 }),
       ])
       sources.value = sourceList.map(withSchema)
       stats.value = statsData
@@ -112,7 +112,7 @@ export function useDataSources() {
 
   // 拉取同步日志并刷新本地列表
   async function fetchLogs(size = 50): Promise<SyncLog[]> {
-    const page = await v2get<PageResult<SyncLog>>('/sync-logs', { page: 1, size })
+    const page = await v2get<PageResult<SyncLog>>('/datasources/sync-logs', { page: 1, size })
     logs.value = page.records
     return page.records
   }

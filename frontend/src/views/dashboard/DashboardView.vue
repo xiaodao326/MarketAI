@@ -44,11 +44,15 @@ async function handleTriggerCollect() {
   collecting.value = true
   try {
     await collectProjectAll(projectId.value)
-    toast.success('已启动多源爬虫采集，约 5 秒后自动刷新图表')
+    toast.success('已启动多源爬虫并发采集，即将自动刷新图表')
     setTimeout(() => {
       void refresh()
       collecting.value = false
-    }, 5500)
+    }, 3500)
+    // 较慢的外部源（如 Reddit 回退通道）完成后再补刷一次
+    setTimeout(() => {
+      void refresh()
+    }, 12000)
   } catch (e) {
     collecting.value = false
     toast.error((e as Error).message || '触发采集失败')

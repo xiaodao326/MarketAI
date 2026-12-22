@@ -244,7 +244,7 @@ public class CollectorService {
     }
 
     /**
-     * 项目级采集：遍历所有启用的数据源，逐个调用单源采集。保留 v1 手动触发行为。
+     * 项目级采集：并发遍历所有启用的数据源，单个慢源或故障源不阻塞其他快速源落库。
      */
     public void collectForProject(Long projectId) {
         Project project = projectMapper.selectById(projectId);
@@ -257,12 +257,25 @@ public class CollectorService {
         if (sources == null || sources.isEmpty()) {
             return;
         }
+        List<Thread> threads = new ArrayList<>(sources.size());
         for (DataSourceInfo source : sources) {
+            Thread t = Thread.ofVirtual()
+                    .name("collect-p" + projectId + "-" + source.getCode())
+                    .start(() -> {
+                        try {
+                            collectFromSource(source.getCode(), projectId, "manual");
+                        } catch (Exception e) {
+                            log.error("[采集] 数据源异常: source={}, projectId={}", source.getCode(), projectId, e);
+                        }
+                    });
+            threads.add(t);
+        }
+        for (Thread t : threads) {
             try {
-                collectFromSource(source.getCode(), projectId, "manual");
-            } catch (Exception e) {
-                // 单数据源异常不影响其他数据源
-                log.error("[采集] 数据源异常: source={}, projectId={}", source.getCode(), projectId, e);
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             }
         }
     }
