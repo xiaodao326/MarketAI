@@ -43,7 +43,7 @@ function buildOption(): EChartsCoreOption {
 
   return {
     backgroundColor: 'transparent',
-    grid: { top: 30, right: 30, bottom: showZoom ? 62 : 30, left: 50 },
+    grid: { top: 30, right: 48, bottom: showZoom ? 62 : 30, left: 54 },
     xAxis: {
       type: 'category',
       data: props.trendData.dates,

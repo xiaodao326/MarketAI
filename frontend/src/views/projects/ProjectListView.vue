@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useProjectStore } from '@/stores/project'
+import { FEATURES } from '@/config/features'
 import {
   PlusIcon, MagnifyingGlassIcon, FolderOpenIcon, TrashIcon,
   CalendarDaysIcon, TagIcon, BuildingOffice2Icon,
@@ -17,6 +18,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import { usePermission } from '@/composables/usePermission'
 import { confirm, toast } from '@/utils/feedback'
 
+const route = useRoute()
 const router = useRouter()
 const projectStore = useProjectStore()
 // 新建/编辑需 editor+，归档（删除）仅 admin
@@ -67,9 +69,9 @@ function onStatusChange(status: number | undefined) {
   loadProjects()
 }
 
-function goToDetail(project: Project) {
+function goToDetail(project: Project, suffix = '') {
   projectStore.switchProject(project)
-  router.push(`/projects/${project.id}`)
+  router.push(`/projects/${project.id}${suffix}`)
 }
 
 async function handleDelete(project: Project) {
@@ -102,7 +104,13 @@ function goToPage(page: number) {
   loadProjects()
 }
 
-onMounted(() => loadProjects().catch(() => {}))
+onMounted(() => {
+  if (route.query.create === '1' && canEditContent.value) {
+    showCreateModal.value = true
+    void router.replace('/projects')
+  }
+  loadProjects().catch(() => {})
+})
 </script>
 
 <template>
@@ -221,8 +229,8 @@ onMounted(() => loadProjects().catch(() => {}))
           >+{{ project.keywords.length - 4 }}</span>
         </div>
 
-        <!-- 底部:meta + 操作 -->
-        <div class="mt-auto pt-3 border-t border-[color:var(--color-border)] flex items-center justify-between">
+        <!-- 底部:meta + 快捷入口 + 操作 -->
+        <div class="mt-auto pt-3 border-t border-[color:var(--color-border)] flex items-center justify-between gap-2">
           <div class="flex items-center gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
             <span class="inline-flex items-center gap-1">
               <TagIcon class="w-3 h-3" />{{ project.keywords?.length || 0 }}
@@ -231,15 +239,32 @@ onMounted(() => loadProjects().catch(() => {}))
               <CalendarDaysIcon class="w-3 h-3" />{{ new Date(project.createdAt).toLocaleDateString('zh-CN') }}
             </span>
           </div>
-          <button
-            v-if="canManageTeam"
-            class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10"
-            :disabled="deletingId === project.id"
-            title="归档项目"
-            @click.stop="handleDelete(project)"
-          >
-            <TrashIcon class="w-4 h-4" />
-          </button>
+          <div class="flex items-center gap-1">
+            <button
+              v-if="FEATURES.trendDashboard"
+              type="button"
+              class="px-2 py-0.5 rounded text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
+              @click.stop="goToDetail(project, '/dashboard')"
+            >
+              趋势
+            </button>
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+              @click.stop="goToDetail(project, '/insights')"
+            >
+              洞察
+            </button>
+            <button
+              v-if="canManageTeam"
+              class="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded text-neutral-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10"
+              :disabled="deletingId === project.id"
+              title="归档项目"
+              @click.stop="handleDelete(project)"
+            >
+              <TrashIcon class="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </AppCard>
     </div>

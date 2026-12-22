@@ -3,13 +3,24 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useProjectStore } from '@/stores/project'
+import { usePermission } from '@/composables/usePermission'
+import { FEATURES } from '@/config/features'
 import { v2get } from '@/api/request'
 import type { DataSourceStats } from '@/types/datasource'
-import {
-  PlusIcon, ArrowRightIcon, FolderIcon, FolderOpenIcon, ArchiveBoxIcon, PencilSquareIcon,
-  ChartBarIcon, LightBulbIcon, UserGroupIcon, BuildingOffice2Icon, SparklesIcon, CircleStackIcon,
-} from '@heroicons/vue/24/outline'
 import type { Project } from '@/types/project'
+import {
+  PlusIcon,
+  ArrowRightIcon,
+  FolderOpenIcon,
+  ChartBarIcon,
+  LightBulbIcon,
+  UserGroupIcon,
+  BuildingOffice2Icon,
+  ViewColumnsIcon,
+  DocumentTextIcon,
+  CircleStackIcon,
+  TagIcon,
+} from '@heroicons/vue/24/outline'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -19,40 +30,56 @@ import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 const router = useRouter()
 const userStore = useUserStore()
 const projectStore = useProjectStore()
-const sourceStats = ref<DataSourceStats | null>(null)
+const { canEditContent } = usePermission()
 
-onMounted(() => {
+const sourceStats = ref<DataSourceStats | null>(null)
+const selectedProjectId = ref<number | null>(null)
+
+onMounted(async () => {
   if (projectStore.projectList.length === 0) {
-    projectStore.fetchList({ size: 6 }).catch(() => {})
+    await projectStore.fetchList({ size: 12 }).catch(() => {})
+  }
+  const initial = projectStore.currentProject || projectStore.projectList[0]
+  if (initial) {
+    selectedProjectId.value = initial.id
   }
   if (userStore.isAdmin) {
-    v2get<DataSourceStats>('/datasources/stats').then((res) => { sourceStats.value = res }).catch(() => {})
+    v2get<DataSourceStats>('/datasources/stats')
+      .then((res) => { sourceStats.value = res })
+      .catch(() => {})
   }
 })
 
 const recentProjects = computed(() => projectStore.projectList.slice(0, 6))
-const primaryProject = computed(() => projectStore.currentProject || projectStore.projectList[0] || null)
+
+const activeProject = computed<Project | null>(() => {
+  if (selectedProjectId.value != null) {
+    const found = projectStore.projectList.find((p) => p.id === selectedProjectId.value)
+    if (found) return found
+  }
+  return projectStore.currentProject || projectStore.projectList[0] || null
+})
 
 const stats = computed(() => {
   const list = projectStore.projectList
   return {
-    total:    projectStore.total || list.length,
-    active:   list.filter(p => p.status === 1).length,
-    draft:    list.filter(p => p.status === 0).length,
-    archived: list.filter(p => p.status === 2).length,
+    total: projectStore.total || list.length,
+    active: list.filter((p) => p.status === 1).length,
+    draft: list.filter((p) => p.status === 0).length,
+    archived: list.filter((p) => p.status === 2).length,
   }
 })
 
 const greeting = computed(() => {
   const h = new Date().getHours()
-  if (h < 6)  return '夜深了'
+  if (h < 6) return '夜深了'
   if (h < 12) return '早上好'
   if (h < 14) return '中午好'
   if (h < 18) return '下午好'
   return '晚上好'
 })
 
-const statusBadge = (status: number): { label: string; tone: 'neutral' | 'success' | 'warning' } => {
+function statusBadge(status: number): { label: string; tone: 'neutral' | 'success' | 'warning' } {
   switch (status) {
     case 0: return { label: '草稿', tone: 'neutral' }
     case 1: return { label: '活跃', tone: 'success' }
@@ -61,221 +88,361 @@ const statusBadge = (status: number): { label: string; tone: 'neutral' | 'succes
   }
 }
 
-function goToDetail(project: Project) {
-  projectStore.switchProject(project)
-  router.push(`/projects/${project.id}`)
+const workflowSteps = computed(() => [
+  ...(FEATURES.trendDashboard
+    ? [{
+        step: '01',
+        label: '趋势监测',
+        desc: '采集并查看多源搜索与社媒热度',
+        suffix: '/dashboard',
+        icon: ChartBarIcon,
+        accent: 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10',
+      }]
+    : []),
+  {
+    step: '02',
+    label: 'AI 需求洞察',
+    desc: '生成痛点、机会与行动建议',
+    suffix: '/insights',
+    icon: LightBulbIcon,
+    accent: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10',
+  },
+  {
+    step: '03',
+    label: '用户画像',
+    desc: '提炼目标客群与购买决策特征',
+    suffix: '/personas',
+    icon: UserGroupIcon,
+    accent: 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10',
+  },
+  {
+    step: '04',
+    label: '竞品分析',
+    desc: '对比功能矩阵与差异化切入点',
+    suffix: '/competitors',
+    icon: BuildingOffice2Icon,
+    accent: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10',
+  },
+])
+
+function handleSelectProject(event: Event) {
+  const id = Number((event.target as HTMLSelectElement).value)
+  selectedProjectId.value = id
+  const found = projectStore.projectList.find((p) => p.id === id)
+  if (found) projectStore.switchProject(found)
 }
 
-function goToCapability(suffix: string) {
-  if (suffix === '/settings/datasources') {
-    router.push('/settings/datasources')
+function goToProject(project: Project, suffix = '') {
+  projectStore.switchProject(project)
+  void router.push(`/projects/${project.id}${suffix}`)
+}
+
+function goToActiveStep(suffix: string) {
+  if (!activeProject.value) {
+    void router.push('/projects')
     return
   }
-  if (primaryProject.value) {
-    projectStore.switchProject(primaryProject.value)
-    router.push(`/projects/${primaryProject.value.id}${suffix}`)
-  } else {
-    router.push('/projects')
-  }
+  goToProject(activeProject.value, suffix)
 }
 
-const STAT_CARDS = computed(() => [
-  { key: 'total',    label: '全部项目', value: stats.value.total,    icon: FolderIcon,      iconBg: 'from-brand-500/15 to-brand-500/5',     iconColor: 'text-brand-600' },
-  { key: 'active',   label: '活跃中',   value: stats.value.active,   icon: FolderOpenIcon,  iconBg: 'from-emerald-500/15 to-emerald-500/5', iconColor: 'text-emerald-600' },
-  { key: 'draft',    label: '草稿',     value: stats.value.draft,    icon: PencilSquareIcon, iconBg: 'from-brand-500/15 to-brand-500/5',         iconColor: 'text-brand-600' },
-  { key: 'archived', label: '已归档',   value: stats.value.archived, icon: ArchiveBoxIcon,  iconBg: 'from-amber-500/15 to-amber-500/5',     iconColor: 'text-amber-600' },
-])
-
-const FEATURE_SHORTCUTS = computed(() => [
-  ...(userStore.isAdmin
-    ? [{ label: '数据源中心', suffix: '/settings/datasources', icon: CircleStackIcon, iconColor: 'text-brand-600 dark:text-brand-400', iconBg: 'bg-brand-50 dark:bg-brand-500/10', desc: '多源爬虫 / 试抓 / CSV' }]
-    : []),
-  { label: '趋势仪表盘',  suffix: '/dashboard',   icon: ChartBarIcon,         iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '搜索热度 / 社媒讨论' },
-  { label: 'AI 需求洞察', suffix: '/insights',    icon: LightBulbIcon,        iconColor: 'text-amber-500',     iconBg: 'bg-amber-50 dark:bg-amber-500/10',         desc: '痛点 / 机会 / 风险' },
-  { label: '用户画像',    suffix: '/personas',    icon: UserGroupIcon,        iconColor: 'text-brand-500',     iconBg: 'bg-brand-50 dark:bg-brand-500/10',         desc: '3–5 个目标画像' },
-  { label: '竞品分析',    suffix: '/competitors', icon: BuildingOffice2Icon,  iconColor: 'text-emerald-500',   iconBg: 'bg-emerald-50 dark:bg-emerald-500/10',     desc: '对比矩阵 / 差异化' },
-])
+function goCreateProject() {
+  void router.push({ path: '/projects', query: { create: '1' } })
+}
 </script>
 
 <template>
-  <div class="max-w-[1400px] mx-auto">
-    <!-- 欢迎横栏 -->
-    <div class="flex flex-wrap items-end justify-between gap-4 mb-7">
+  <div class="max-w-[1400px] mx-auto space-y-6">
+    <!-- 顶部欢迎行 -->
+    <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="min-w-0">
-        <div class="flex items-center gap-2 text-sm text-brand-600 dark:text-brand-400 font-medium mb-1.5">
-          <SparklesIcon class="w-4 h-4" />
-          <span>{{ greeting }}</span>
-        </div>
-        <h1 class="font-serif text-[28px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100 leading-tight">
-          {{ userStore.userInfo?.nickname || '用户' }},欢迎回到 MarketAI
+        <p class="text-xs font-medium text-brand-600 dark:text-brand-400 mb-1">
+          {{ greeting }}，{{ userStore.userInfo?.nickname || '用户' }}
+        </p>
+        <h1 class="font-serif text-[26px] font-semibold tracking-normal text-neutral-900 dark:text-neutral-100 leading-tight">
+          市场洞察工作台
         </h1>
-        <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-2">
-          管理你的市场分析项目,获取 AI 驱动的需求洞察与竞品情报。
+        <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+          按「趋势采集 → AI 洞察 → 用户画像 → 竞品分析 → 报告输出」推进你的市场研究。
         </p>
       </div>
       <div class="flex items-center gap-2.5">
         <AppButton
-          v-if="userStore.isAdmin"
-          variant="secondary"
-          @click="router.push('/settings/datasources')"
-        >
-          <CircleStackIcon class="w-4 h-4" />数据源管理
-        </AppButton>
-        <AppButton
-          v-if="projectStore.hasProjects"
+          v-if="canEditContent"
           variant="gradient"
-          size="lg"
-          @click="router.push('/projects')"
+          @click="goCreateProject"
         >
           <PlusIcon class="w-4 h-4" />新建项目
         </AppButton>
       </div>
     </div>
 
-    <!-- 多源爬虫状态概览条（管理员可见） -->
-    <div
-      v-if="userStore.isAdmin && sourceStats"
-      class="mb-7 rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] shadow-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-4"
-    >
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-600 dark:text-brand-400 flex-shrink-0">
-          <CircleStackIcon class="w-5 h-5" />
-        </div>
-        <div class="min-w-0">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">多源爬虫运行概览</span>
-            <AppBadge :tone="sourceStats.errorSourceCount > 0 ? 'warning' : 'success'" dot>
-              {{ sourceStats.enabledSourceCount }} 源已启用
-            </AppBadge>
-          </div>
-          <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 tabular-nums">
-            今日同步 {{ sourceStats.today.syncs }} 次 · 写入 {{ sourceStats.today.records.toLocaleString() }} 条趋势数据
-            <span v-if="sourceStats.errorSourceCount > 0" class="text-red-500 ml-1">
-              · {{ sourceStats.errorSourceCount }} 源异常
-            </span>
-          </p>
-        </div>
-      </div>
-      <button
-        type="button"
-        class="inline-flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
-        @click="router.push('/settings/datasources')"
-      >
-        管理与实时试抓<ArrowRightIcon class="w-3.5 h-3.5" />
-      </button>
-    </div>
-
     <!-- 加载态 -->
     <div v-if="projectStore.loading && !projectStore.projectList.length" class="space-y-4">
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <AppCard v-for="i in 4" :key="i">
-          <AppSkeleton height="12px" width="40%" />
-          <AppSkeleton class="mt-3" height="28px" width="60%" />
+      <AppCard padding="lg">
+        <AppSkeleton height="20px" width="35%" />
+        <AppSkeleton class="mt-4" height="72px" />
+      </AppCard>
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <AppCard class="lg:col-span-8">
+          <AppSkeleton height="18px" width="30%" />
+          <AppSkeleton class="mt-4" :rows="4" height="14px" />
         </AppCard>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <AppCard v-for="i in 3" :key="i">
-          <AppSkeleton height="16px" width="70%" />
-          <AppSkeleton class="mt-3" height="12px" width="40%" />
-          <AppSkeleton class="mt-4" :rows="2" height="10px" />
+        <AppCard class="lg:col-span-4">
+          <AppSkeleton height="18px" width="40%" />
+          <AppSkeleton class="mt-4" :rows="3" height="14px" />
         </AppCard>
       </div>
     </div>
 
-    <!-- 空态 -->
+    <!-- 空态：引导创建第一个项目 -->
     <AppCard v-else-if="!projectStore.hasProjects" padding="lg" class="text-center">
       <AppEmpty
         :icon="FolderOpenIcon"
         size="lg"
         title="创建你的第一个分析项目"
-        description="输入目标市场关键词,AI 将自动分析市场趋势、竞争格局和目标用户画像,生成深度洞察报告。"
+        description="输入行业、目标市场和监控关键词后，即可自动采集多平台趋势并生成 AI 洞察报告。"
       >
         <template #action>
-          <AppButton variant="gradient" size="lg" @click="router.push('/projects')">
+          <AppButton v-if="canEditContent" variant="gradient" size="lg" @click="goCreateProject">
             <PlusIcon class="w-4 h-4" />开始第一个项目
           </AppButton>
         </template>
       </AppEmpty>
     </AppCard>
 
-    <!-- 主内容 -->
+    <!-- 主工作区 -->
     <template v-else>
-      <!-- 统计卡片 -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-7">
-        <AppCard v-for="s in STAT_CARDS" :key="s.key" class="overflow-hidden relative">
-          <div :class="['absolute -right-4 -top-4 w-24 h-24 rounded-full bg-gradient-to-br opacity-60', s.iconBg]"></div>
-          <div class="relative">
-            <div class="flex items-center justify-between">
-              <p class="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">{{ s.label }}</p>
-              <component :is="s.icon" :class="['w-4 h-4', s.iconColor]" />
-            </div>
-            <p class="text-3xl font-bold text-neutral-900 dark:text-neutral-100 mt-3 tabular-nums">{{ s.value }}</p>
-          </div>
-        </AppCard>
-      </div>
+      <!-- 1. 当前项目分析主流程（清晰的下一步引导） -->
+      <AppCard v-if="activeProject" padding="lg" class="relative overflow-hidden">
+        <div class="absolute inset-x-0 top-0 h-[3px] bg-brand-gradient" />
 
-      <!-- 最近项目 -->
-      <div class="mb-7">
-        <div class="flex items-end justify-between mb-4">
-          <div>
-            <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">最近项目</h2>
-            <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">点击卡片进入项目详情</p>
+        <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[color:var(--color-border)]">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-brand-600 dark:text-brand-400">
+                当前分析项目
+              </span>
+              <AppBadge :tone="statusBadge(activeProject.status).tone" dot>
+                {{ statusBadge(activeProject.status).label }}
+              </AppBadge>
+              <AppBadge tone="brand" outline>{{ activeProject.industry }}</AppBadge>
+              <span v-if="activeProject.targetMarket" class="text-xs text-neutral-400">
+                · {{ activeProject.targetMarket }}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-3 mt-2 flex-wrap">
+              <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                {{ activeProject.name }}
+              </h2>
+              <select
+                v-if="projectStore.projectList.length > 1"
+                :value="activeProject.id"
+                class="h-8 px-2.5 rounded-md border border-[color:var(--color-border)] bg-[color:var(--color-surface-muted)] text-xs text-neutral-700 dark:text-neutral-200 focus:outline-none focus:border-brand-500"
+                aria-label="切换当前工作流项目"
+                @change="handleSelectProject"
+              >
+                <option v-for="p in projectStore.projectList" :key="p.id" :value="p.id">
+                  切换项目：{{ p.name }}
+                </option>
+              </select>
+            </div>
+
+            <div v-if="activeProject.keywords?.length" class="flex items-center gap-1.5 flex-wrap mt-2.5">
+              <TagIcon class="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+              <span
+                v-for="kw in activeProject.keywords.slice(0, 6)"
+                :key="kw"
+                class="px-2 py-0.5 rounded-full bg-[color:var(--color-surface-muted)] text-neutral-600 dark:text-neutral-300 text-[11px]"
+              >
+                {{ kw }}
+              </span>
+              <span v-if="activeProject.keywords.length > 6" class="text-[11px] text-neutral-400">
+                +{{ activeProject.keywords.length - 6 }}
+              </span>
+            </div>
           </div>
+
+          <div class="flex items-center gap-2 flex-shrink-0">
+            <AppButton variant="secondary" size="sm" @click="goToActiveStep('/board')">
+              <ViewColumnsIcon class="w-4 h-4" />协作看板
+            </AppButton>
+            <AppButton variant="primary" size="sm" @click="goToActiveStep('')">
+              进入项目概览<ArrowRightIcon class="w-3.5 h-3.5" />
+            </AppButton>
+          </div>
+        </div>
+
+        <!-- 4 步有序工作流卡片 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-5">
           <button
-            class="inline-flex items-center gap-1 text-sm text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
-            @click="router.push('/projects')"
+            v-for="item in workflowSteps"
+            :key="item.suffix"
+            type="button"
+            class="group text-left rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface-muted)]/45 hover:bg-[color:var(--color-surface)] hover:border-brand-300 hover:shadow-card transition-all p-4"
+            @click="goToActiveStep(item.suffix)"
           >
-            查看全部<ArrowRightIcon class="w-3.5 h-3.5" />
+            <div class="flex items-center justify-between mb-3">
+              <div :class="['w-9 h-9 rounded-lg flex items-center justify-center', item.accent]">
+                <component :is="item.icon" class="w-5 h-5" />
+              </div>
+              <span class="text-[11px] font-mono font-semibold text-neutral-400 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
+                STEP {{ item.step }}
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                {{ item.label }}
+              </h3>
+              <ArrowRightIcon class="w-3.5 h-3.5 text-neutral-300 dark:text-neutral-600 group-hover:text-brand-500 group-hover:translate-x-0.5 transition-all flex-shrink-0" />
+            </div>
+            <p class="text-xs text-neutral-500 dark:text-neutral-400 mt-1 leading-relaxed">
+              {{ item.desc }}
+            </p>
           </button>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          <AppCard
-            v-for="project in recentProjects"
-            :key="project.id"
-            hoverable
-            @click="goToDetail(project)"
-          >
-            <div class="flex items-start justify-between mb-3 gap-2">
-              <h3 class="font-semibold text-neutral-900 dark:text-neutral-100 truncate flex-1 text-[15px]">{{ project.name }}</h3>
-              <AppBadge :tone="statusBadge(project.status).tone" dot>{{ statusBadge(project.status).label }}</AppBadge>
-            </div>
-            <div class="flex items-center gap-2 mb-4 flex-wrap">
-              <AppBadge tone="brand" outline>{{ project.industry }}</AppBadge>
-              <span class="text-xs text-neutral-400 truncate">{{ project.targetMarket }}</span>
-            </div>
-            <div class="pt-3 border-t border-[color:var(--color-border)] flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
-              <span>{{ project.keywords?.length || 0 }} 关键词 · {{ project.competitors?.length || 0 }} 竞品</span>
-              <span>{{ new Date(project.createdAt).toLocaleDateString('zh-CN') }}</span>
+      </AppCard>
+
+      <!-- 2. 下半区：左侧最近项目 + 右侧工作区与系统状态 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- 最近项目 -->
+        <div class="lg:col-span-8 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              最近项目
+            </h2>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
+              @click="router.push('/projects')"
+            >
+              管理全部 ({{ stats.total }})<ArrowRightIcon class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <AppCard
+              v-for="project in recentProjects"
+              :key="project.id"
+              hoverable
+              padding="md"
+              class="group flex flex-col"
+              @click="goToProject(project)"
+            >
+              <div class="flex items-start justify-between gap-2 mb-2">
+                <h3 class="font-semibold text-[15px] text-neutral-900 dark:text-neutral-100 truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
+                  {{ project.name }}
+                </h3>
+                <AppBadge :tone="statusBadge(project.status).tone" dot>
+                  {{ statusBadge(project.status).label }}
+                </AppBadge>
+              </div>
+              <div class="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-3 flex-wrap">
+                <AppBadge tone="brand" outline>{{ project.industry }}</AppBadge>
+                <span class="truncate">{{ project.targetMarket }}</span>
+              </div>
+              <div class="mt-auto pt-3 border-t border-[color:var(--color-border)] flex items-center justify-between gap-2 text-xs">
+                <span class="text-neutral-400">
+                  {{ project.keywords?.length || 0 }} 关键词 · {{ project.competitors?.length || 0 }} 竞品
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-if="FEATURES.trendDashboard"
+                    type="button"
+                    class="px-2 py-0.5 rounded text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors"
+                    @click.stop="goToProject(project, '/dashboard')"
+                  >
+                    趋势
+                  </button>
+                  <button
+                    type="button"
+                    class="px-2 py-0.5 rounded text-[11px] font-medium text-neutral-600 dark:text-neutral-300 hover:bg-[color:var(--color-surface-muted)] transition-colors"
+                    @click.stop="goToProject(project, '/insights')"
+                  >
+                    洞察
+                  </button>
+                </div>
+              </div>
+            </AppCard>
+          </div>
+        </div>
+
+        <!-- 右侧：精简的工作区概况 + 系统数据源状态 -->
+        <div class="lg:col-span-4 space-y-4">
+          <h2 class="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+            工作区概况
+          </h2>
+
+          <!-- 项目状态统计（紧凑 2x2） -->
+          <AppCard padding="md">
+            <div class="grid grid-cols-2 gap-3">
+              <div class="rounded-lg bg-[color:var(--color-surface-muted)]/60 p-3">
+                <p class="text-[11px] text-neutral-500 dark:text-neutral-400">全部项目</p>
+                <p class="text-xl font-bold text-neutral-900 dark:text-neutral-100 mt-1 tabular-nums">
+                  {{ stats.total }}
+                </p>
+              </div>
+              <div class="rounded-lg bg-[color:var(--color-surface-muted)]/60 p-3">
+                <p class="text-[11px] text-neutral-500 dark:text-neutral-400">活跃进行中</p>
+                <p class="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
+                  {{ stats.active }}
+                </p>
+              </div>
+              <div class="rounded-lg bg-[color:var(--color-surface-muted)]/60 p-3">
+                <p class="text-[11px] text-neutral-500 dark:text-neutral-400">草稿</p>
+                <p class="text-xl font-bold text-neutral-700 dark:text-neutral-300 mt-1 tabular-nums">
+                  {{ stats.draft }}
+                </p>
+              </div>
+              <div class="rounded-lg bg-[color:var(--color-surface-muted)]/60 p-3">
+                <p class="text-[11px] text-neutral-500 dark:text-neutral-400">已归档</p>
+                <p class="text-xl font-bold text-amber-600 dark:text-amber-400 mt-1 tabular-nums">
+                  {{ stats.archived }}
+                </p>
+              </div>
             </div>
           </AppCard>
-        </div>
-      </div>
 
-      <!-- 能力快捷入口 -->
-      <div>
-        <div class="mb-4">
-          <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">快捷工作流入口</h2>
-          <p class="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            点击直达对应分析模块{{ primaryProject ? `（当前关联「${primaryProject.name}」）` : '' }}
-          </p>
-        </div>
-        <div :class="['grid grid-cols-2 gap-3', FEATURE_SHORTCUTS.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4']">
-          <AppCard
-            v-for="f in FEATURE_SHORTCUTS"
-            :key="f.label"
-            hoverable
-            padding="sm"
-            class="cursor-pointer"
-            @click="goToCapability(f.suffix)"
-          >
-            <div class="flex items-center gap-3">
-              <div :class="['w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0', f.iconBg]">
-                <component :is="f.icon" :class="['w-5 h-5', f.iconColor]" />
+          <!-- 数据源运行状态（管理员专属，唯一入口避免重复） -->
+          <AppCard v-if="userStore.isAdmin && sourceStats" padding="md">
+            <div class="flex items-start justify-between gap-2 mb-3">
+              <div class="flex items-center gap-2">
+                <CircleStackIcon class="w-4 h-4 text-brand-600 dark:text-brand-400" />
+                <span class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">多源爬虫状态</span>
               </div>
-              <div class="min-w-0">
-                <p class="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">{{ f.label }}</p>
-                <p class="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">{{ f.desc }}</p>
+              <AppBadge :tone="sourceStats.errorSourceCount > 0 ? 'warning' : 'success'" dot>
+                {{ sourceStats.enabledSourceCount }} 源运行
+              </AppBadge>
+            </div>
+            <div class="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400 pb-3 border-b border-[color:var(--color-border)] tabular-nums">
+              <span>今日同步 {{ sourceStats.today.syncs }} 次</span>
+              <span>写入 {{ sourceStats.today.records.toLocaleString() }} 条</span>
+            </div>
+            <button
+              type="button"
+              class="mt-3 w-full inline-flex items-center justify-between text-xs font-medium text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
+              @click="router.push('/settings/datasources')"
+            >
+              <span>配置数据源与实时试抓</span>
+              <ArrowRightIcon class="w-3.5 h-3.5" />
+            </button>
+          </AppCard>
+
+          <!-- 报告中心快捷卡片 -->
+          <AppCard hoverable padding="md" @click="router.push('/reports')">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/10 flex items-center justify-center text-brand-600 dark:text-brand-400 flex-shrink-0">
+                  <DocumentTextIcon class="w-5 h-5" />
+                </div>
+                <div class="min-w-0">
+                  <p class="text-sm font-semibold text-neutral-900 dark:text-neutral-100">洞察报告中心</p>
+                  <p class="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                    汇编、编辑与对外分享市场分析报告
+                  </p>
+                </div>
               </div>
+              <ArrowRightIcon class="w-4 h-4 text-neutral-400 flex-shrink-0" />
             </div>
           </AppCard>
         </div>

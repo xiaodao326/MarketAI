@@ -11,7 +11,6 @@ import KeywordRankList from '@/components/dashboard/KeywordRankList.vue'
 import AnomalyList from '@/components/dashboard/AnomalyList.vue'
 import BaiduCredentialCard from '@/components/dashboard/BaiduCredentialCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppSkeleton from '@/components/ui/AppSkeleton.vue'
 import { toast } from '@/utils/feedback'
@@ -23,6 +22,7 @@ import {
   ArrowPathIcon,
   CloudArrowDownIcon,
   ExclamationCircleIcon,
+  InformationCircleIcon,
 } from '@heroicons/vue/24/outline'
 import type { Metrics } from '@/types/dashboard'
 import type { Component } from 'vue'
@@ -36,6 +36,7 @@ const { collectProjectAll } = useDataSources()
 const projectId = computed(() => Number(route.params.id))
 const project = computed(() => projectStore.currentProject)
 const collecting = ref(false)
+const showMethodology = ref(false)
 
 const { metrics, trendData, topKeywords, anomalies, timeRange, loading, error, refresh } = useDashboard(projectId)
 
@@ -68,10 +69,10 @@ interface MetricConfig {
 }
 
 const METRIC_CONFIG: MetricConfig[] = [
-  { key: 'searchHeatIndex',     label: '搜索热度', icon: MagnifyingGlassIcon,     format: v => v.toLocaleString(), tone: 'brand' },
-  { key: 'socialMentions',      label: '社媒讨论', icon: ChatBubbleLeftRightIcon, format: v => v.toLocaleString(), tone: 'accent' },
-  { key: 'competitorActiveCount', label: '活跃关键词', icon: BuildingOffice2Icon,   format: v => String(v),          tone: 'success' },
-  { key: 'sentimentScore',      label: '情感值（代理）', icon: FaceSmileIcon,      format: v => `${v}%`,            tone: 'warning' },
+  { key: 'searchHeatIndex',       label: '搜索热度',       icon: MagnifyingGlassIcon,     format: (v) => v.toLocaleString(), tone: 'brand' },
+  { key: 'socialMentions',        label: '社媒讨论',       icon: ChatBubbleLeftRightIcon, format: (v) => v.toLocaleString(), tone: 'accent' },
+  { key: 'competitorActiveCount', label: '活跃关键词',     icon: BuildingOffice2Icon,     format: (v) => String(v),          tone: 'success' },
+  { key: 'sentimentScore',        label: '情感值（代理）', icon: FaceSmileIcon,           format: (v) => `${v}%`,            tone: 'warning' },
 ]
 
 const TIME_RANGES = [
@@ -112,10 +113,10 @@ onMounted(async () => {
 
 <template>
   <div class="max-w-[1400px] mx-auto">
-    <PageHeader title="趋势仪表盘" backable @back="router.push(`/projects/${projectId}`)">
+    <PageHeader title="趋势仪表盘">
       <template #subtitle>
-        <span v-if="project">{{ project.name }} · 实时市场指标与趋势</span>
-        <span v-else>实时市场指标与趋势</span>
+        <span v-if="project">{{ project.industry }} · 监控 {{ project.keywords?.length || 0 }} 个关键词的实时市场热度</span>
+        <span v-else>实时市场指标与趋势监测</span>
       </template>
       <template #actions>
         <div class="inline-flex items-center p-0.5 rounded-md bg-[color:var(--color-surface-muted)] border border-[color:var(--color-border)]">
@@ -124,28 +125,46 @@ onMounted(async () => {
             :key="r.value"
             type="button"
             :class="[
-              'px-3 py-1.5 text-xs font-medium rounded transition-all',
+              'px-2.5 py-1 text-xs font-medium rounded transition-all',
               timeRange === r.value
                 ? 'bg-[color:var(--color-surface)] text-neutral-900 dark:text-neutral-100 shadow-sm'
                 : 'text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-200',
             ]"
             @click="timeRange = r.value"
-          >{{ r.label }}</button>
+          >
+            {{ r.label }}
+          </button>
         </div>
-        <AppBadge v-if="project?.industry" tone="neutral" outline>{{ project.industry }}</AppBadge>
+
         <AppButton
           v-if="canEditContent"
-          variant="secondary"
+          variant="primary"
           size="sm"
           :loading="collecting"
           @click="handleTriggerCollect"
         >
           <CloudArrowDownIcon class="w-4 h-4" />立即采集
         </AppButton>
+
         <button
+          type="button"
+          :class="[
+            'w-9 h-9 inline-flex items-center justify-center rounded-md border transition-colors',
+            showMethodology
+              ? 'border-brand-300 bg-brand-50 text-brand-600 dark:border-brand-500/40 dark:bg-brand-500/15 dark:text-brand-300'
+              : 'border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10',
+          ]"
+          title="查看指标聚合口径说明"
+          @click="showMethodology = !showMethodology"
+        >
+          <InformationCircleIcon class="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
           class="w-9 h-9 inline-flex items-center justify-center rounded-md border border-[color:var(--color-border)] text-neutral-500 hover:text-brand-600 hover:border-brand-300 hover:bg-brand-50 dark:hover:bg-brand-500/10 transition-colors disabled:opacity-40"
           :disabled="loading"
-          title="刷新"
+          title="刷新数据"
           @click="refresh"
         >
           <ArrowPathIcon :class="['w-4 h-4', loading && 'animate-spin']" />
@@ -153,42 +172,43 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <!-- 数据来源说明：准确反映当前多源真实爬虫聚合口径 -->
-    <p class="mb-4 text-[11px] leading-relaxed text-neutral-400">
-      数据说明：搜索热度聚合百度指数、Google Trends 与自定义上传；社媒讨论聚合微博、知乎、Reddit、Twitter/X 与 NewsNow 实时热榜；
-      活跃关键词为真实去重关键词数；情感值为搜索热度的代理指标。
-    </p>
-
-    <BaiduCredentialCard
-      v-if="!loading && metrics && metrics.searchHeatIndex.current === 0"
-      :project-id="projectId"
-      @refresh="refresh"
-    />
+    <!-- 按需展开的指标口径说明（默认隐藏，避免挤占首屏） -->
+    <div
+      v-if="showMethodology"
+      class="mb-5 rounded-xl border border-[color:var(--color-border)] bg-[color:var(--color-surface)] px-4 py-3 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300"
+    >
+      <p class="font-medium text-neutral-800 dark:text-neutral-100 mb-1">多源真实数据聚合口径</p>
+      <p>
+        搜索热度聚合百度指数（含公开搜索联想）、Google Trends 与自定义上传；社媒讨论聚合微博、知乎、Reddit、Twitter/X 与 NewsNow 实时热榜；
+        活跃关键词为真实去重关键词数；情感值为搜索热度的代理指标。
+      </p>
+    </div>
 
     <!-- 错误提示 -->
     <div
       v-if="error"
-      class="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-700/40 rounded-lg p-4 flex items-center justify-between mb-6"
+      class="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-700/40 rounded-xl p-4 flex items-center justify-between mb-5"
     >
       <p class="text-sm text-red-700 dark:text-red-300 flex items-center gap-2">
         <ExclamationCircleIcon class="w-4 h-4 flex-shrink-0" />{{ error }}
       </p>
       <button
+        type="button"
         class="ml-4 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-md transition-colors flex-shrink-0"
         @click="refresh"
-      >重试</button>
+      >
+        重试
+      </button>
     </div>
 
-    <!-- 新项目/数据源未同步时的空态提示 -->
+    <!-- 空数据提示（仅完全无趋势点时展示） -->
     <div
       v-if="!loading && metrics && !hasTrendData"
-      class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+      class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs leading-relaxed text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
     >
-      <div class="flex items-start gap-2 flex-1 min-w-[220px]">
-        <ExclamationCircleIcon class="mt-0.5 h-4 w-4 flex-shrink-0" />
-        <span>
-          暂无趋势数据。你可以立即触发一次多源爬虫采集（后台写入约需 5–30 秒），或在数据源管理中启用更多公开采集源。
-        </span>
+      <div class="flex items-center gap-2 flex-1 min-w-[220px]">
+        <ExclamationCircleIcon class="h-4 w-4 flex-shrink-0" />
+        <span>当前时间范围暂无趋势数据，可点击「立即采集」并发抓取最新市场热度（约 5–20 秒写入）。</span>
       </div>
       <AppButton
         v-if="canEditContent"
@@ -197,12 +217,12 @@ onMounted(async () => {
         :loading="collecting"
         @click="handleTriggerCollect"
       >
-        <CloudArrowDownIcon class="w-4 h-4" />立即采集数据
+        <CloudArrowDownIcon class="w-4 h-4" />立即采集
       </AppButton>
     </div>
 
-    <!-- 4 指标卡 -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+    <!-- 4 指标卡（直接居首屏核心位） -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
       <template v-if="loading && !metrics">
         <div v-for="i in 4" :key="i" class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5">
           <AppSkeleton height="12px" width="40%" />
@@ -221,8 +241,15 @@ onMounted(async () => {
       />
     </div>
 
-    <!-- 趋势图 -->
-    <div class="mb-6">
+    <!-- 紧凑可折叠百度精确指数配置条（默认折叠为单行） -->
+    <BaiduCredentialCard
+      v-if="!loading && metrics && metrics.searchHeatIndex.current === 0"
+      :project-id="projectId"
+      @refresh="refresh"
+    />
+
+    <!-- 趋势主图 -->
+    <div class="mb-5">
       <div v-if="loading && !trendData" class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5">
         <AppSkeleton height="16px" width="20%" />
         <AppSkeleton class="mt-4" height="280px" />
@@ -231,10 +258,12 @@ onMounted(async () => {
       <div
         v-else-if="!loading"
         class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] h-80 flex items-center justify-center text-sm text-neutral-400"
-      >暂无趋势数据</div>
+      >
+        暂无趋势数据
+      </div>
     </div>
 
-    <!-- 双栏 -->
+    <!-- 双栏明细：关键词排行 + 异常波动 -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div v-if="loading && !topKeywords.length" class="rounded-xl bg-[color:var(--color-surface)] border border-[color:var(--color-border)] p-5">
         <AppSkeleton height="16px" width="30%" />
